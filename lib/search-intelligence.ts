@@ -672,6 +672,24 @@ export async function crawlWebsiteForContacts(
       }
 
       if (!discoveredEmail || !discoveredPhone) {
+        // Check JSON-LD schema.org structured data first (authentic published contact fields)
+        const ldMatches = bodySlice.match(/<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi) || [];
+        for (const ld of ldMatches) {
+          const { emails: ldEmails, phones: ldPhones } = extractContactsFromText(ld, options?.countryName);
+          if (!discoveredEmail && ldEmails.length > 0) {
+            discoveredEmail = ldEmails[0];
+            emailSourceUrl = finalUrl;
+            emailStatus = "Publicly Listed";
+          }
+          if (!discoveredPhone && ldPhones.length > 0) {
+            discoveredPhone = ldPhones[0];
+            phoneSourceUrl = finalUrl;
+            phoneStatus = "Publicly Listed";
+          }
+        }
+      }
+
+      if (!discoveredEmail || !discoveredPhone) {
         const stripped = bodySlice
           .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, " ")
           .replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, " ")

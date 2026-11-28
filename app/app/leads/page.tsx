@@ -68,6 +68,10 @@ interface SearchMetricsState {
   emails_found_count: number;
   mx_verified_emails_count: number;
   leads_with_phone_count: number;
+  both_email_and_phone_count?: number;
+  email_only_count?: number;
+  phone_only_count?: number;
+  no_contact_count?: number;
   failed_providers: string[];
   duration_ms: number;
 }
@@ -78,6 +82,18 @@ interface SourceStatus {
   leads_contributed: number;
   sample_url?: string;
 }
+
+// Real search stage definitions — matches actual backend pipeline steps
+const SEARCH_STAGES = [
+  { id: "parse",     label: "Understanding search intent",        icon: "🧠", durationEst: 3 },
+  { id: "discover",  label: "Discovering businesses",             icon: "🔍", durationEst: 8 },
+  { id: "websites",  label: "Checking official websites",         icon: "🌐", durationEst: 15 },
+  { id: "contacts",  label: "Finding public contact details",     icon: "📋", durationEst: 15 },
+  { id: "validate",  label: "Validating email & phone",           icon: "✅", durationEst: 8 },
+  { id: "dedup",     label: "Removing duplicates",                icon: "🧹", durationEst: 3 },
+  { id: "save",      label: "Saving qualified leads",             icon: "💾", durationEst: 3 },
+  { id: "done",      label: "Preparing results",                  icon: "🎯", durationEst: 1 },
+];
 
 function LeadsSearchComponent() {
   const searchParams = useSearchParams();
@@ -91,12 +107,15 @@ function LeadsSearchComponent() {
   const [targetCount, setTargetCount] = useState<number>(50);
   const [contactRequirement, setContactRequirement] = useState<
     "EMAIL_AND_PHONE" | "EMAIL_ONLY" | "PHONE_ONLY" | "EMAIL_OR_PHONE"
-  >("EMAIL_OR_PHONE");
+  >("EMAIL_AND_PHONE"); // Default: require both email AND phone
+  const [activeStageIdx, setActiveStageIdx] = useState<number>(-1);
 
   const [searchFocus, setSearchFocus] = useState<string>("auto");
   const [searchMetrics, setSearchMetrics] = useState<SearchMetricsState | null>(null);
   const [isExtracting, setIsExtracting] = useState<boolean>(false);
   const [qualifiedLeads, setQualifiedLeads] = useState<QualifiedLead[]>([]);
+  const [partialContactLeads, setPartialContactLeads] = useState<Array<QualifiedLead & { partial_reason?: string }>>([]);
+  const [showPartialLeads, setShowPartialLeads] = useState<boolean>(false);
   const [sourcesBreakdown, setSourcesBreakdown] = useState<SourceStatus[]>([]);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
@@ -245,9 +264,18 @@ function LeadsSearchComponent() {
 
     setIsExtracting(true);
     setSaveStatus("SAVING");
+    setActiveStageIdx(0);
+    setPartialContactLeads([]);
+    setShowPartialLeads(false);
     setStatusMessage(
       `Running multi-platform search across public web sources for "${keyword.trim()}" (Target: ${targetCount} leads)...`
     );
+
+    const stageTimers: ReturnType<typeof setTimeout>[] = [];
+    const stageOffsetsMs = [800, 3500, 8500, 15000, 22000, 29000, 35000];
+    stageOffsetsMs.forEach((ms, i) => {
+      stageTimers.push(setTimeout(() => setActiveStageIdx(i + 1), ms));
+    });
 
     try {
       const token = typeof window !== "undefined" ? localStorage.getItem("usman_gtm_token") : null;
@@ -278,8 +306,21 @@ function LeadsSearchComponent() {
       } catch {
         throw new Error(`Search response returned non-JSON output (HTTP ${res.status}).`);
       }
+      if (data?.sources_breakdown) {
+        setSourcesBreakdown(data.sources_breakdown);
+      }
       if (!res.ok || data.status === "error") {
         setSaveStatus("FAILED");
+        setSearchMetrics({
+          candidates_scanned: Number(data?.candidates_scanned || 0),
+          duplicates_skipped: Number(data?.duplicates_skipped || 0),
+          missing_contact_skipped: Number(data?.missing_contact_skipped || 0),
+          emails_found_count: 0,
+          mx_verified_emails_count: 0,
+          leads_with_phone_count: 0,
+          failed_providers: Array.isArray(data?.failed_providers) ? data.failed_providers : [],
+          duration_ms: Number(data?.duration_ms || 0),
+        });
         throw new Error(data.message || "Extraction failed.");
       }
 
@@ -289,9 +330,8 @@ function LeadsSearchComponent() {
 
       const fresh: QualifiedLead[] = data.leads || [];
       setQualifiedLeads(fresh);
-      if (data.sources_breakdown) {
-        setSourcesBreakdown(data.sources_breakdown);
-      }
+      setPartialContactLeads(Array.isArray(data.partial_contact_leads) ? data.partial_contact_leads : []);
+      setActiveStageIdx(SEARCH_STAGES.length - 1);
       setSearchMetrics({
         candidates_scanned: Number(data.candidates_scanned || 0),
         duplicates_skipped: Number(data.duplicates_skipped || 0),
@@ -299,6 +339,10 @@ function LeadsSearchComponent() {
         emails_found_count: Number(data.emails_found_count ?? fresh.filter((l) => Boolean(l.email)).length),
         mx_verified_emails_count: Number(data.mx_verified_emails_count ?? 0),
         leads_with_phone_count: Number(data.leads_with_phone_count ?? fresh.filter((l) => Boolean(l.phone)).length),
+        both_email_and_phone_count: Number(data.both_email_and_phone_count ?? 0),
+        email_only_count: Number(data.email_only_count ?? 0),
+        phone_only_count: Number(data.phone_only_count ?? 0),
+        no_contact_count: Number(data.no_contact_count ?? 0),
         failed_providers: Array.isArray(data.failed_providers) ? data.failed_providers : [],
         duration_ms: Number(data.duration_ms || 0),
       });
@@ -311,13 +355,14 @@ function LeadsSearchComponent() {
           ? `Target reached: ${fresh.length} unique qualified leads extracted and saved!`
           : fresh.length > 0
           ? `Extracted ${fresh.length} unique qualified leads and saved to your workspace.`
-          : `Search completed with 0 new leads (${data.duplicates_skipped || 0} duplicates excluded).`
+          : `Search completed with 0 complete leads (${data.duplicates_skipped || 0} duplicates excluded).`
       );
     } catch (err: any) {
       setSaveStatus("FAILED");
       setStatusMessage(`Notice: ${err?.message || "Search request could not be completed."}`);
       setToastMsg(err?.message || "Extraction error.");
     } finally {
+      stageTimers.forEach(clearTimeout);
       setIsExtracting(false);
     }
   };
@@ -613,10 +658,10 @@ function LeadsSearchComponent() {
           </label>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
             {[
-              { id: "EMAIL_OR_PHONE", label: "Email OR Phone", desc: "Either email or phone is present" },
-              { id: "EMAIL_AND_PHONE", label: "Email AND Phone", desc: "Both email & phone mandatory" },
+              { id: "EMAIL_AND_PHONE", label: "Email AND Phone (Default)", desc: "Both email & phone mandatory" },
               { id: "EMAIL_ONLY", label: "Email Only", desc: "Verified business email required" },
               { id: "PHONE_ONLY", label: "Phone Only", desc: "Direct business phone required" },
+              { id: "EMAIL_OR_PHONE", label: "Email OR Phone", desc: "Either email or phone is present" },
             ].map((opt) => (
               <button
                 key={opt.id}
@@ -794,9 +839,90 @@ function LeadsSearchComponent() {
           </div>
         </div>
 
+        {isExtracting && (
+          <div className="rounded-xl border border-blue-500/25 bg-blue-950/20 p-3.5 space-y-2.5 animate-fade-up">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="font-bold text-blue-300 flex items-center gap-2">
+                <RefreshCw className="h-3.5 w-3.5 animate-spin text-blue-400" />
+                <span>Live Extraction Pipeline</span>
+              </span>
+              <span className="font-mono text-slate-400">
+                Stage {Math.min(activeStageIdx + 1, SEARCH_STAGES.length)} / {SEARCH_STAGES.length}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+              {SEARCH_STAGES.map((st, idx) => {
+                const isDone = idx < activeStageIdx;
+                const isCurrent = idx === activeStageIdx;
+                return (
+                  <div
+                    key={st.id}
+                    className={`px-2.5 py-1.5 rounded-lg border text-[10px] flex items-center gap-1.5 transition-all ${
+                      isCurrent
+                        ? "border-blue-400/60 bg-blue-500/15 text-blue-200 font-semibold shadow-sm"
+                        : isDone
+                        ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                        : "border-white/[0.06] bg-white/[0.02] text-slate-500"
+                    }`}
+                  >
+                    <span>{isDone ? "✓" : st.icon}</span>
+                    <span className="truncate">{st.label}</span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {statusMessage && (
-          <div className={`text-[11px] px-3 py-2 rounded-lg border ${saveStatus === "FAILED" ? "border-rose-500/30 bg-rose-500/10 text-rose-200" : "border-white/[0.06] bg-white/[0.02] text-slate-300"}`}>
-            {statusMessage}
+          <div className={`text-[11px] px-3 py-2 rounded-lg border space-y-2 ${saveStatus === "FAILED" ? "border-rose-500/30 bg-rose-500/10 text-rose-200" : "border-white/[0.06] bg-white/[0.02] text-slate-300"}`}>
+            <div>{statusMessage}</div>
+            {!isExtracting && qualifiedLeads.length === 0 && searchMetrics && (
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <span className="text-[10px] font-mono text-slate-400">
+                  Discovered: {searchMetrics.candidates_scanned} • Both: {searchMetrics.both_email_and_phone_count || 0} • Email-only: {searchMetrics.email_only_count || 0} • Phone-only: {searchMetrics.phone_only_count || 0} • Duplicates: {searchMetrics.duplicates_skipped}
+                </span>
+                {contactRequirement === "EMAIL_AND_PHONE" && (
+                  <button
+                    type="button"
+                    onClick={() => setContactRequirement("EMAIL_OR_PHONE")}
+                    className="px-2 py-0.5 rounded bg-blue-500/20 hover:bg-blue-500/30 border border-blue-500/30 text-blue-200 text-[10px] font-semibold cursor-pointer transition-colors"
+                  >
+                    Switch to Email OR Phone
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {partialContactLeads.length > 0 && !isExtracting && (
+          <div className="rounded-xl border border-amber-500/25 bg-amber-500/[0.05] p-3 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-bold text-amber-300">
+                Partial Contact Prospects ({partialContactLeads.length}) — Missing Email or Phone (Not Saved to Complete Leads)
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowPartialLeads((v) => !v)}
+                className="text-[10px] font-semibold text-amber-200 underline cursor-pointer"
+              >
+                {showPartialLeads ? "Hide Partial List" : "View Partial List"}
+              </button>
+            </div>
+            {showPartialLeads && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2 max-h-56 overflow-y-auto pr-1">
+                {partialContactLeads.map((pl) => (
+                  <div key={pl.id} className="p-2 rounded-lg bg-black/30 border border-white/[0.06] text-[10px] flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-bold text-white truncate">{pl.business_name}</div>
+                      <div className="text-slate-400 truncate">{pl.email || pl.phone || pl.website}</div>
+                    </div>
+                    <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 shrink-0">{pl.partial_reason}</span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
 

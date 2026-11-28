@@ -109,7 +109,9 @@ export function parseContactRequirement(raw?: any): ContactRequirement {
   if (r === "EMAIL_AND_PHONE" || r === "BOTH") return "EMAIL_AND_PHONE";
   if (r === "EMAIL_ONLY") return "EMAIL_ONLY";
   if (r === "PHONE_ONLY") return "PHONE_ONLY";
-  return "EMAIL_OR_PHONE";
+  if (r === "EMAIL_OR_PHONE") return "EMAIL_OR_PHONE";
+  // Default: require BOTH email AND phone for maximum lead quality
+  return "EMAIL_AND_PHONE";
 }
 
 export function parseMapsCountriesAndCities(body: any): {
@@ -483,7 +485,9 @@ export async function processMapsBatchStep(
         input.countryStats[task.country].missing_contact++;
         continue;
       }
-      if (input.contactRequirement === "EMAIL_AND_PHONE" && !phoneNorm.valid) {
+      // For EMAIL_AND_PHONE: allow places with a website but no phone yet — the crawl may find the phone number on the site
+      // Only skip if there is absolutely no website AND no phone (truly no data to work with)
+      if (input.contactRequirement === "EMAIL_AND_PHONE" && !phoneNorm.valid && (!domain || domain.length < 4)) {
         missingContactDelta++;
         input.countryStats[task.country].missing_contact++;
         continue;
@@ -542,8 +546,14 @@ export async function processMapsBatchStep(
         const c = chunk[idx];
         const disc = contactResults[idx];
 
+        const locationLabel = task.city ? `${task.city}, ${task.country}` : task.country;
+        const mapsLink = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+          `${c.title} ${c.place.address || locationLabel}`.trim()
+        )}`;
+        const effectivePhone = c.phone || disc.phone || "";
+        const effectivePhoneSourceUrl = c.phone ? mapsLink : (disc.phoneSourceUrl || (c.domain ? `https://${c.domain}` : mapsLink));
         const contactValidation = evaluateContactRequirement(
-          { email: disc.email, phone: c.phone },
+          { email: disc.email, phone: effectivePhone },
           input.contactRequirement,
           task.country
         );
@@ -576,21 +586,16 @@ export async function processMapsBatchStep(
         if (contactValidation.normalizedEmail) input.seenEmails.add(contactValidation.normalizedEmail);
         if (contactValidation.normalizedPhone) input.seenPhones.add(contactValidation.normalizedPhone);
 
-        const locationLabel = task.city ? `${task.city}, ${task.country}` : task.country;
         const qualityResult = calculateLeadQualityScore({
           business_name: c.title,
           website: c.rawWebsite || (c.domain ? `https://${c.domain}` : ""),
           email: contactValidation.normalizedEmail || disc.email,
-          phone: contactValidation.normalizedPhone || c.phone,
+          phone: contactValidation.normalizedPhone || effectivePhone,
           country: task.country,
           city: task.city || "",
           address: String(c.place.address || "").trim(),
           source: "Google Maps (Serper Places)",
         });
-
-        const mapsLink = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
-          `${c.title} ${c.place.address || locationLabel}`.trim()
-        )}`;
 
         const { verifyLeadEmailTruthfully, evaluatePhoneQualityTruthfully } = await import("@/lib/contact-verification");
         const emailText = contactValidation.normalizedEmail || disc.email || "";
@@ -598,12 +603,12 @@ export async function processMapsBatchStep(
           ? await verifyLeadEmailTruthfully(emailText, { resolveMx: true })
           : null;
         const phoneCheck = evaluatePhoneQualityTruthfully(
-          contactValidation.normalizedPhone || c.phone || "",
+          contactValidation.normalizedPhone || effectivePhone,
           task.country,
-          mapsLink
+          effectivePhoneSourceUrl
         );
         const finalEmail = emailCheck?.email || emailText;
-        const finalPhone = phoneCheck.normalized || contactValidation.normalizedPhone || c.phone || "";
+        const finalPhone = phoneCheck.normalized || contactValidation.normalizedPhone || effectivePhone;
         const verifiedAtIso = emailCheck?.checkedAt || phoneCheck.checkedAt || new Date().toISOString();
 
         const signals: string[] = [];
@@ -620,7 +625,7 @@ export async function processMapsBatchStep(
           email_source_url: disc.emailSourceUrl || (c.domain ? `https://${c.domain}` : ""),
           email_status: emailCheck ? emailCheck.displayLabel : "Not Found",
           phone: finalPhone,
-          phone_source_url: mapsLink,
+          phone_source_url: effectivePhoneSourceUrl,
           phone_status: phoneCheck.displayLabel,
           last_verified_at: verifiedAtIso,
           collection_timestamp: verifiedAtIso,

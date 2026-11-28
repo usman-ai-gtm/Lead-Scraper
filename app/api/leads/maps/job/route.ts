@@ -54,7 +54,7 @@ function serializeJob(row: any) {
     countries: payload.countries || [],
     specific_cities_enabled: Boolean(payload.specific_cities_enabled),
     cities: payload.cities || [],
-    contact_requirement: payload.contact_requirement || "EMAIL_OR_PHONE",
+    contact_requirement: payload.contact_requirement || "EMAIL_AND_PHONE",
     candidates_processed: payload.candidates_processed || 0,
     eligible_count: payload.eligible_count ?? row.progress_count ?? 0,
     duplicates_skipped: payload.duplicates_skipped || 0,
@@ -331,7 +331,7 @@ export async function POST(req: Request) {
       const stepRes = await processMapsBatchStep({
         serperKey,
         keyword: jobRow.keyword,
-        contactRequirement: payload.contact_requirement || "EMAIL_OR_PHONE",
+        contactRequirement: payload.contact_requirement || "EMAIL_AND_PHONE",
         requestedQuantity: effectiveRequestedQty,
         queue: payload.queue || [],
         cursor: payload.cursor || 0,

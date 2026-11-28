@@ -19,7 +19,11 @@ export interface SearchIntentResult {
   industry: string;
   target_audience: string;
   detected_country: string;
+  detected_countries?: string[];
   detected_city: string;
+  business_size?: string;
+  requested_quantity?: number;
+  buying_signals?: string[];
   hiring_role?: string;
   tech_stack_hint?: string;
   search_variations: string[];
@@ -75,6 +79,29 @@ function extractHiringRole(raw: string): string {
     .trim();
 }
 
+function extractMultiCountriesFromQuery(qClean: string): string[] {
+  const found: string[] = [];
+  const checks: Array<{ re: RegExp; country: string }> = [
+    { re: /\b(united states|u\.s\.a\.|usa|u\.s\.|texas|new york|nyc|california|los angeles|chicago|florida|miami)\b/i, country: "United States" },
+    { re: /\b(united kingdom|uk|britain|england|london|manchester|birmingham)\b/i, country: "United Kingdom" },
+    { re: /\b(canada|toronto|vancouver|montreal)\b/i, country: "Canada" },
+    { re: /\b(australia|sydney|melbourne|brisbane)\b/i, country: "Australia" },
+    { re: /\b(dubai|abu dhabi|sharjah|uae|united arab emirates)\b/i, country: "United Arab Emirates" },
+    { re: /\b(germany|deutschland|berlin|munich|hamburg|frankfurt)\b/i, country: "Germany" },
+    { re: /\b(pakistan|karachi|lahore|islamabad)\b/i, country: "Pakistan" },
+    { re: /\b(india|mumbai|delhi|bangalore|bengaluru|hyderabad|chennai|pune)\b/i, country: "India" },
+    { re: /\b(saudi arabia|ksa|riyadh|jeddah)\b/i, country: "Saudi Arabia" },
+    { re: /\b(singapore)\b/i, country: "Singapore" },
+    { re: /\b(france|paris)\b/i, country: "France" },
+  ];
+  for (const c of checks) {
+    if (c.re.test(qClean) && !found.includes(c.country)) {
+      found.push(c.country);
+    }
+  }
+  return found;
+}
+
 function heuristicSearchIntent(
   query: string,
   explicitCountry?: string,
@@ -85,7 +112,8 @@ function heuristicSearchIntent(
   const qClean = query.toLowerCase();
   const explicitGeo = resolveGeoSpec(explicitCountry, explicitCity);
 
-  let detectedCountry = explicitGeo.countryName !== "Global" ? explicitGeo.countryName : "";
+  const multiCountries = extractMultiCountriesFromQuery(qClean);
+  let detectedCountry = explicitGeo.countryName !== "Global" ? explicitGeo.countryName : (multiCountries[0] || "");
   let detectedCity = explicitGeo.cityName;
 
   for (const loc of INLINE_LOCATION_PATTERNS) {
@@ -96,10 +124,37 @@ function heuristicSearchIntent(
     }
   }
 
+  // Extract optional business size, requested quantity, and buying signals without inventing intent
+  const sizeMatch = qClean.match(/\b(small|micro|startup|startups|mid-size|mid-sized|medium|enterprise|large)\b/i);
+  const businessSize = sizeMatch ? sizeMatch[1].toLowerCase() : undefined;
+  const qtyMatch = qClean.match(/\b(?:find|get|need|want|extract)\s+(\d{1,4})\s+(?:leads|businesses|companies|agencies|firms|stores|clinics)\b/i);
+  const requestedQuantity = qtyMatch ? Math.min(1000, Math.max(1, parseInt(qtyMatch[1], 10))) : undefined;
+  const buyingSignals: string[] = [];
+  if (/\b(need(?:s|ing)?\s+(?:a\s+)?(?:new\s+)?website|website development|web design|website redesign)\b/i.test(qClean)) {
+    buyingSignals.push("Website development / redesign need");
+  }
+  if (/\b(need(?:s|ing)?\s+seo|search engine optimization|lead generation|marketing services)\b/i.test(qClean)) {
+    buyingSignals.push("SEO & digital growth need");
+  }
+  if (/\b(hiring|recruiting|open roles?|sales representatives?)\b/i.test(qClean)) {
+    buyingSignals.push("Active hiring signal");
+  }
+  if (/\b(international buyers|export|exporting|global buyers)\b/i.test(qClean)) {
+    buyingSignals.push("International export / buyer expansion");
+  }
+
   const useCase = classifyUseCaseIntent(query, explicitFocus);
   const profileMeta = B2B_USE_CASE_PROFILES[useCase];
 
   let cleanKeyword = stripGeoBoilerplate(query) || query.trim();
+  // Clean up long natural-language prospect/client sentences into actionable commercial search terms
+  if (cleanKeyword.split(/\s+/).length > 7) {
+    cleanKeyword = cleanKeyword
+      .replace(/^(?:we are|i am|our agency is|looking to find|find potential clients for my|find businesses that may need|businesses that need)\s+/i, "")
+      .replace(/\b(?:that have websites|looking for international buyers|that may need|serving small businesses)\b/gi, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
   let targetBusinessType = profileMeta.label;
   let industry = "B2B & Commercial";
   let hiringRole = "";
@@ -204,7 +259,11 @@ function heuristicSearchIntent(
     industry,
     target_audience: businessProfile?.target_customer_type || `Commercial prospects for ${baseTerm}`,
     detected_country: detectedCountry || explicitCountry || "United States",
+    ...(multiCountries.length > 0 ? { detected_countries: multiCountries } : {}),
     detected_city: detectedCity || explicitCity || "",
+    ...(businessSize ? { business_size: businessSize } : {}),
+    ...(requestedQuantity ? { requested_quantity: requestedQuantity } : {}),
+    ...(buyingSignals.length > 0 ? { buying_signals: buyingSignals } : {}),
     ...(hiringRole ? { hiring_role: hiringRole } : {}),
     ...(techStackHint ? { tech_stack_hint: techStackHint } : {}),
     search_variations: Array.from(new Set(variations)).slice(0, 5),

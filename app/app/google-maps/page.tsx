@@ -50,7 +50,7 @@ function GoogleMapsLeadComponent() {
   const [requestedQuantity, setRequestedQuantity] = useState<number>(50);
   const [contactFilter, setContactFilter] = useState<
     "EMAIL_AND_PHONE" | "EMAIL_ONLY" | "PHONE_ONLY" | "EMAIL_OR_PHONE"
-  >("EMAIL_OR_PHONE");
+  >("EMAIL_AND_PHONE"); // Default: require both email AND phone
 
   useEffect(() => {
     const qKeyword = searchParams.get("keyword") || searchParams.get("query") || "";
@@ -407,14 +407,8 @@ function GoogleMapsLeadComponent() {
           <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
             {[
               {
-                id: "EMAIL_OR_PHONE",
-                label: "Email OR Phone",
-                desc: "Matches businesses with either a syntax-checked email or valid phone.",
-                color: "purple",
-              },
-              {
                 id: "EMAIL_AND_PHONE",
-                label: "Email AND Phone",
+                label: "Email AND Phone (Default)",
                 desc: "Requires BOTH syntax-checked website email AND phone number.",
                 color: "amber",
               },
@@ -429,6 +423,12 @@ function GoogleMapsLeadComponent() {
                 label: "Phone Only",
                 desc: "Returns businesses with a valid phone listed (ideal for local Maps volume).",
                 color: "emerald",
+              },
+              {
+                id: "EMAIL_OR_PHONE",
+                label: "Email OR Phone",
+                desc: "Matches businesses with either a syntax-checked email or valid phone.",
+                color: "purple",
               },
             ].map((opt) => {
               const active = contactFilter === opt.id;

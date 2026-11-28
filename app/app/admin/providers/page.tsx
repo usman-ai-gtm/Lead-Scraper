@@ -80,9 +80,9 @@ export default function AdminProvidersPage() {
     setSavingGemini(true);
     try {
       await api.post("/providers", {
-        provider_id: 3, // Gemini AI Studio
+        provider_id: 2, // Gemini AI Studio
         api_key: geminiKeyInput.trim(),
-        model_name: "gemini-2.5-flash",
+        model_name: "gemini-3.5-flash-lite",
       });
       setToastMsg("Google Gemini API Key securely stored and activated!");
       setGeminiKeyInput("");
@@ -98,7 +98,7 @@ export default function AdminProvidersPage() {
     setDiscoveringGemini(true);
     try {
       // Find Gemini provider
-      const res = await api.post<any>("/providers/3/test");
+      const res = await api.post<any>("/providers/2/test");
       if (res && res.status === "CONNECTED") {
         setGeminiModels([
           "gemini-2.5-flash",

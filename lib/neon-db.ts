@@ -271,6 +271,9 @@ export async function saveNeonSearchRecordAndLeads(
       ]
     );
 
+    let insertedCount = 0;
+    let updatedCount = 0;
+
     for (const lead of qualifiedLeads) {
       const bName = String(lead.business_name || lead.name || "").trim();
       const email = String(lead.email || "").trim();
@@ -301,7 +304,7 @@ export async function saveNeonSearchRecordAndLeads(
                OR (normalized_domain = $3 AND $3 != '')
                OR (place_id = $4 AND $4 != '')
                OR (normalized_phone = $5 AND $5 != '')
-               OR (source_url = $6 AND $6 != '')
+               OR ($2 = '' AND $3 = '' AND $4 = '' AND $5 = '' AND source_url = $6 AND $6 != '')
              )
            LIMIT 1`,
           [workspaceId, normEmail, normDom, placeId, normPhone, sourceUrlClean]
@@ -353,6 +356,7 @@ export async function saveNeonSearchRecordAndLeads(
               leadId,
             ]
           );
+          updatedCount++;
         } catch {}
       } else {
         const ins = await sql.query(
@@ -426,6 +430,7 @@ export async function saveNeonSearchRecordAndLeads(
           ]
         );
         leadId = ins[0]?.id || null;
+        if (leadId) insertedCount++;
       }
 
       if (leadId) {
@@ -454,6 +459,8 @@ export async function saveNeonSearchRecordAndLeads(
       search_time: pkt.time,
       completion_time: pkt.completionTime,
       created_at: nowIso,
+      inserted_count: insertedCount,
+      updated_count: updatedCount,
       leads: qualifiedLeads,
     };
   } catch (e) {

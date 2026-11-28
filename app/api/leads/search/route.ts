@@ -400,7 +400,7 @@ export async function POST(req: Request) {
       "EMAIL_OR_PHONE",
     ].includes(body.contact_requirement)
       ? (body.contact_requirement as ContactRequirement)
-      : "EMAIL_OR_PHONE";
+      : "EMAIL_AND_PHONE"; // Default: require both email AND phone for highest quality leads
 
     if (!rawKeyword && !rawIndustry && !useBusinessProfile) {
       return NextResponse.json(
@@ -530,7 +530,22 @@ export async function POST(req: Request) {
     let candidatesScanned = 0;
     let excludedExistingDuplicates = 0;
     let missingContactCount = 0;
+    let rejectedNoise = 0;
+    let rejectedGenericTitle = 0;
+    let businessesWithWebsite = 0;
+    let totalEmailsFound = 0;
+    let totalPhonesFound = 0;
+    let bothEmailAndPhoneCount = 0;
+    let emailOnlyCount = 0;
+    let phoneOnlyCount = 0;
+    let noContactCount = 0;
+    let missingEmailOnlyRejected = 0;
+    let missingPhoneOnlyRejected = 0;
+    let missingBothRejected = 0;
+    let dbInsertionsSuccessful = 0;
+    const partialContactLeads: Array<QualifiedLeadItem & { partial_reason: string }> = [];
     const failedProviders: string[] = [];
+    const providerErrorDetails: Array<{ provider: string; status_code: number; reason: string; category: string }> = [];
 
     const sourceStats: Record<string, SourceStatus> = {};
     const registerChannelStat = (id: string, name: string) => {
@@ -675,22 +690,49 @@ export async function POST(req: Request) {
               };
               if (geoSpec.glCode) serperBody.gl = geoSpec.glCode;
 
-              const res = await fetch("https://google.serper.dev/search", {
-                method: "POST",
-                signal: controller.signal,
-                headers: {
-                  "X-API-KEY": serperKey,
-                  "Content-Type": "application/json",
-                },
-                body: JSON.stringify(serperBody),
-              });
-              clearTimeout(timer);
+              const execSerperFetch = async () => {
+                const controller = new AbortController();
+                const timer = setTimeout(() => controller.abort(), 5000);
+                try {
+                  const r = await fetch("https://google.serper.dev/search", {
+                    method: "POST",
+                    signal: controller.signal,
+                    headers: {
+                      "X-API-KEY": serperKey,
+                      "Content-Type": "application/json",
+                    },
+                    body: JSON.stringify(serperBody),
+                  });
+                  clearTimeout(timer);
+                  return r;
+                } catch (e) {
+                  clearTimeout(timer);
+                  throw e;
+                }
+              };
+
+              let res = await execSerperFetch();
+              // Single bounded retry with backoff ONLY for transient 429/502/503/504 errors
+              if ([429, 502, 503, 504].includes(res.status)) {
+                await new Promise((r) => setTimeout(r, 450));
+                res = await execSerperFetch();
+              }
 
               if (!res.ok) {
-                const st = res.status === 429 ? "RATE LIMITED" : "ERROR";
+                const errBody = await res.json().catch(() => null);
+                const errMsg = String(errBody?.message || errBody?.error || "").trim();
+                const isQuota = res.status === 429 || errMsg.toLowerCase().includes("credit") || errMsg.toLowerCase().includes("quota");
+                const st = isQuota ? "RATE LIMITED" : "ERROR";
+                const detailText = errMsg ? `HTTP ${res.status}: ${errMsg}` : `HTTP ${res.status}`;
                 sourceStats[channel.id].status = st;
-                sourceStats[channel.id].error_detail = `HTTP ${res.status}`;
-                failedProviders.push(`${channel.name} (HTTP ${res.status})`);
+                sourceStats[channel.id].error_detail = detailText;
+                failedProviders.push(`${channel.name} (${detailText})`);
+                providerErrorDetails.push({
+                  provider: channel.name,
+                  status_code: res.status,
+                  reason: errMsg || `HTTP ${res.status}`,
+                  category: isQuota ? "QUOTA_EXHAUSTED" : "HTTP_ERROR",
+                });
                 return { channel, items: [] as SerperOrganicItem[] };
               }
               const data = await res.json();
@@ -721,12 +763,14 @@ export async function POST(req: Request) {
             seenUrls.add(normUrl);
 
             if (isNoiseOrListicleResult(link, rawTitle, effectiveUseCase)) {
+              rejectedNoise++;
               continue;
             }
 
             const rawHost = cleanDomain(link);
             if (!rawHost) continue;
             const ownedDomain = extractOwnedCompanyDomain(link);
+            if (ownedDomain) businessesWithWebsite++;
 
             if (ownedDomain && seenDomains.has(ownedDomain)) {
               excludedExistingDuplicates++;
@@ -745,6 +789,7 @@ export async function POST(req: Request) {
 
             const businessName = cleanBusinessName(rawTitle, link, emails[0]);
             if (!businessName || isGenericTitleText(businessName) || businessName.length < 2) {
+              rejectedGenericTitle++;
               continue;
             }
 
@@ -825,7 +870,7 @@ export async function POST(req: Request) {
 
                 // Fallback indexed search on the owned domain if still missing needed contact
                 const stillNeedsEmail = contactRequirement !== "PHONE_ONLY" && !email;
-                const stillNeedsPhone = contactRequirement === "PHONE_ONLY" && !phone;
+                const stillNeedsPhone = (contactRequirement === "PHONE_ONLY" || contactRequirement === "EMAIL_AND_PHONE") && !phone;
                 if ((stillNeedsEmail || stillNeedsPhone) && Date.now() - startTime < 32000) {
                   const fb = await querySerperForDomainContact(targetDomain, serperKey, cand.country);
                   if (!email && fb.email) {
@@ -874,8 +919,55 @@ export async function POST(req: Request) {
             const { cand, email, emailSourceUrl, emailStatus, phone, phoneSourceUrl, phoneStatus, targetDomain, resolvedWebsite, research } = resItem;
 
             const contactEval = evaluateContactRequirement({ email, phone }, contactRequirement, cand.country);
+            if (contactEval.emailValid) totalEmailsFound++;
+            if (contactEval.phoneValid) totalPhonesFound++;
+            if (contactEval.emailValid && contactEval.phoneValid) bothEmailAndPhoneCount++;
+            else if (contactEval.emailValid) emailOnlyCount++;
+            else if (contactEval.phoneValid) phoneOnlyCount++;
+            else noContactCount++;
+
             if (!contactEval.eligible) {
               missingContactCount++;
+              if (!contactEval.emailValid && !contactEval.phoneValid) missingBothRejected++;
+              else if (!contactEval.emailValid) missingEmailOnlyRejected++;
+              else missingPhoneOnlyRejected++;
+
+              if (
+                contactRequirement === "EMAIL_AND_PHONE" &&
+                (contactEval.emailValid || contactEval.phoneValid) &&
+                partialContactLeads.length < 25
+              ) {
+                const pktP = getPktDateTime();
+                partialContactLeads.push({
+                  id: Date.now() + qualifiedLeads.length + partialContactLeads.length + 1000,
+                  business_name: cand.businessName,
+                  website: resolvedWebsite || (cand.link.startsWith("http") ? cand.link : ""),
+                  domain: targetDomain,
+                  email: contactEval.normalizedEmail || "",
+                  email_source_url: contactEval.emailValid ? emailSourceUrl || cand.link : "",
+                  email_status: contactEval.emailValid ? emailStatus : "Not Found",
+                  phone: contactEval.normalizedPhone || "",
+                  phone_source_url: contactEval.phoneValid ? phoneSourceUrl || cand.link : "",
+                  phone_status: contactEval.phoneValid ? phoneStatus : "Not Found",
+                  country: cand.country || "Global",
+                  city: cand.city || "",
+                  address: cand.city ? `${cand.city}, ${cand.country}` : cand.country,
+                  industry: rawIndustry && rawIndustry !== "Any" ? rawIndustry : aiStrategy.industry || effectiveKeyword,
+                  source_platform: cand.platformLabel,
+                  original_source_url: cand.link,
+                  search_keyword: effectiveKeyword,
+                  search_date: pktP.date,
+                  search_time: pktP.time,
+                  saved_date: pktP.date,
+                  saved_time: pktP.time,
+                  extraction_date: pktP.date,
+                  extraction_time: pktP.time,
+                  created_at: new Date().toISOString(),
+                  contact_requirement: contactRequirement,
+                  partial_reason: contactEval.emailValid ? "Missing verified phone" : "Missing verified email",
+                });
+              }
+
               if (countryStats[cand.country]) countryStats[cand.country].missing_contact++;
               continue;
             }
@@ -1068,7 +1160,7 @@ export async function POST(req: Request) {
 
       if (isNeonConfigured()) {
         try {
-          await saveNeonSearchRecordAndLeads(
+          const savedRec: any = await saveNeonSearchRecordAndLeads(
             workspaceId,
             {
               keyword: effectiveKeyword,
@@ -1080,6 +1172,11 @@ export async function POST(req: Request) {
             },
             qualifiedLeads
           );
+          if (savedRec && typeof savedRec.inserted_count === "number") {
+            dbInsertionsSuccessful = savedRec.inserted_count;
+          } else if (savedRec) {
+            dbInsertionsSuccessful = qualifiedLeads.length;
+          }
         } catch (dbErr) {
           console.error("Neon PostgreSQL search auto-save error:", dbErr);
         }
@@ -1116,6 +1213,65 @@ export async function POST(req: Request) {
     const mxVerifiedEmails = qualifiedLeads.filter((l) => String(l.email_status || "").includes("Domain Valid")).length;
     const leadsWithPhone = qualifiedLeads.filter((l) => Boolean(l.phone)).length;
 
+    const allProvidersFailed =
+      candidatesScanned === 0 &&
+      qualifiedLeads.length === 0 &&
+      providerErrorDetails.length > 0;
+    const hasQuotaFailure = providerErrorDetails.some((e) => e.category === "QUOTA_EXHAUSTED");
+
+    const diagnostics = {
+      candidates_discovered: candidatesScanned,
+      candidates_rejected: rejectedNoise + rejectedGenericTitle + missingContactCount + excludedExistingDuplicates,
+      rejection_breakdown: {
+        noise_or_listicle: rejectedNoise,
+        generic_title: rejectedGenericTitle,
+        missing_email: missingEmailOnlyRejected,
+        missing_phone: missingPhoneOnlyRejected,
+        missing_both: missingBothRejected,
+        duplicate_workspace_or_batch: excludedExistingDuplicates,
+      },
+      businesses_with_website: businessesWithWebsite,
+      emails_found: totalEmailsFound,
+      phones_found: totalPhonesFound,
+      both_email_and_phone: bothEmailAndPhoneCount,
+      email_only: emailOnlyCount,
+      phone_only: phoneOnlyCount,
+      no_contact: noContactCount,
+      duplicates: excludedExistingDuplicates,
+      new_records_accepted: qualifiedLeads.length,
+      db_insertions_successful: dbInsertionsSuccessful,
+      provider_errors: providerErrorDetails,
+    };
+
+    if (allProvidersFailed) {
+      const topReason = providerErrorDetails[0]?.reason || "Search provider returned errors";
+      return NextResponse.json(
+        {
+          status: "error",
+          code: hasQuotaFailure ? "PROVIDER_QUOTA_EXHAUSTED" : "PROVIDER_ERROR",
+          search_record_id: searchRecordId,
+          keyword: effectiveKeyword,
+          country: effectiveCountry || "Global",
+          city: effectiveCity || "All Cities",
+          contact_requirement: contactRequirement,
+          qualified_count: 0,
+          candidates_scanned: 0,
+          duplicates_skipped: 0,
+          missing_contact_skipped: 0,
+          failed_providers: Array.from(new Set(failedProviders)),
+          sources_breakdown: Object.values(sourceStats),
+          diagnostics,
+          leads: [],
+          partial_contact_leads: [],
+          duration_ms: durationMs,
+          message: hasQuotaFailure
+            ? `Search provider quota exhausted (${topReason}). Please recharge or update the search API key in Owner API Configuration.`
+            : `Search provider failed before returning results (${topReason}).`,
+        },
+        { status: 503 }
+      );
+    }
+
     return NextResponse.json({
       status: "success",
       search_record_id: searchRecordId,
@@ -1136,12 +1292,18 @@ export async function POST(req: Request) {
       emails_found_count: leadsWithEmail,
       mx_verified_emails_count: mxVerifiedEmails,
       leads_with_phone_count: leadsWithPhone,
+      both_email_and_phone_count: bothEmailAndPhoneCount,
+      email_only_count: emailOnlyCount,
+      phone_only_count: phoneOnlyCount,
+      no_contact_count: noContactCount,
       candidates_scanned: candidatesScanned,
       duplicates_skipped: excludedExistingDuplicates,
       missing_contact_skipped: missingContactCount,
       failed_providers: Array.from(new Set(failedProviders)),
       duration_ms: durationMs,
       leads: qualifiedLeads,
+      partial_contact_leads: partialContactLeads,
+      diagnostics,
       sources_breakdown: Object.values(sourceStats),
       capabilities: getFreeSourceCapabilities(),
       ai_strategy: {
@@ -1161,7 +1323,28 @@ export async function POST(req: Request) {
           ? `Discovered and saved ${qualifiedLeads.length} unique leads (${mxVerifiedEmails} MX-domain verified emails, ${leadsWithPhone} phones) in ${(durationMs / 1000).toFixed(1)}s.`
           : qualifiedLeads.length > 0
           ? `Discovered and saved ${qualifiedLeads.length} unique qualified leads (${leadsWithEmail} emails, ${mxVerifiedEmails} MX-verified, ${leadsWithPhone} phones) out of ${targetCount} requested. (${excludedExistingDuplicates} workspace duplicates excluded; ${missingContactCount} skipped due to contact filter).`
-          : `0 new unique leads matched "${keyword}" in the selected markets under ${contactRequirement.replace(/_/g, " ")}. (${excludedExistingDuplicates} already saved in workspace; ${missingContactCount} lacked required contact fields).`,
+          : (() => {
+              const parts: string[] = [];
+              if (candidatesScanned === 0) {
+                if (failedProviders.length > 0) {
+                  parts.push(`All providers failed to return results (${failedProviders.slice(0,2).join(", ")})`);
+                } else {
+                  parts.push(`No business candidates were discovered for "${keyword}" in the selected market`);
+                }
+              } else {
+                parts.push(`${candidatesScanned} businesses were discovered`);
+                if (missingContactCount > 0) {
+                  parts.push(`${missingContactCount} lacked required ${contactRequirement.replace(/_/g," ")} contact info`);
+                }
+                if (excludedExistingDuplicates > 0) {
+                  parts.push(`${excludedExistingDuplicates} already exist in your workspace`);
+                }
+              }
+              const suggestions = contactRequirement === "EMAIL_AND_PHONE"
+                ? " Try switching to Email Only or Email OR Phone to get more results, or broaden your keyword."
+                : " Try broadening your keyword or adding more countries.";
+              return `0 qualified leads saved. ${parts.join("; ")}.${suggestions}`;
+            })(),
     });
   } catch (err: any) {
     if (currentJobId) {

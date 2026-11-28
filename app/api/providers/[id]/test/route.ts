@@ -39,7 +39,19 @@ export async function POST(req: Request, { params }: { params: { id: string } })
         headers: { "X-API-KEY": envKey, "Content-Type": "application/json" },
         body: JSON.stringify({ q: "ping", num: 1 }),
       });
-      status = res.ok ? "CONNECTED" : `HTTP_${res.status}`;
+      if (res.ok) {
+        status = "CONNECTED";
+      } else {
+        const errBody = await res.json().catch(() => null);
+        const msg = String(errBody?.message || errBody?.error || "");
+        if (msg.toLowerCase().includes("credit") || res.status === 429) {
+          status = "QUOTA_EXHAUSTED";
+          detailMsg = msg || `HTTP_${res.status}`;
+        } else {
+          status = `HTTP_${res.status}`;
+          detailMsg = msg;
+        }
+      }
     } else if (pNameLower.includes("gemini")) {
       const res = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(envKey)}`

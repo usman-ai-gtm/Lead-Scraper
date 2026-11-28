@@ -122,8 +122,8 @@ export function WhatsAppModal({ isOpen, onClose, lead, onStatusUpdated }: WhatsA
               {lead.whatsapp_status === "CONFIRMED"
                 ? "Confirmed Manually"
                 : lead.whatsapp_status === "NOT_CONFIRMED"
-                ? "Not Registered / Unconfirmed"
-                : "Not Checked (Open WhatsApp to check)"}
+                  ? "Not Registered / Unconfirmed"
+                  : "Not Checked (Open WhatsApp to check)"}
             </span>
           </div>
         </div>
