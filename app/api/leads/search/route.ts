@@ -55,6 +55,8 @@ import {
   QualifiedLeadItem,
   DiscoveredContact,
 } from "@/lib/search-intelligence";
+import { executeMultiProviderSearch, UnifiedSearchOrganicResult } from "@/lib/search-providers";
+import { resolveProviderKey } from "@/lib/provider-credentials";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -304,31 +306,15 @@ function buildIntentChannels(
 async function resolveOfficialCompanyDomain(
   businessName: string,
   country: string,
-  serperKey: string
+  activeSearchKey: string
 ): Promise<string> {
-  if (!businessName || !serperKey) return "";
+  if (!businessName || !activeSearchKey) return "";
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 2800);
     const shortCo =
       country === "United States" ? "USA" : country === "United Kingdom" ? "UK" : country === "Global" ? "" : country;
-    const res = await fetch("https://google.serper.dev/search", {
-      method: "POST",
-      signal: controller.signal,
-      headers: {
-        "X-API-KEY": serperKey,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        q: `"${businessName}" ${shortCo} official website -site:linkedin.com -site:greenhouse.io -site:lever.co -site:indeed.com -site:glassdoor.com`,
-        num: 4,
-      }),
-    });
-    clearTimeout(timer);
-    if (!res.ok) return "";
-    const data = await res.json();
-    const organic: SerperOrganicItem[] = data.organic || [];
-    for (const o of organic) {
+    const q = `"${businessName}" ${shortCo} official website -site:linkedin.com -site:greenhouse.io -site:lever.co -site:indeed.com -site:glassdoor.com`;
+    const searchResp = await executeMultiProviderSearch(q, { numResults: 4, targetCountry: country });
+    for (const o of searchResp.results) {
       const owned = extractOwnedCompanyDomain(o.link);
       if (owned) return owned;
     }
@@ -435,12 +421,17 @@ export async function POST(req: Request) {
       );
     }
 
-    const serperKey = (process.env.SERPER_API_KEY || "").trim();
-    if (!serperKey || serperKey.startsWith("your_")) {
+    const activeSearchKey = (await resolveProviderKey("serper", "SERPER_API_KEY")) ||
+      (await resolveProviderKey("serpapi", "SERPAPI_API_KEY")) ||
+      (await resolveProviderKey("tavily", "TAVILY_API_KEY")) ||
+      (await resolveProviderKey("exa", "EXA_API_KEY")) ||
+      (process.env.SERPER_API_KEY || "").trim();
+
+    if (!activeSearchKey) {
       return NextResponse.json(
         {
           status: "error",
-          message: "Search engine API provider is currently being configured by system administrator.",
+          message: "Search engine API provider is currently being configured by system administrator. Please ensure SerpAPI, Tavily, Exa, or Serper keys are configured.",
           qualified_count: 0,
           leads: [],
         },
@@ -601,7 +592,7 @@ export async function POST(req: Request) {
         } else {
           const chResolved = await Promise.all(
             chRes.companies.slice(0, 6).map(async (comp) => {
-              const dom = await resolveOfficialCompanyDomain(comp.companyName, "United Kingdom", serperKey);
+              const dom = await resolveOfficialCompanyDomain(comp.companyName, "United Kingdom", activeSearchKey);
               return { comp, dom };
             })
           );
@@ -676,67 +667,38 @@ export async function POST(req: Request) {
 
         const variation = combinedVariations[(pageNum - 1) % combinedVariations.length] || effectiveKeyword;
 
-        // 1. Fire channel Serper queries concurrently for this page
+        // 1. Fire multi-provider search queries across channels with automated fallback
         const serperResults = await Promise.all(
           channels.map(async (channel) => {
             const qStr = channel.buildQuery(variation, currentCity, currentCountry, geoSpec.glCode);
             try {
-              const controller = new AbortController();
-              const timer = setTimeout(() => controller.abort(), 5000);
-              const serperBody: Record<string, any> = {
-                q: qStr,
-                num: 10,
-                page: pageNum,
-              };
-              if (geoSpec.glCode) serperBody.gl = geoSpec.glCode;
+              const searchResp = await executeMultiProviderSearch(qStr, {
+                numResults: 10,
+                countryCode: geoSpec.glCode,
+                targetCountry: currentCountry,
+              });
 
-              const execSerperFetch = async () => {
-                const controller = new AbortController();
-                const timer = setTimeout(() => controller.abort(), 5000);
-                try {
-                  const r = await fetch("https://google.serper.dev/search", {
-                    method: "POST",
-                    signal: controller.signal,
-                    headers: {
-                      "X-API-KEY": serperKey,
-                      "Content-Type": "application/json",
-                    },
-                    body: JSON.stringify(serperBody),
-                  });
-                  clearTimeout(timer);
-                  return r;
-                } catch (e) {
-                  clearTimeout(timer);
-                  throw e;
-                }
-              };
-
-              let res = await execSerperFetch();
-              // Single bounded retry with backoff ONLY for transient 429/502/503/504 errors
-              if ([429, 502, 503, 504].includes(res.status)) {
-                await new Promise((r) => setTimeout(r, 450));
-                res = await execSerperFetch();
-              }
-
-              if (!res.ok) {
-                const errBody = await res.json().catch(() => null);
-                const errMsg = String(errBody?.message || errBody?.error || "").trim();
-                const isQuota = res.status === 429 || errMsg.toLowerCase().includes("credit") || errMsg.toLowerCase().includes("quota");
-                const st = isQuota ? "RATE LIMITED" : "ERROR";
-                const detailText = errMsg ? `HTTP ${res.status}: ${errMsg}` : `HTTP ${res.status}`;
-                sourceStats[channel.id].status = st;
-                sourceStats[channel.id].error_detail = detailText;
-                failedProviders.push(`${channel.name} (${detailText})`);
+              if (searchResp.results.length === 0 && searchResp.error) {
+                const isQuota = searchResp.errorCode === "PROVIDER_QUOTA_EXHAUSTED";
+                sourceStats[channel.id].status = isQuota ? "RATE LIMITED" : "ERROR";
+                sourceStats[channel.id].error_detail = searchResp.error;
+                failedProviders.push(`${channel.name} (${searchResp.error})`);
                 providerErrorDetails.push({
-                  provider: channel.name,
-                  status_code: res.status,
-                  reason: errMsg || `HTTP ${res.status}`,
+                  provider: `${channel.name} [${searchResp.providerUsed}]`,
+                  status_code: isQuota ? 429 : 500,
+                  reason: searchResp.error,
                   category: isQuota ? "QUOTA_EXHAUSTED" : "HTTP_ERROR",
                 });
                 return { channel, items: [] as SerperOrganicItem[] };
               }
-              const data = await res.json();
-              const organic: SerperOrganicItem[] = Array.isArray(data?.organic) ? data.organic : [];
+
+              const organic: SerperOrganicItem[] = searchResp.results.map((r) => ({
+                title: r.title,
+                link: r.link,
+                snippet: r.snippet,
+                position: r.position,
+              }));
+
               if (organic.length === 0 && pageNum === 1 && sourceStats[channel.id].leads_contributed === 0) {
                 sourceStats[channel.id].status = "NO RESULTS";
               }
@@ -844,7 +806,7 @@ export async function POST(req: Request) {
                 ((!email && contactRequirement !== "PHONE_ONLY") || (!phone && contactRequirement !== "EMAIL_ONLY")) &&
                 Date.now() - startTime < 31000
               ) {
-                const resolvedDom = await resolveOfficialCompanyDomain(cand.businessName, cand.country, serperKey);
+                const resolvedDom = await resolveOfficialCompanyDomain(cand.businessName, cand.country, activeSearchKey);
                 if (resolvedDom && !seenDomains.has(resolvedDom)) {
                   targetDomain = resolvedDom;
                   resolvedWebsite = `https://${resolvedDom}`;
@@ -872,7 +834,7 @@ export async function POST(req: Request) {
                 const stillNeedsEmail = contactRequirement !== "PHONE_ONLY" && !email;
                 const stillNeedsPhone = (contactRequirement === "PHONE_ONLY" || contactRequirement === "EMAIL_AND_PHONE") && !phone;
                 if ((stillNeedsEmail || stillNeedsPhone) && Date.now() - startTime < 32000) {
-                  const fb = await querySerperForDomainContact(targetDomain, serperKey, cand.country);
+                  const fb = await querySerperForDomainContact(targetDomain, activeSearchKey, cand.country);
                   if (!email && fb.email) {
                     email = fb.email;
                     emailSourceUrl = fb.emailSourceUrl || `https://${targetDomain}`;

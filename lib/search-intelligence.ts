@@ -711,6 +711,43 @@ export async function crawlWebsiteForContacts(
     }
   }
 
+  // --- Firecrawl Fallback for Anti-Bot / Obfuscated Sites ---
+  if (!discoveredEmail && !discoveredPhone) {
+    try {
+      const { resolveProviderKey } = await import("@/lib/provider-credentials");
+      const firecrawlKey = await resolveProviderKey("firecrawl", "FIRECRAWL_API_KEY");
+      if (firecrawlKey) {
+        const fcRes = await fetch("https://api.firecrawl.dev/v0/scrape", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${firecrawlKey}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ url: `https://${normDom}`, pageOptions: { onlyMainContent: false } }),
+        });
+        if (fcRes.ok) {
+          const fcData = await fcRes.json().catch(() => ({}));
+          const mdContent = String(fcData?.data?.markdown || fcData?.data?.content || "");
+          if (mdContent.length > 50) {
+            const { emails, phones } = extractContactsFromText(mdContent, options?.countryName);
+            if (emails.length > 0) {
+              discoveredEmail = emails[0];
+              emailSourceUrl = `https://${normDom}`;
+              emailStatus = "Publicly Listed";
+            }
+            if (phones.length > 0) {
+              discoveredPhone = phones[0];
+              phoneSourceUrl = `https://${normDom}`;
+              phoneStatus = "Format Valid";
+            }
+          }
+        }
+      }
+    } catch {
+      // Firecrawl optional fallback silent
+    }
+  }
+
   let finalEmail = discoveredEmail;
   let finalEmailStatus = emailStatus;
   let finalPhone = discoveredPhone;

@@ -6,6 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
 import { ForcedPasswordModal } from "@/components/auth/ForcedPasswordModal";
 import { MapsJobProvider, useMapsJob } from "@/lib/maps-job-context";
+import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import {
   LayoutDashboard, Search, Database, Download, Settings,
   Shield, Users2, SlidersHorizontal, Activity, LogOut,
@@ -460,6 +461,9 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
                 </div>
               )}
             </div>
+
+            {/* Theme Switcher */}
+            <ThemeToggle />
 
             {/* User Profile Capsule */}
             <Link

@@ -1,20 +1,266 @@
+export type ProviderCategory = "Web Search" | "Website Crawling" | "AI Model / LLM" | "Business Data";
+
 export interface DefaultProvider {
   id: number;
+  providerKey: string;
   name: string;
-  type: string;
+  category: ProviderCategory;
   model: string;
-  apiKey: string;
-  envVar?: string;
-  status: string;
+  envVar: string;
+  description: string;
+  defaultPriority: number;
 }
 
-// Note: No API keys or key prefixes are stored in source control.
-// Runtime integrations resolve exclusively from server environment variables.
+/**
+ * USMAN AI GTM — Comprehensive Provider Registry (22 Official Candidates + Free Fallbacks)
+ * Categorized strictly by actual API function to avoid conflating AI models with web searchers.
+ */
 export const USMAN_DEFAULT_29_PROVIDERS: DefaultProvider[] = [
-  { id: 1, name: "Serper API", type: "Search Engine", model: "google-search", apiKey: "", envVar: "SERPER_API_KEY", status: "Active" },
-  { id: 2, name: "Gemini AI Studio", type: "Primary Researcher", model: "gemini-3.5-flash-lite", apiKey: "", envVar: "GEMINI_API_KEY", status: "Active" },
-  { id: 3, name: "Groq Cloud", type: "Optional Reasoner", model: "llama-3.3-70b-versatile", apiKey: "", envVar: "GROQ_API_KEY", status: "Standby" },
-  { id: 4, name: "OpenAI API", type: "Optional Assistant", model: "gpt-4o-mini", apiKey: "", envVar: "OPENAI_API_KEY", status: "Standby" },
-  { id: 5, name: "Anthropic API", type: "Optional Research", model: "claude-3-5-sonnet", apiKey: "", envVar: "ANTHROPIC_API_KEY", status: "Standby" },
-  { id: 6, name: "SerpAPI", type: "Optional Search Backup", model: "google", apiKey: "", envVar: "SERPAPI_API_KEY", status: "Standby" },
+  // --- 1. Web Search & Discovery Providers ---
+  {
+    id: 1,
+    providerKey: "serper",
+    name: "Serper API",
+    category: "Web Search",
+    model: "google-search-places",
+    envVar: "SERPER_API_KEY",
+    description: "High-speed Google Search & Google Maps Places API",
+    defaultPriority: 1,
+  },
+  {
+    id: 2,
+    providerKey: "serpapi",
+    name: "SerpAPI",
+    category: "Web Search",
+    model: "google-search-and-maps",
+    envVar: "SERPAPI_API_KEY",
+    description: "Multi-engine SERP & Google Maps extraction provider",
+    defaultPriority: 2,
+  },
+  {
+    id: 3,
+    providerKey: "tavily",
+    name: "Tavily AI Search",
+    category: "Web Search",
+    model: "search-advanced",
+    envVar: "TAVILY_API_KEY",
+    description: "Agentic AI web search API built for factual research",
+    defaultPriority: 3,
+  },
+  {
+    id: 4,
+    providerKey: "exa",
+    name: "Exa AI Search",
+    category: "Web Search",
+    model: "neural-search",
+    envVar: "EXA_API_KEY",
+    description: "Neural web search and company semantic discovery engine",
+    defaultPriority: 4,
+  },
+
+  // --- 2. Website Crawling & Scraping ---
+  {
+    id: 5,
+    providerKey: "firecrawl",
+    name: "Firecrawl",
+    category: "Website Crawling",
+    model: "web-scrape-markdown",
+    envVar: "FIRECRAWL_API_KEY",
+    description: "Advanced website crawler and anti-bot content extractor",
+    defaultPriority: 1,
+  },
+
+  // --- 3. AI / LLM Inference Providers ---
+  {
+    id: 6,
+    providerKey: "gemini",
+    name: "Gemini AI Studio",
+    category: "AI Model / LLM",
+    model: "gemini-3.5-flash-lite",
+    envVar: "GEMINI_API_KEY",
+    description: "Primary NLP search query parser and email personalizer",
+    defaultPriority: 1,
+  },
+  {
+    id: 7,
+    providerKey: "groq",
+    name: "Groq Cloud",
+    category: "AI Model / LLM",
+    model: "llama-3.3-70b-versatile",
+    envVar: "GROQ_API_KEY",
+    description: "Ultra-fast LPU inference for prompt processing",
+    defaultPriority: 2,
+  },
+  {
+    id: 8,
+    providerKey: "cerebras",
+    name: "Cerebras Cloud",
+    category: "AI Model / LLM",
+    model: "llama3.1-70b",
+    envVar: "CEREBRAS_API_KEY",
+    description: "Wafer-scale high-throughput LLM reasoning engine",
+    defaultPriority: 3,
+  },
+  {
+    id: 9,
+    providerKey: "sambanova",
+    name: "SambaNova Cloud",
+    category: "AI Model / LLM",
+    model: "Meta-Llama-3.1-70B-Instruct",
+    envVar: "SAMBANOVA_API_KEY",
+    description: "Enterprise fast inference for structured classification",
+    defaultPriority: 4,
+  },
+  {
+    id: 10,
+    providerKey: "openrouter",
+    name: "OpenRouter AI",
+    category: "AI Model / LLM",
+    model: "auto-router",
+    envVar: "OPENROUTER_API_KEY",
+    description: "Unified gateway routing across 100+ multi-provider LLMs",
+    defaultPriority: 5,
+  },
+  {
+    id: 11,
+    providerKey: "aiml",
+    name: "AIML API",
+    category: "AI Model / LLM",
+    model: "gpt-4o-mini-compat",
+    envVar: "AIML_API_KEY",
+    description: "Multi-model AI proxy for text and embedding generation",
+    defaultPriority: 6,
+  },
+  {
+    id: 12,
+    providerKey: "plugsky",
+    name: "Plugsky AI",
+    category: "AI Model / LLM",
+    model: "chat-instruct",
+    envVar: "PLUGSKY_API_KEY",
+    description: "High-performance API provider for AI completions",
+    defaultPriority: 7,
+  },
+  {
+    id: 13,
+    providerKey: "deepseek",
+    name: "DeepSeek API",
+    category: "AI Model / LLM",
+    model: "deepseek-chat",
+    envVar: "DEEPSEEK_API_KEY",
+    description: "Cost-effective reasoning and code generation models",
+    defaultPriority: 8,
+  },
+  {
+    id: 14,
+    providerKey: "cloudflare",
+    name: "Cloudflare Workers AI",
+    category: "AI Model / LLM",
+    model: "@cf/meta/llama-3.1-8b-instruct",
+    envVar: "CLOUDFLARE_AI_KEY",
+    description: "Serverless edge AI model inference network",
+    defaultPriority: 9,
+  },
+  {
+    id: 15,
+    providerKey: "cohere",
+    name: "Cohere AI",
+    category: "AI Model / LLM",
+    model: "command-r-plus",
+    envVar: "COHERE_API_KEY",
+    description: "Enterprise semantic understanding and RAG classification",
+    defaultPriority: 10,
+  },
+  {
+    id: 16,
+    providerKey: "siliconflow",
+    name: "SiliconFlow",
+    category: "AI Model / LLM",
+    model: "Qwen/Qwen2.5-7B-Instruct",
+    envVar: "SILICONFLOW_API_KEY",
+    description: "Scalable cloud inference for open-source AI models",
+    defaultPriority: 11,
+  },
+  {
+    id: 17,
+    providerKey: "aion",
+    name: "Aion Labs",
+    category: "AI Model / LLM",
+    model: "aion-chat-v2",
+    envVar: "AION_API_KEY",
+    description: "Fast specialized inference API",
+    defaultPriority: 12,
+  },
+  {
+    id: 18,
+    providerKey: "venice",
+    name: "Venice.ai",
+    category: "AI Model / LLM",
+    model: "llama-3.3-70b",
+    envVar: "VENICE_API_KEY",
+    description: "Privacy-focused uncensored AI inference engine",
+    defaultPriority: 13,
+  },
+  {
+    id: 19,
+    providerKey: "deepinfra",
+    name: "DeepInfra",
+    category: "AI Model / LLM",
+    model: "meta-llama/Meta-Llama-3.1-70B-Instruct",
+    envVar: "DEEPINFRA_API_KEY",
+    description: "Low-cost serverless inference for LLMs & embeddings",
+    defaultPriority: 14,
+  },
+  {
+    id: 20,
+    providerKey: "novita",
+    name: "Novita AI",
+    category: "AI Model / LLM",
+    model: "llama-3.1-8b-instruct",
+    envVar: "NOVITA_API_KEY",
+    description: "Elastic GPU cloud inference API",
+    defaultPriority: 15,
+  },
+  {
+    id: 21,
+    providerKey: "hyperbolic",
+    name: "Hyperbolic",
+    category: "AI Model / LLM",
+    model: "meta-llama/Llama-3.3-70B-Instruct",
+    envVar: "HYPERBOLIC_API_KEY",
+    description: "Decentralized open-access AI compute cluster",
+    defaultPriority: 16,
+  },
+  {
+    id: 22,
+    providerKey: "friendli",
+    name: "Friendli AI",
+    category: "AI Model / LLM",
+    model: "meta-llama-3.1-70b-instruct",
+    envVar: "FRIENDLI_API_KEY",
+    description: "High-efficiency generative AI serving engine",
+    defaultPriority: 17,
+  },
+
+  // --- 4. Free Global Business Registries (Zero Key Needed) ---
+  {
+    id: 23,
+    providerKey: "gleif",
+    name: "GLEIF Corporate Registry",
+    category: "Business Data",
+    model: "v2/legal-entities",
+    envVar: "",
+    description: "2.5M+ Global Legal Entity Identifiers (100% Free, No Key)",
+    defaultPriority: 20,
+  },
+  {
+    id: 24,
+    providerKey: "osm",
+    name: "OpenStreetMap Nominatim",
+    category: "Business Data",
+    model: "nominatim-v1",
+    envVar: "",
+    description: "Global address and coordinate verification (100% Free, No Key)",
+    defaultPriority: 21,
+  },
 ];

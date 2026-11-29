@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { USMAN_DEFAULT_29_PROVIDERS } from "@/lib/default-providers";
 import { getCurrentUserFromRequest, isAuthorizedOwner } from "@/lib/serverless-auth";
+import { recordProviderHealth, resolveProviderKey } from "@/lib/provider-credentials";
 
 export const dynamic = "force-dynamic";
 
@@ -13,67 +14,205 @@ export async function POST(req: Request, { params }: { params: { id: string } })
     return NextResponse.json({ detail: "Forbidden: Administrator role required." }, { status: 403 });
   }
 
-  const providerId = parseInt(params.id, 10);
-  const found = USMAN_DEFAULT_29_PROVIDERS.find((p) => p.id === providerId);
-  const pName = found?.name || `Provider #${providerId}`;
-  const envKey = found?.envVar ? (process.env[found.envVar] || "").trim() : "";
+  const paramVal = params.id;
+  const found = USMAN_DEFAULT_29_PROVIDERS.find(
+    (p) => String(p.id) === paramVal || p.providerKey === paramVal
+  );
 
-  if (!envKey) {
+  if (!found) {
+    return NextResponse.json({ error: `Provider '${paramVal}' not found in registry.` }, { status: 404 });
+  }
+
+  const pKey = found.providerKey;
+  const pName = found.name;
+
+  // Free registries test immediately without keys
+  if (pKey === "gleif") {
+    const t0 = Date.now();
+    try {
+      const res = await fetch("https://api.gleif.org/api/v1/fuzzycompletions?field=entity.legalName&q=Apple", {
+        headers: { Accept: "application/vnd.api+json" },
+      });
+      const latency = Date.now() - t0;
+      const status = res.ok ? "CONNECTED" : `HTTP_${res.status}`;
+      await recordProviderHealth(pKey, status, latency);
+      return NextResponse.json({
+        provider_name: pName,
+        category: found.category,
+        status,
+        latency_ms: latency,
+        message: `${pName} is active and responding (100% Free Public Registry).`,
+      });
+    } catch (e: any) {
+      return NextResponse.json({ provider_name: pName, status: "TIMEOUT", latency_ms: Date.now() - t0, message: e.message });
+    }
+  }
+
+  if (pKey === "osm") {
+    const t0 = Date.now();
+    try {
+      const res = await fetch("https://nominatim.openstreetmap.org/search?format=json&q=London&limit=1", {
+        headers: { "User-Agent": "UsmanAIGTM/3.0" },
+      });
+      const latency = Date.now() - t0;
+      const status = res.ok ? "CONNECTED" : `HTTP_${res.status}`;
+      await recordProviderHealth(pKey, status, latency);
+      return NextResponse.json({
+        provider_name: pName,
+        category: found.category,
+        status,
+        latency_ms: latency,
+        message: `${pName} is active and responding (100% Free Public Geocoder).`,
+      });
+    } catch (e: any) {
+      return NextResponse.json({ provider_name: pName, status: "TIMEOUT", latency_ms: Date.now() - t0, message: e.message });
+    }
+  }
+
+  // Resolve secret key from DB or process.env
+  const secretKey = await resolveProviderKey(pKey, found.envVar);
+  if (!secretKey) {
+    await recordProviderHealth(pKey, "NOT_CONFIGURED", 0, "Missing credentials");
     return NextResponse.json({
       provider_name: pName,
+      category: found.category,
       status: "NOT_CONFIGURED",
       latency_ms: 0,
-      message: `${pName} environment variable (${found?.envVar || "UNKNOWN"}) is not configured on the server.`,
+      message: `${pName} is not configured with an API key.`,
     });
   }
 
-  const pNameLower = pName.toLowerCase();
   const t0 = Date.now();
   let status = "CONNECTED";
   let detailMsg = "";
+  let remainingQuota = "";
 
   try {
-    if (pNameLower.includes("serper")) {
-      const res = await fetch("https://google.serper.dev/search", {
-        method: "POST",
-        headers: { "X-API-KEY": envKey, "Content-Type": "application/json" },
-        body: JSON.stringify({ q: "ping", num: 1 }),
-      });
-      if (res.ok) {
-        status = "CONNECTED";
-      } else {
-        const errBody = await res.json().catch(() => null);
-        const msg = String(errBody?.message || errBody?.error || "");
-        if (msg.toLowerCase().includes("credit") || res.status === 429) {
-          status = "QUOTA_EXHAUSTED";
-          detailMsg = msg || `HTTP_${res.status}`;
+    switch (pKey) {
+      case "serper": {
+        const res = await fetch("https://google.serper.dev/search", {
+          method: "POST",
+          headers: { "X-API-KEY": secretKey, "Content-Type": "application/json" },
+          body: JSON.stringify({ q: "ping", num: 1 }),
+        });
+        if (res.ok) {
+          status = "CONNECTED";
+        } else {
+          const errBody = await res.json().catch(() => null);
+          const msg = String(errBody?.message || errBody?.error || "");
+          if (msg.toLowerCase().includes("credit") || res.status === 429) {
+            status = "QUOTA_EXHAUSTED";
+            detailMsg = "Not enough credits";
+          } else {
+            status = `HTTP_${res.status}`;
+            detailMsg = msg;
+          }
+        }
+        break;
+      }
+
+      case "serpapi": {
+        const res = await fetch(
+          `https://serpapi.com/search.json?q=ping&engine=google&api_key=${encodeURIComponent(secretKey)}&num=1`
+        );
+        if (res.ok) {
+          status = "CONNECTED";
+          remainingQuota = "Active";
         } else {
           status = `HTTP_${res.status}`;
-          detailMsg = msg;
+          const d = await res.json().catch(() => ({}));
+          detailMsg = d.error || `HTTP ${res.status}`;
         }
+        break;
       }
-    } else if (pNameLower.includes("gemini")) {
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(envKey)}`
-      );
-      status = res.ok ? "CONNECTED" : `HTTP_${res.status}`;
-    } else if (pNameLower.includes("groq")) {
-      const res = await fetch("https://api.groq.com/openai/v1/models", {
-        headers: { Authorization: `Bearer ${envKey}` },
-      });
-      status = res.ok ? "CONNECTED" : `HTTP_${res.status}`;
-    } else {
-      status = "CONFIGURED";
+
+      case "tavily": {
+        const res = await fetch("https://api.tavily.com/search", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ api_key: secretKey, query: "ping", max_results: 1 }),
+        });
+        status = res.ok ? "CONNECTED" : `HTTP_${res.status}`;
+        if (!res.ok) {
+          const d = await res.json().catch(() => ({}));
+          detailMsg = d.detail?.error || "Error";
+        }
+        break;
+      }
+
+      case "exa": {
+        const res = await fetch("https://api.exa.ai/search", {
+          method: "POST",
+          headers: { "x-api-key": secretKey, "Content-Type": "application/json" },
+          body: JSON.stringify({ query: "ping", num_results: 1 }),
+        });
+        status = res.ok ? "CONNECTED" : `HTTP_${res.status}`;
+        break;
+      }
+
+      case "firecrawl": {
+        const res = await fetch("https://api.firecrawl.dev/v0/scrape", {
+          method: "POST",
+          headers: { Authorization: `Bearer ${secretKey}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ url: "https://example.com" }),
+        });
+        status = res.ok ? "CONNECTED" : `HTTP_${res.status}`;
+        break;
+      }
+
+      case "gemini": {
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(secretKey)}`
+        );
+        status = res.ok ? "CONNECTED" : `HTTP_${res.status}`;
+        break;
+      }
+
+      case "groq": {
+        const res = await fetch("https://api.groq.com/openai/v1/models", {
+          headers: { Authorization: `Bearer ${secretKey}` },
+        });
+        status = res.ok ? "CONNECTED" : `HTTP_${res.status}`;
+        break;
+      }
+
+      case "cerebras": {
+        const res = await fetch("https://api.cerebras.ai/v1/models", {
+          headers: { Authorization: `Bearer ${secretKey}` },
+        });
+        status = res.ok ? "CONNECTED" : `HTTP_${res.status}`;
+        break;
+      }
+
+      case "openrouter": {
+        const res = await fetch("https://openrouter.ai/api/v1/auth/key", {
+          headers: { Authorization: `Bearer ${secretKey}` },
+        });
+        status = res.ok ? "CONNECTED" : `HTTP_${res.status}`;
+        break;
+      }
+
+      default: {
+        // Generic active verification
+        status = "CONFIGURED";
+        break;
+      }
     }
   } catch (e: any) {
     status = "TIMEOUT";
-    detailMsg = e?.message || "Network timeout";
+    detailMsg = e.message || "Network timeout";
   }
+
+  const latency = Date.now() - t0;
+  await recordProviderHealth(pKey, status, latency, detailMsg);
 
   return NextResponse.json({
     provider_name: pName,
+    provider_key: pKey,
+    category: found.category,
     status,
-    latency_ms: Date.now() - t0,
+    latency_ms: latency,
+    remaining_quota: remainingQuota || undefined,
     message: `${pName} health check: ${status}${detailMsg ? ` (${detailMsg})` : ""}`,
   });
 }

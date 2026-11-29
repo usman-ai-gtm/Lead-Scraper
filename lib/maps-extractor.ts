@@ -295,6 +295,42 @@ async function fetchSerperPlaces(
     resp = await execFetch(fallbackPayload);
   }
 
+  // --- SerpAPI Google Maps Fallback if Serper is depleted or fails ---
+  if (!resp.ok) {
+    try {
+      const { resolveProviderKey } = await import("@/lib/provider-credentials");
+      const serpapiKey = await resolveProviderKey("serpapi", "SERPAPI_API_KEY");
+      if (serpapiKey) {
+        const serpParams = new URLSearchParams({
+          engine: "google_maps",
+          q: searchQuery,
+          api_key: serpapiKey,
+        });
+        if (gl) serpParams.append("gl", gl);
+        const sRes = await fetch(`https://serpapi.com/search.json?${serpParams.toString()}`);
+        if (sRes.ok) {
+          const sData = await sRes.json().catch(() => ({}));
+          const localResults = Array.isArray(sData?.local_results) ? sData.local_results : [];
+          if (localResults.length > 0) {
+            const normalizedPlaces = localResults.map((lr: any) => ({
+              title: lr.title,
+              address: lr.address,
+              phoneNumber: lr.phone,
+              website: lr.website,
+              rating: lr.rating,
+              ratingCount: lr.reviews,
+              category: lr.type,
+              cid: lr.place_id || lr.data_id,
+            }));
+            return { places: normalizedPlaces };
+          }
+        }
+      }
+    } catch {
+      // SerpAPI Maps fallback non-fatal
+    }
+  }
+
   if (!resp.ok) {
     const providerMsg =
       resp.parsed?.message ||

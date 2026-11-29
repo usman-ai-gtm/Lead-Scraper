@@ -4,10 +4,12 @@ import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { api } from "@/lib/api";
 import { AIProvider } from "@/lib/types";
+import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import {
   SlidersHorizontal, RefreshCw, CheckCircle2,
   Zap, Key, ShieldCheck, Activity, ArrowLeft,
-  Sparkles, Save, Check, AlertCircle, Info, ExternalLink
+  Sparkles, Save, Check, AlertCircle, Info, ExternalLink,
+  Layers, Search, Globe, Cpu
 } from "lucide-react";
 
 export default function AdminProvidersPage() {
@@ -181,6 +183,7 @@ export default function AdminProvidersPage() {
         </div>
 
         <div className="flex items-center gap-2">
+          <ThemeToggle />
           <button
             onClick={handleTestAll}
             disabled={testingAll || loading}
