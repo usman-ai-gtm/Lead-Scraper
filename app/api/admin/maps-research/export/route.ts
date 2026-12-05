@@ -6,6 +6,24 @@ import { sanitizeSpreadsheetCell, escapeCsvCell } from "@/lib/export-formatter";
 
 export const dynamic = "force-dynamic";
 
+function makeSafeSheetName(rawKeyword: string, usedNames: Set<string>): string {
+  // Excel sheet tab constraints: max 31 chars, cannot contain \ / ? * [ ] :
+  let base = String(rawKeyword || "Keyword")
+    .replace(/[\\/?*[\]:]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!base) base = "Keyword";
+  let candidate =
+    base.length <= 31 ? base : `${base.slice(0, 14).trim()}…${base.slice(-15).trim()}`.slice(0, 31);
+  let counter = 2;
+  while (usedNames.has(candidate.toLowerCase())) {
+    const suffix = ` (${counter++})`;
+    candidate = candidate.slice(0, 31 - suffix.length) + suffix;
+  }
+  usedNames.add(candidate.toLowerCase());
+  return candidate;
+}
+
 export async function GET(req: Request) {
   const auth = await verifyStrictMasterOwner(req);
   if (!auth.ok) return NextResponse.json({ detail: auth.detail }, { status: auth.status });
@@ -26,7 +44,7 @@ export async function GET(req: Request) {
       `SELECT u.* FROM maps_keyword_urls u
        JOIN maps_keyword_sessions s ON s.id = u.session_id
        WHERE s.owner_user_id = $1
-       ORDER BY u.id DESC`,
+       ORDER BY u.keyword_item_id ASC, u.id ASC`,
       [auth.ownerUser.id]
     );
     items = await sql.query(
@@ -57,7 +75,7 @@ export async function GET(req: Request) {
       );
     } else {
       [urls, items] = await Promise.all([
-        sql.query("SELECT * FROM maps_keyword_urls WHERE session_id = $1 ORDER BY id ASC", [sessionId]),
+        sql.query("SELECT * FROM maps_keyword_urls WHERE session_id = $1 ORDER BY keyword_item_id ASC, id ASC", [sessionId]),
         sql.query("SELECT * FROM maps_keyword_items WHERE session_id = $1 ORDER BY sort_order ASC", [sessionId]),
       ]);
     }
@@ -66,10 +84,7 @@ export async function GET(req: Request) {
   if (format === "csv") {
     const header = [
       "Record ID",
-      "Business Name",
       "Keyword",
-      "Location",
-      "Country",
       "Full Google Maps URL",
       "Original URL",
       "Collected Date",
@@ -81,10 +96,7 @@ export async function GET(req: Request) {
       ...urls.map((r: any) =>
         [
           r.id,
-          sanitizeSpreadsheetCell(r.business_name || ""),
           sanitizeSpreadsheetCell(r.keyword),
-          sanitizeSpreadsheetCell(r.location),
-          sanitizeSpreadsheetCell(r.country),
           r.full_maps_url,
           r.original_url,
           r.collected_date,
@@ -100,109 +112,92 @@ export async function GET(req: Request) {
       status: 200,
       headers: {
         "Content-Type": "text/csv; charset=utf-8",
-        "Content-Disposition": `attachment; filename="google_maps_full_urls_${sessionId || "all"}.csv"`,
+        "Content-Disposition": `attachment; filename="google_maps_urls_${sessionId || "all"}.csv"`,
       },
     });
   }
 
-  // XLSX Workbook with 3 sheets
+  // XLSX Workbook: Summary sheet + ONE WORKSHEET PER KEYWORD in exact order!
   const wb = XLSX.utils.book_new();
+  const usedSheetNames = new Set<string>(["summary"]);
 
-  // Sheet 1: All Google Maps URLs (clickable links!)
-  const s1Header = [
-    "Record ID",
-    "Business Name",
-    "Keyword",
-    "Location",
-    "Country",
-    "Full Google Maps URL",
-    "Original URL",
-    "Collected Date",
-    "Collected Time",
-    "Status",
+  // Group URLs by keyword_item_id (plus cross-keyword associations via extra_keywords if any)
+  const urlsByKwId = new Map<number, any[]>();
+  for (const u of urls) {
+    const kId = Number(u.keyword_item_id);
+    if (!urlsByKwId.has(kId)) urlsByKwId.set(kId, []);
+    urlsByKwId.get(kId)!.push(u);
+  }
+
+  // Precompute tab names so Summary sheet links directly to each keyword tab name
+  const itemSheetNames = new Map<number, string>();
+  for (const it of items) {
+    itemSheetNames.set(Number(it.id), makeSafeSheetName(it.keyword, usedSheetNames));
+  }
+
+  // Sheet 1: Summary
+  const summaryMetaRows = [
+    ["Session ID", session?.id || "ALL_SESSIONS"],
+    ["Session Name", sanitizeSpreadsheetCell(session?.name || "All Historical Sessions")],
+    ["Session Status", session?.status || "EXPORTED"],
+    ["Session Date", session?.created_at ? new Date(session.created_at).toISOString() : new Date().toISOString()],
+    ["Total Keywords", items.length],
+    ["Total URLs Collected", urls.length],
+    [],
+    ["Original Keyword", "Worksheet Tab Name", "Collected URL Count", "Duplicates Skipped", "Status"],
+    ...items.map((it: any) => [
+      sanitizeSpreadsheetCell(it.keyword),
+      itemSheetNames.get(Number(it.id)) || "",
+      (urlsByKwId.get(Number(it.id)) || []).length,
+      it.duplicates_skipped ?? 0,
+      it.status,
+    ]),
   ];
-  const s1Rows = urls.map((r: any) => [
-    r.id,
-    sanitizeSpreadsheetCell(r.business_name || ""),
-    sanitizeSpreadsheetCell(r.keyword),
-    sanitizeSpreadsheetCell(r.location),
-    sanitizeSpreadsheetCell(r.country),
-    r.full_maps_url,
-    r.original_url,
-    r.collected_date,
-    r.collected_time,
-    r.status,
-  ]);
-  const ws1 = XLSX.utils.aoa_to_sheet([s1Header, ...s1Rows]);
-  ws1["!cols"] = [
-    { wch: 12 }, { wch: 30 }, { wch: 24 }, { wch: 18 }, { wch: 16 },
-    { wch: 55 }, { wch: 55 }, { wch: 16 }, { wch: 14 }, { wch: 12 },
-  ];
-  ws1["!autofilter"] = { ref: `A1:J${Math.max(1, s1Rows.length + 1)}` };
-  for (let i = 0; i < s1Rows.length; i++) {
-    const rowNum = i + 2;
-    for (const [colIdx, colLetter] of [[5, "F"], [6, "G"]] as const) {
-      const val = String(s1Rows[i][colIdx] || "");
-      if (val.startsWith("http")) {
-        const ref = `${colLetter}${rowNum}`;
-        if (ws1[ref]) ws1[ref].l = { Target: val, Tooltip: val };
+  const wsSummary = XLSX.utils.aoa_to_sheet(summaryMetaRows);
+  wsSummary["!cols"] = [{ wch: 48 }, { wch: 32 }, { wch: 20 }, { wch: 20 }, { wch: 16 }];
+  XLSX.utils.book_append_sheet(wb, wsSummary, "Summary");
+
+  // Sheet 2..N: One Worksheet per Keyword in exact preserved order!
+  for (const it of items) {
+    const sheetName = itemSheetNames.get(Number(it.id))!;
+    const kwUrls = urlsByKwId.get(Number(it.id)) || [];
+    const headerInfo = [
+      ["Original Keyword", sanitizeSpreadsheetCell(it.keyword), "Status", it.status, "URLs Saved", kwUrls.length],
+      [],
+      ["#", "Full Google Maps URL", "Original URL", "Collected Date", "Collected Time", "Status"],
+    ];
+    const dataRows = kwUrls.map((r: any, idx: number) => [
+      idx + 1,
+      r.full_maps_url,
+      r.original_url,
+      r.collected_date,
+      r.collected_time,
+      r.status,
+    ]);
+    const ws = XLSX.utils.aoa_to_sheet([...headerInfo, ...dataRows]);
+    ws["!cols"] = [{ wch: 8 }, { wch: 68 }, { wch: 68 }, { wch: 16 }, { wch: 14 }, { wch: 12 }];
+
+    // Clickable Excel hyperlinks on column B (Full Google Maps URL) & C (Original URL)
+    for (let i = 0; i < dataRows.length; i++) {
+      const excelRow = i + 4; // rows 1..3 are info + blank + header
+      for (const [colIdx, colLetter] of [[1, "B"], [2, "C"]] as const) {
+        const val = String(dataRows[i][colIdx] || "");
+        if (val.startsWith("http")) {
+          const ref = `${colLetter}${excelRow}`;
+          if (ws[ref]) ws[ref].l = { Target: val, Tooltip: val };
+        }
       }
     }
+
+    XLSX.utils.book_append_sheet(wb, ws, sheetName);
   }
-  XLSX.utils.book_append_sheet(wb, ws1, "All Google Maps URLs");
-
-  // Sheet 2: Keyword Summary
-  const s2Header = [
-    "Keyword",
-    "Location",
-    "Country",
-    "Target Results",
-    "Actual Results",
-    "URLs Saved",
-    "Duplicate URLs Skipped",
-    "Status",
-  ];
-  const s2Rows = items.map((it: any) => [
-    sanitizeSpreadsheetCell(it.keyword),
-    sanitizeSpreadsheetCell(it.location),
-    sanitizeSpreadsheetCell(it.country),
-    it.max_results,
-    it.collected_count,
-    it.collected_count,
-    it.duplicates_skipped,
-    it.status,
-  ]);
-  const ws2 = XLSX.utils.aoa_to_sheet([s2Header, ...s2Rows]);
-  ws2["!cols"] = s2Header.map(() => ({ wch: 20 }));
-  XLSX.utils.book_append_sheet(wb, ws2, "Keyword Summary");
-
-  // Sheet 3: Research Session
-  const s3Rows = [
-    ["Field", "Value"],
-    ["Session ID", session?.id || "ALL_SESSIONS"],
-    ["Start time", session?.started_at || ""],
-    ["End time", session?.ended_at || ""],
-    ["Total keywords", session?.total_keywords ?? items.length],
-    ["Completed keywords", session?.completed_keywords ?? items.filter((i: any) => i.status === "COMPLETED").length],
-    [
-      "Remaining keywords",
-      (session?.total_keywords ?? items.length) -
-        (session?.completed_keywords ?? items.filter((i: any) => i.status === "COMPLETED").length),
-    ],
-    ["Total URLs", urls.length],
-    ["Errors", session?.errors_count ?? 0],
-    ["Session status", session?.status || "EXPORTED"],
-  ];
-  const ws3 = XLSX.utils.aoa_to_sheet(s3Rows);
-  ws3["!cols"] = [{ wch: 24 }, { wch: 45 }];
-  XLSX.utils.book_append_sheet(wb, ws3, "Research Session");
 
   const xlsxBuf = XLSX.write(wb, { type: "buffer", bookType: "xlsx" });
   return new NextResponse(new Uint8Array(xlsxBuf), {
     status: 200,
     headers: {
       "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-      "Content-Disposition": `attachment; filename="google_maps_full_urls_${sessionId || "all"}.xlsx"`,
+      "Content-Disposition": `attachment; filename="google_maps_per_keyword_urls_${sessionId || "all"}.xlsx"`,
     },
   });
 }

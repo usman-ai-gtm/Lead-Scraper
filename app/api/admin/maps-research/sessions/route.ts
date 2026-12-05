@@ -99,15 +99,8 @@ export async function POST(req: Request) {
       for (const kw of rawKeywords) {
         await sql.query(
           `INSERT INTO maps_keyword_items (session_id, sort_order, keyword, location, country, max_results, status)
-           VALUES ($1,$2,$3,$4,$5,$6,'PENDING')`,
-          [
-            sessionId,
-            nextOrder++,
-            String(kw.keyword).trim(),
-            String(kw.location || "").trim(),
-            String(kw.country || "").trim(),
-            Math.max(1, Math.min(1000, Number(kw.max_results) || 100)),
-          ]
+           VALUES ($1,$2,$3,'','',0,'PENDING')`,
+          [sessionId, nextOrder++, String(kw.keyword).trim()]
         );
       }
       await sql.query(
@@ -129,15 +122,8 @@ export async function POST(req: Request) {
           const kw = chunk[j];
           await sql.query(
             `INSERT INTO maps_keyword_items (session_id, sort_order, keyword, location, country, max_results, status)
-             VALUES ($1,$2,$3,$4,$5,$6,'PENDING')`,
-            [
-              sessionId,
-              i + j + 1,
-              String(kw.keyword).trim(),
-              String(kw.location || "").trim(),
-              String(kw.country || "").trim(),
-              Math.max(1, Math.min(1000, Number(kw.max_results) || 100)),
-            ]
+             VALUES ($1,$2,$3,'','',0,'PENDING')`,
+            [sessionId, i + j + 1, String(kw.keyword).trim()]
           );
         }
       }

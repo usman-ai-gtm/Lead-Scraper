@@ -98,11 +98,12 @@ async function runAgent() {
 
       const sess = poll.data.session;
       const kwItem = poll.data.next_keyword;
-      const seenKeys = new Set(poll.data.known_normalized_keys || []);
-      const queryText = [kwItem.keyword, kwItem.location, kwItem.country].filter(Boolean).join(", ");
+      // Search Google Maps using the exact original keyword without appending extra location/country
+      const queryText = String(kwItem.keyword || "").trim();
       const mapsSearchUrl = `https://www.google.com/maps/search/${encodeURIComponent(queryText)}?hl=en`;
+      const hasLimit = Number(kwItem.max_results) > 0;
 
-      console.log(`\n[Maps Agent] Processing Keyword #${kwItem.sort_order}: "${queryText}" (Target: ${kwItem.max_results}, Already saved: ${kwItem.collected_count})`);
+      console.log(`\n[Maps Agent] Processing Keyword #${kwItem.sort_order}: "${queryText}" (Already saved: ${kwItem.collected_count})`);
       await page.goto(mapsSearchUrl, { waitUntil: "domcontentloaded", timeout: 45000 });
       await sleep(3500);
 
@@ -128,7 +129,7 @@ async function runAgent() {
       let idleScrolls = 0;
       const processedHrefs = new Set();
 
-      while (running && savedForThisKw < kwItem.max_results && idleScrolls < 6) {
+      while (running && (!hasLimit || savedForThisKw < kwItem.max_results) && idleScrolls < 8) {
         // Re-check control state (PAUSE / STOP / CANCEL) frequently
         const hb = await apiFetch("/api/admin/maps-research/agent", {
           method: "POST",
@@ -144,17 +145,15 @@ async function runAgent() {
           const directUrl = page.url();
           if (!processedHrefs.has(directUrl)) {
             processedHrefs.add(directUrl);
-            const h1 = await page.locator("h1").first().textContent().catch(() => "") || kwItem.keyword;
             const saveRes = await apiFetch("/api/admin/maps-research/agent", {
               method: "POST",
               body: JSON.stringify({
                 action: "save_url",
                 session_id: sess.id,
                 keyword_item_id: kwItem.id,
-                business_name: h1.trim(),
                 keyword: kwItem.keyword,
-                location: kwItem.location,
-                country: kwItem.country,
+                location: "",
+                country: "",
                 full_maps_url: directUrl,
                 original_url: directUrl,
               }),
@@ -169,13 +168,12 @@ async function runAgent() {
           const anchors = Array.from(document.querySelectorAll('a[href*="/maps/place/"]'));
           return anchors.map((a) => ({
             href: a.href || "",
-            label: a.getAttribute("aria-label") || a.textContent || "",
           }));
         });
 
         let newInPass = 0;
         for (const item of links) {
-          if (savedForThisKw >= kwItem.max_results) break;
+          if (hasLimit && savedForThisKw >= kwItem.max_results) break;
           if (!item.href || processedHrefs.has(item.href)) continue;
           processedHrefs.add(item.href);
           newInPass++;
@@ -186,22 +184,27 @@ async function runAgent() {
               action: "save_url",
               session_id: sess.id,
               keyword_item_id: kwItem.id,
-              business_name: String(item.label || "").trim(),
               keyword: kwItem.keyword,
-              location: kwItem.location,
-              country: kwItem.country,
+              location: "",
+              country: "",
               full_maps_url: item.href,
               original_url: item.href,
             }),
           });
           if (saveRes.data?.saved) {
             savedForThisKw++;
-            console.log(`  [${savedForThisKw}/${kwItem.max_results}] Saved: ${item.label || "Business"} -> ${item.href.slice(0, 75)}...`);
+            console.log(`  [${savedForThisKw}] Saved: ${item.href.slice(0, 85)}...`);
           }
           if (saveRes.data?.session_status && saveRes.data.session_status !== "RUNNING") {
             break;
           }
         }
+
+        const reachedEnd = await page.evaluate(() => {
+          const txt = document.body?.innerText || "";
+          return txt.includes("You've reached the end of the list");
+        }).catch(() => false);
+        if (reachedEnd && newInPass === 0) break;
 
         if (newInPass === 0) idleScrolls++;
         else idleScrolls = 0;

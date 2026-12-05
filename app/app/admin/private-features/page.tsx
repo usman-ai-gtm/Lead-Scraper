@@ -1,10 +1,10 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useAuth } from "@/lib/auth-context";
 import {
   Shield, Lock, Users, Globe, Ban, Plus, RefreshCw,
-  CheckCircle2, XCircle, History, AlertCircle
+  CheckCircle2, XCircle, History, AlertCircle, Search
 } from "lucide-react";
 
 type AccessLevel = "MASTER_OWNER_ONLY" | "SELECTED_CLIENTS" | "ALL_CLIENTS" | "DISABLED";
@@ -23,18 +23,21 @@ export default function PrivateFeaturesAdminPage() {
   const [newName, setNewName] = useState("");
   const [newDesc, setNewDesc] = useState("");
   const [newRoute, setNewRoute] = useState("");
+  const [clientSearchByFeature, setClientSearchByFeature] = useState<Record<string, string>>({});
   const [selectedClientByFeature, setSelectedClientByFeature] = useState<Record<string, string>>({});
 
+  const hasLoadedRef = useRef(false);
+
   const isOwner =
-    user?.role === "ADMIN" ||
     user?.role === "SUPER_ADMIN" ||
+    user?.role === "ADMIN" ||
     (user as any)?.account_type === "MASTER_OWNER";
 
   const getToken = () =>
     typeof window !== "undefined" ? localStorage.getItem("usman_gtm_token") || "" : "";
 
-  const loadData = async () => {
-    setLoading(true);
+  const loadData = async (silent = false) => {
+    if (!silent) setLoading(true);
     setError("");
     try {
       const res = await fetch("/api/admin/private-features", {
@@ -53,105 +56,94 @@ export default function PrivateFeaturesAdminPage() {
     } catch (e: any) {
       setError(e?.message || "Failed to load private features");
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
   useEffect(() => {
-    if (!authLoading && user && isOwner) {
-      void loadData();
-    } else if (!authLoading) {
+    if (authLoading) return;
+    if (!user || !isOwner) {
       setLoading(false);
+      return;
     }
-  }, [authLoading, user, isOwner]);
+    if (!hasLoadedRef.current) {
+      hasLoadedRef.current = true;
+      void loadData(false);
+    }
+  }, [authLoading, user?.id, isOwner]);
 
   const handleCreateFeature = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
     setSuccess("");
-    try {
-      const res = await fetch("/api/admin/private-features", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${getToken()}`,
-        },
-        body: JSON.stringify({
-          feature_key: newKey,
-          name: newName,
-          description: newDesc,
-          route_path: newRoute,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.detail || "Failed to create feature");
-      } else {
-        setSuccess(`Created private feature "${data.feature.name}" (MASTER_OWNER_ONLY).`);
-        setNewKey("");
-        setNewName("");
-        setNewDesc("");
-        setNewRoute("");
-        await loadData();
-      }
-    } catch (e: any) {
-      setError(e?.message || "Failed to create feature");
+    const res = await fetch("/api/admin/private-features", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${getToken()}`,
+      },
+      body: JSON.stringify({
+        feature_key: newKey,
+        name: newName,
+        description: newDesc,
+        route_path: newRoute,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) setError(data.detail || "Failed to create feature");
+    else {
+      setSuccess(`Created private feature "${data.feature.name}" (MASTER_OWNER_ONLY).`);
+      setNewKey("");
+      setNewName("");
+      setNewDesc("");
+      setNewRoute("");
+      await loadData(true);
     }
   };
 
   const handleSetLevel = async (featureKey: string, level: AccessLevel) => {
     setError("");
     setSuccess("");
-    try {
-      const res = await fetch(`/api/admin/private-features/${encodeURIComponent(featureKey)}`, {
-        method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${getToken()}`,
-        },
-        body: JSON.stringify({ access_level: level }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.detail || "Failed to update access level");
-      } else {
-        setSuccess(`Updated ${featureKey} to ${level}`);
-        await loadData();
-      }
-    } catch (e: any) {
-      setError(e?.message || "Update failed");
+    const res = await fetch(`/api/admin/private-features/${encodeURIComponent(featureKey)}`, {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${getToken()}`,
+      },
+      body: JSON.stringify({ access_level: level }),
+    });
+    const data = await res.json();
+    if (!res.ok) setError(data.detail || "Failed to update access level");
+    else {
+      setSuccess(`Updated ${featureKey} to ${level}`);
+      await loadData(true);
     }
   };
 
   const handleClientGrant = async (featureKey: string, clientUserId: number, grant: boolean) => {
     setError("");
     setSuccess("");
-    try {
-      const res = await fetch(`/api/admin/private-features/${encodeURIComponent(featureKey)}`, {
-        method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${getToken()}`,
-        },
-        body: JSON.stringify({ client_user_id: clientUserId, grant }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.detail || "Failed to update client access");
-      } else {
-        setSuccess(grant ? "Client access granted." : "Client access revoked immediately.");
-        await loadData();
-      }
-    } catch (e: any) {
-      setError(e?.message || "Update failed");
+    const res = await fetch(`/api/admin/private-features/${encodeURIComponent(featureKey)}`, {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${getToken()}`,
+      },
+      body: JSON.stringify({ client_user_id: clientUserId, grant }),
+    });
+    const data = await res.json();
+    if (!res.ok) setError(data.detail || "Failed to update client access");
+    else {
+      setSuccess(grant ? "Client access enabled & persisted in DB." : "Client access revoked immediately.");
+      await loadData(true);
     }
   };
 
-  if (authLoading || loading) {
+  if (loading) {
     return (
       <div className="p-8 flex items-center gap-3 text-slate-400">
         <RefreshCw className="h-5 w-5 animate-spin" />
-        <span>Loading Private Features &amp; Client Access...</span>
+        <span>Loading Private Features &amp; Real Client Directory...</span>
       </div>
     );
   }
@@ -164,7 +156,7 @@ export default function PrivateFeaturesAdminPage() {
           <div>
             <h2 className="text-lg font-bold">Master Owner Access Required</h2>
             <p className="text-sm text-rose-300/80 mt-1">
-              This module is strictly restricted to the Master Owner account.
+              Private Feature Management is strictly locked to the Master Owner account.
             </p>
           </div>
         </div>
@@ -178,21 +170,21 @@ export default function PrivateFeaturesAdminPage() {
         <div>
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-400 text-xs font-semibold mb-2">
             <Shield className="h-3.5 w-3.5" />
-            <span>MASTER OWNER GOVERNANCE</span>
+            <span>MASTER OWNER GOVERNANCE ({clients.length} Real Clients Loaded)</span>
           </div>
           <h1 className="text-2xl font-bold text-slate-900 dark:text-white">
             Private Features &amp; Client Access
           </h1>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-            All new features default to MASTER_OWNER_ONLY. Grant or revoke client access with server-side enforcement.
+            Select Paid Clients or Google 48-Hour Free-Preview accounts directly from production Neon records.
           </p>
         </div>
         <button
-          onClick={() => void loadData()}
+          onClick={() => void loadData(false)}
           className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-sm font-medium hover:bg-slate-100 dark:hover:bg-slate-800"
         >
           <RefreshCw className="h-4 w-4" />
-          Refresh
+          Refresh Clients
         </button>
       </div>
 
@@ -264,6 +256,18 @@ export default function PrivateFeaturesAdminPage() {
           const featureGrants = grants.filter(
             (g) => g.feature_key === feat.feature_key && g.is_active
           );
+          const q = (clientSearchByFeature[feat.feature_key] || "").toLowerCase().trim();
+          const matchingClients = clients.filter((c) => {
+            if (!q) return true;
+            return (
+              String(c.email || "").toLowerCase().includes(q) ||
+              String(c.username || "").toLowerCase().includes(q) ||
+              String(c.full_name || "").toLowerCase().includes(q) ||
+              String(c.account_type || "").toLowerCase().includes(q) ||
+              String(c.plan || "").toLowerCase().includes(q)
+            );
+          });
+
           return (
             <div
               key={feat.feature_key}
@@ -286,7 +290,7 @@ export default function PrivateFeaturesAdminPage() {
                 <div className="flex flex-wrap gap-2">
                   {(
                     [
-                      { level: "MASTER_OWNER_ONLY", label: "Owner Only", icon: Lock },
+                      { level: "MASTER_OWNER_ONLY", label: "Owner Account Only", icon: Lock },
                       { level: "SELECTED_CLIENTS", label: "Selected Clients", icon: Users },
                       { level: "ALL_CLIENTS", label: "All Clients", icon: Globe },
                       { level: "DISABLED", label: "Disabled", icon: Ban },
@@ -311,9 +315,24 @@ export default function PrivateFeaturesAdminPage() {
                 </div>
               </div>
 
-              {/* Client Access Grants */}
+              {/* Live Searchable Client Selector */}
               <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-3">
                 <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative flex-1 min-w-[200px]">
+                    <Search className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-2.5" />
+                    <input
+                      type="text"
+                      placeholder="Search client by Gmail, username, name, or plan..."
+                      value={clientSearchByFeature[feat.feature_key] || ""}
+                      onChange={(e) =>
+                        setClientSearchByFeature((prev) => ({
+                          ...prev,
+                          [feat.feature_key]: e.target.value,
+                        }))
+                      }
+                      className="w-full pl-8 pr-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent text-xs"
+                    />
+                  </div>
                   <select
                     value={selectedClientByFeature[feat.feature_key] || ""}
                     onChange={(e) =>
@@ -322,14 +341,24 @@ export default function PrivateFeaturesAdminPage() {
                         [feat.feature_key]: e.target.value,
                       }))
                     }
-                    className="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent text-sm"
+                    className="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent text-xs flex-1 min-w-[260px]"
                   >
-                    <option value="">Select client to grant access...</option>
-                    {clients.map((c) => (
-                      <option key={c.id} value={c.id} className="bg-slate-900 text-white">
-                        {c.full_name || c.email} ({c.email})
-                      </option>
-                    ))}
+                    <option value="">
+                      Select from {matchingClients.length} client accounts...
+                    </option>
+                    {matchingClients.map((c) => {
+                      const tag = c.is_free_preview
+                        ? `GOOGLE FREE PREVIEW (${c.preview_urls_remaining_24h}/10 URLs left/24h)`
+                        : `${c.account_type || "CLIENT"} • ${c.plan || "BASIC"}`;
+                      const exp = c.subscription_expires_at
+                        ? ` | Exp: ${new Date(c.subscription_expires_at).toLocaleDateString()}`
+                        : "";
+                      return (
+                        <option key={c.id} value={c.id} className="bg-slate-900 text-white">
+                          {c.full_name || c.username} — {c.email} [{tag} | {c.status}{exp}]
+                        </option>
+                      );
+                    })}
                   </select>
                   <button
                     type="button"
@@ -338,9 +367,9 @@ export default function PrivateFeaturesAdminPage() {
                       const cid = Number(selectedClientByFeature[feat.feature_key]);
                       if (cid) void handleClientGrant(feat.feature_key, cid, true);
                     }}
-                    className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-xs font-semibold"
+                    className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-xs font-semibold"
                   >
-                    Grant Client Access
+                    Activate Access
                   </button>
                 </div>
 
@@ -351,7 +380,9 @@ export default function PrivateFeaturesAdminPage() {
                         key={g.id}
                         className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-400"
                       >
-                        <span>{g.full_name || g.email || `User #${g.user_id}`}</span>
+                        <span>
+                          {g.full_name || g.username || g.email} ({g.email}) [{g.account_type || g.plan} / {g.status}]
+                        </span>
                         <button
                           onClick={() => void handleClientGrant(feat.feature_key, g.user_id, false)}
                           className="text-rose-400 hover:text-rose-300"

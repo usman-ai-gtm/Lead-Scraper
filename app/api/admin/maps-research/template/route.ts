@@ -11,18 +11,18 @@ export async function GET(req: Request) {
   const url = new URL(req.url);
   const format = (url.searchParams.get("format") || "csv").toLowerCase();
 
-  const headers = ["keyword", "location", "country", "max_results", "status", "collected_count"];
+  const headers = ["keyword", "status", "collected_count"];
   const sampleRows = [
-    ["Dentists", "New York", "United States", 100, "PENDING", 0],
-    ["Real Estate Agents", "Chicago", "United States", 200, "PENDING", 0],
-    ["Restaurants", "Houston", "United States", 100, "PENDING", 0],
-    ["Digital Marketing Agencies", "London", "United Kingdom", 150, "PENDING", 0],
+    ["Appointment setting agency in Philadelphia PA", "PENDING", 0],
+    ["Appointment setting agency in Portland", "PENDING", 0],
+    ["Appointment setting agency in London UK", "PENDING", 0],
+    ["Appointment setting agency in Leeds UK", "PENDING", 0],
   ];
 
   if (format === "xlsx") {
     const wb = XLSX.utils.book_new();
     const ws = XLSX.utils.aoa_to_sheet([headers, ...sampleRows]);
-    ws["!cols"] = [{ wch: 28 }, { wch: 20 }, { wch: 18 }, { wch: 14 }, { wch: 14 }, { wch: 16 }];
+    ws["!cols"] = [{ wch: 48 }, { wch: 16 }, { wch: 16 }];
     XLSX.utils.book_append_sheet(wb, ws, "Keywords");
     const buf = XLSX.write(wb, { type: "buffer", bookType: "xlsx" });
     return new NextResponse(new Uint8Array(buf), {

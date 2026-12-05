@@ -181,17 +181,19 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     { name: "Usage & Subscription", href: "/app/subscription", icon: CreditCard },
   ];
 
-  // Admin Navigation Items (Role: ADMIN / MASTER_OWNER only)
+  // Admin Navigation Items (Standard Admin vs Master Owner Only)
   const adminNav: NavItem[] = [
     { name: "Client Accounts", href: "/app/admin/clients", icon: Users2 },
     { name: "Payments", href: "/app/admin/payments", icon: Receipt },
     { name: "API Configuration", href: "/app/admin/providers", icon: SlidersHorizontal },
     ...(isTrueMasterOwner
-      ? [{ name: "Google Maps Research Studio", href: "/app/admin/maps-research", icon: MapPin }]
+      ? [
+          { name: "Google Maps Research Studio", href: "/app/admin/maps-research", icon: MapPin },
+          { name: "Private Features", href: "/app/admin/private-features", icon: Shield },
+          { name: "Live Research Studio", href: "/app/owner-research", icon: Lock },
+          { name: "48h Free Leads", href: "/app/admin/free-48h", icon: Sparkles },
+        ]
       : []),
-    { name: "Private Features", href: "/app/admin/private-features", icon: Shield },
-    { name: "Live Research Studio", href: "/app/owner-research", icon: Lock },
-    { name: "48h Free Leads", href: "/app/admin/free-48h", icon: Sparkles },
     { name: "System Usage", href: "/app/admin", icon: Activity },
   ];
 

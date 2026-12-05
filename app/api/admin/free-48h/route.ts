@@ -24,7 +24,7 @@ export async function GET(req: Request) {
        ORDER BY e.id DESC LIMIT 100`
     ),
     sql.query(
-      "SELECT id, email, full_name, company, workspace_id, status FROM users WHERE UPPER(COALESCE(role, 'USER')) = 'USER' ORDER BY id DESC"
+      "SELECT id, username, email, full_name, company, workspace_id, account_type, plan, status FROM users WHERE UPPER(COALESCE(account_type, '')) != 'MASTER_OWNER' AND UPPER(COALESCE(role, '')) NOT IN ('SUPER_ADMIN', 'ADMIN') ORDER BY id DESC"
     ),
     sql.query(
       `SELECT l.*, u.email

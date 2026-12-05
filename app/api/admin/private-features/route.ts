@@ -16,10 +16,10 @@ export async function GET(req: Request) {
   }
 
   const sql = getNeonSql()!;
-  const [features, grants, auditLogs, clients] = await Promise.all([
+  const [features, grants, auditLogs, clients, previewUsageRows] = await Promise.all([
     sql.query("SELECT * FROM private_features ORDER BY id ASC"),
     sql.query(
-      `SELECT pfa.*, u.email, u.full_name, u.company
+      `SELECT pfa.*, u.email, u.username, u.full_name, u.account_type, u.plan, u.status
        FROM private_feature_access pfa
        LEFT JOIN users u ON u.id = pfa.user_id
        ORDER BY pfa.updated_at DESC`
@@ -31,12 +31,41 @@ export async function GET(req: Request) {
        LEFT JOIN users t ON t.id = l.target_user_id
        ORDER BY l.created_at DESC LIMIT 100`
     ),
+    // Fetch ALL non-owner real client accounts (paid, Google free-preview, pending, expired)
     sql.query(
-      "SELECT id, email, full_name, company, role, workspace_id, status FROM users WHERE UPPER(COALESCE(role, 'USER')) = 'USER' ORDER BY id DESC"
+      `SELECT id, username, email, full_name, company, role, account_type, plan, plan_type,
+              status, auth_provider, subscription_start, subscription_expires_at, workspace_id, created_at
+       FROM users
+       WHERE UPPER(COALESCE(account_type, '')) != 'MASTER_OWNER'
+         AND UPPER(COALESCE(role, '')) NOT IN ('SUPER_ADMIN', 'ADMIN')
+       ORDER BY id DESC`
     ),
+    sql.query(
+      `SELECT user_id, COUNT(*)::int AS used_24h
+       FROM free_preview_maps_usage
+       WHERE created_at >= NOW() - INTERVAL '24 hours'
+       GROUP BY user_id`
+    ).catch(() => []),
   ]);
 
-  return NextResponse.json({ features, grants, auditLogs, clients });
+  const usageMap = new Map<number, number>();
+  for (const r of previewUsageRows) usageMap.set(Number(r.user_id), Number(r.used_24h || 0));
+
+  const enrichedClients = clients.map((c: any) => {
+    const used24h = usageMap.get(Number(c.id)) || 0;
+    const isFreePreview =
+      String(c.account_type || "").toUpperCase() === "FREE_PREVIEW" ||
+      String(c.plan || "").toUpperCase() === "FREE_PREVIEW" ||
+      String(c.status || "").toUpperCase() === "PREVIEW_ONLY";
+    return {
+      ...c,
+      is_free_preview: isFreePreview,
+      preview_urls_used_24h: used24h,
+      preview_urls_remaining_24h: Math.max(0, 10 - used24h),
+    };
+  });
+
+  return NextResponse.json({ features, grants, auditLogs, clients: enrichedClients });
 }
 
 export async function POST(req: Request) {
@@ -69,7 +98,7 @@ export async function POST(req: Request) {
   }
 
   const sql = getNeonSql()!;
-  const actorId = Number(user.id || user.sub || 1);
+  const actorId = Number(user.id || user.sub || 2);
 
   try {
     const inserted = await sql.query(

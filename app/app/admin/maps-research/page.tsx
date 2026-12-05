@@ -1,12 +1,39 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useAuth } from "@/lib/auth-context";
-import { parseAndValidateKeywordFile, ParsedKeywordRow } from "@/lib/maps-keyword-csv";
+import {
+  parseAndValidateKeywordFile,
+  parseAndValidateKeywordLines,
+  ParsedKeywordRow,
+} from "@/lib/maps-keyword-csv";
 import {
   MapPin, Download, Upload, Play, Pause, Square, XCircle, RotateCcw,
-  Trash2, CheckCircle2, AlertCircle, Lock, Chrome, Copy, RefreshCw, ExternalLink
+  Trash2, CheckCircle2, AlertCircle, Lock, Chrome, Copy, RefreshCw, ExternalLink, Plus, Eye, EyeOff
 } from "lucide-react";
+
+function computeHonestBridgeStatus(activeSession: any): {
+  label: "Not Connected" | "Connecting" | "Connected" | "Running" | "Paused" | "Error";
+  color: string;
+} {
+  if (!activeSession || !activeSession.last_heartbeat_at) {
+    return { label: "Not Connected", color: "text-slate-400 bg-slate-800/70 border-slate-700" };
+  }
+  const ageMs = Date.now() - new Date(activeSession.last_heartbeat_at).getTime();
+  if (ageMs > 25000) {
+    return { label: "Not Connected", color: "text-slate-400 bg-slate-800/70 border-slate-700" };
+  }
+  if (activeSession.browser_status === "CAPTCHA_PAUSED") {
+    return { label: "Error", color: "text-rose-300 bg-rose-500/20 border-rose-500/40" };
+  }
+  if (activeSession.status === "RUNNING") {
+    return { label: "Running", color: "text-emerald-300 bg-emerald-500/20 border-emerald-500/40" };
+  }
+  if (activeSession.status === "PAUSED") {
+    return { label: "Paused", color: "text-amber-300 bg-amber-500/20 border-amber-500/40" };
+  }
+  return { label: "Connected", color: "text-sky-300 bg-sky-500/20 border-sky-500/40" };
+}
 
 export default function GoogleMapsResearchStudioPage() {
   const { user, loading: authLoading } = useAuth();
@@ -16,16 +43,24 @@ export default function GoogleMapsResearchStudioPage() {
   const [urls, setUrls] = useState<any[]>([]);
   const [recoverableSession, setRecoverableSession] = useState<any>(null);
   const [agentToken, setAgentToken] = useState("");
-  const [loading, setLoading] = useState(true);
+  const [showLaunchCmd, setShowLaunchCmd] = useState(false);
+
+  const [initialLoading, setInitialLoading] = useState(true);
   const [forbidden, setForbidden] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
 
-  // Import state
+  // Method 1: Single keyword
+  const [singleKeyword, setSingleKeyword] = useState("");
+  // Method 2: Multi-keyword paste / file import
   const [batchName, setBatchName] = useState("");
+  const [pasteKeywords, setPasteKeywords] = useState("");
   const [parsedKeywords, setParsedKeywords] = useState<ParsedKeywordRow[]>([]);
   const [importHeaderError, setImportHeaderError] = useState("");
   const [importing, setImporting] = useState(false);
+
+  const hasLoadedRef = useRef(false);
+  const selectedSessionIdRef = useRef<string | undefined>(undefined);
 
   const isTrueMasterOwner =
     user?.role === "SUPER_ADMIN" ||
@@ -35,49 +70,102 @@ export default function GoogleMapsResearchStudioPage() {
     typeof window !== "undefined" ? localStorage.getItem("usman_gtm_token") || "" : "";
 
   const loadStudio = async (sessionId?: string, silent = false) => {
-    if (!silent) setLoading(true);
+    if (!silent) setInitialLoading(true);
     try {
-      const qs = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : "";
+      const targetSid = sessionId || selectedSessionIdRef.current;
+      const qs = targetSid ? `?session_id=${encodeURIComponent(targetSid)}` : "";
       const res = await fetch(`/api/admin/maps-research/sessions${qs}`, {
         headers: { Authorization: `Bearer ${getToken()}` },
         cache: "no-store",
       });
       if (res.status === 401 || res.status === 403) {
         setForbidden(true);
-        setLoading(false);
         return;
       }
       const data = await res.json();
+      if (!res.ok) {
+        if (!silent) setError(data.detail || "Failed to load Google Maps Research Studio");
+        return;
+      }
       setSessions(data.sessions || []);
       setActiveSession(data.active_session || null);
+      if (data.active_session?.id) {
+        selectedSessionIdRef.current = data.active_session.id;
+      }
       setItems(data.items || []);
       setUrls(data.urls || []);
       setRecoverableSession(data.recoverable_session || null);
       if (data.agent_token) setAgentToken(data.agent_token);
     } catch (e: any) {
-      if (!silent) setError(e?.message || "Failed to load Google Maps Research Studio");
+      if (!silent) setError(e?.message || "Failed to connect to studio backend");
     } finally {
-      if (!silent) setLoading(false);
+      if (!silent) setInitialLoading(false);
     }
   };
 
+  // Load ONLY once when auth settles (never re-trigger on 3s AuthProvider refreshUser ticks!)
   useEffect(() => {
-    if (!authLoading && user && isTrueMasterOwner) {
-      void loadStudio();
-    } else if (!authLoading) {
-      setForbidden(!isTrueMasterOwner);
-      setLoading(false);
+    if (authLoading) return;
+    if (!user || !isTrueMasterOwner) {
+      setForbidden(true);
+      setInitialLoading(false);
+      return;
     }
-  }, [authLoading, user, isTrueMasterOwner]);
+    if (!hasLoadedRef.current) {
+      hasLoadedRef.current = true;
+      void loadStudio(undefined, false);
+    }
+  }, [authLoading, user?.id, isTrueMasterOwner]);
 
-  // Live poll while RUNNING
+  // Controlled silent polling only while RUNNING
   useEffect(() => {
     if (!activeSession || activeSession.status !== "RUNNING") return;
     const t = setInterval(() => {
       void loadStudio(activeSession.id, true);
-    }, 3000);
+    }, 4000);
     return () => clearInterval(t);
   }, [activeSession?.id, activeSession?.status]);
+
+  const handleAddSingleKeyword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const kw = singleKeyword.trim();
+    if (!kw) return;
+    setError("");
+    setSuccess("");
+    setImporting(true);
+    try {
+      const res = await fetch("/api/admin/maps-research/sessions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${getToken()}` },
+        body: JSON.stringify({
+          action: "create",
+          append_session_id: activeSession && ["DRAFT", "PAUSED"].includes(activeSession.status) ? activeSession.id : undefined,
+          name: `Single Keyword — ${kw.slice(0, 40)}`,
+          keywords: [{ keyword: kw }],
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) setError(data.detail || "Failed to add keyword");
+      else {
+        setSingleKeyword("");
+        setSuccess(`Added keyword "${kw}" to queue.`);
+        selectedSessionIdRef.current = data.session.id;
+        await loadStudio(data.session.id, true);
+      }
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  const handleParseText = () => {
+    setImportHeaderError("");
+    const rows = parseAndValidateKeywordLines(pasteKeywords);
+    if (rows.length === 0) {
+      setImportHeaderError("Paste at least one keyword line.");
+      return;
+    }
+    setParsedKeywords(rows);
+  };
 
   const handleFileSelect = async (file: File | null) => {
     if (!file) return;
@@ -89,7 +177,7 @@ export default function GoogleMapsResearchStudioPage() {
       return;
     }
     setParsedKeywords(res.rows);
-    if (!batchName) setBatchName(file.name.replace(/\.(csv|xlsx)$/i, ""));
+    if (!batchName) setBatchName(file.name.replace(/\.(csv|xlsx|xls)$/i, ""));
   };
 
   const handleConfirmImport = async () => {
@@ -107,17 +195,19 @@ export default function GoogleMapsResearchStudioPage() {
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${getToken()}` },
         body: JSON.stringify({
           action: "create",
-          name: batchName || `Keyword Batch (${validRows.length})`,
+          name: batchName || `Keyword Batch (${validRows.length} keywords)`,
           keywords: validRows,
         }),
       });
       const data = await res.json();
       if (!res.ok) setError(data.detail || "Import failed");
       else {
-        setSuccess(`Imported ${validRows.length} valid keywords into new session "${data.session.name}".`);
+        setSuccess(`Imported ${validRows.length} keywords in exact order into new session "${data.session.name}".`);
         setParsedKeywords([]);
+        setPasteKeywords("");
         setBatchName("");
-        await loadStudio(data.session.id);
+        selectedSessionIdRef.current = data.session.id;
+        await loadStudio(data.session.id, true);
       }
     } finally {
       setImporting(false);
@@ -130,8 +220,7 @@ export default function GoogleMapsResearchStudioPage() {
   ) => {
     const sid = targetSessionId || activeSession?.id;
     if (!sid) return;
-    if (action === "delete" && !confirm("Delete this research session and its URLs permanently?")) return;
-    if (action === "cancel" && !confirm("Cancel this research session? Collected URLs will still be preserved.")) return;
+    if (action === "delete" && !confirm("Delete this research session and all its collected URLs permanently?")) return;
 
     setError("");
     setSuccess("");
@@ -143,15 +232,16 @@ export default function GoogleMapsResearchStudioPage() {
     const data = await res.json();
     if (!res.ok) setError(data.detail || `Failed to ${action}`);
     else {
-      setSuccess(`Session ${action.toUpperCase()} executed cleanly.`);
-      await loadStudio(action === "delete" ? undefined : sid);
+      setSuccess(`Session action "${action.toUpperCase()}" completed cleanly.`);
+      if (action === "delete") selectedSessionIdRef.current = undefined;
+      await loadStudio(action === "delete" ? undefined : sid, true);
     }
   };
 
   const handleAuthorizedDownload = async (endpoint: string, fallbackName: string) => {
     const res = await fetch(endpoint, { headers: { Authorization: `Bearer ${getToken()}` } });
     if (!res.ok) {
-      setError("Download failed");
+      setError("Export download failed.");
       return;
     }
     const blob = await res.blob();
@@ -163,7 +253,7 @@ export default function GoogleMapsResearchStudioPage() {
     URL.revokeObjectURL(url);
   };
 
-  if (authLoading || loading) {
+  if (initialLoading) {
     return (
       <div className="p-8 flex items-center gap-3 text-slate-400">
         <RefreshCw className="h-5 w-5 animate-spin" />
@@ -178,9 +268,9 @@ export default function GoogleMapsResearchStudioPage() {
         <div className="rounded-2xl border border-rose-500/30 bg-rose-500/10 p-6 text-rose-200 flex items-start gap-3">
           <Lock className="h-6 w-6 text-rose-400 shrink-0 mt-0.5" />
           <div>
-            <h2 className="text-lg font-bold">Master Owner Exclusive Module</h2>
+            <h2 className="text-lg font-bold">Master Owner Access Required</h2>
             <p className="text-sm text-rose-300/80 mt-1">
-              Google Maps Research Studio is strictly locked to the Master Owner account and blocked from all client and standard admin roles.
+              Google Maps Research Studio is strictly restricted to the Master Owner account.
             </p>
           </div>
         </div>
@@ -188,10 +278,11 @@ export default function GoogleMapsResearchStudioPage() {
     );
   }
 
-  const originUrl = typeof window !== "undefined" ? window.location.origin : "http://localhost:3000";
-  const connectCmd = `cd "f:\\LUXURY DASHBOARD\\LUXURY DASHBOARD\\local-maps-agent"; $env:USMAN_API_BASE="${originUrl}"; $env:USMAN_AGENT_TOKEN="${agentToken}"; node agent.js`;
-  const invalidCount = parsedKeywords.filter((r) => !r.valid).length;
+  const originUrl = typeof window !== "undefined" ? window.location.origin : "https://lead-scraper-mxs5.vercel.app";
+  const connectCmd = `cd "local-maps-agent"; $env:USMAN_API_BASE="${originUrl}"; $env:USMAN_AGENT_TOKEN="${agentToken}"; node agent.js`;
+  const bridge = computeHonestBridgeStatus(activeSession);
   const validCount = parsedKeywords.filter((r) => r.valid).length;
+  const invalidCount = parsedKeywords.filter((r) => !r.valid).length;
 
   return (
     <div className="p-6 md:p-8 max-w-7xl mx-auto space-y-6">
@@ -199,36 +290,36 @@ export default function GoogleMapsResearchStudioPage() {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <span className="text-[10px] font-bold uppercase tracking-wider text-amber-400 bg-amber-500/10 px-2.5 py-0.5 rounded border border-amber-500/30">
-            Master Owner Only — Free Local Chrome Automation
+            Master Owner Only — Google Maps URL Extractor
           </span>
           <h1 className="text-2xl font-extrabold text-slate-900 dark:text-white mt-1 flex items-center gap-2">
             <MapPin className="h-6 w-6 text-amber-500" />
             Google Maps Research Studio
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Import hundreds or thousands of keywords via CSV/XLSX, automate local Chrome Google Maps search safely with checkpoints, and capture full canonical listing URLs.
+            Queue single or batch keywords with exact geographical context, collect all permitted canonical Google Maps listing URLs via your local Chrome browser, and export one Excel sheet per keyword.
           </p>
         </div>
 
         <div className="flex flex-wrap gap-2">
           <button
-            onClick={() => void handleAuthorizedDownload("/api/admin/maps-research/template?format=csv", "google_maps_keyword_template.csv")}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800"
+            onClick={() => void loadStudio(activeSession?.id, true)}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800"
           >
-            <Download className="h-4 w-4" /> Export Keyword Template (.csv)
+            <RefreshCw className="h-4 w-4" /> Refresh Status
           </button>
           <button
-            onClick={() => void handleAuthorizedDownload("/api/admin/maps-research/template?format=xlsx", "google_maps_keyword_template.xlsx")}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800"
+            onClick={() => void handleAuthorizedDownload("/api/admin/maps-research/template?format=csv", "google_maps_keyword_template.csv")}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800"
           >
-            <Download className="h-4 w-4" /> Template (.xlsx)
+            <Download className="h-4 w-4" /> Export Keyword Template (.csv)
           </button>
           {activeSession && (
             <button
               onClick={() =>
                 void handleAuthorizedDownload(
                   `/api/admin/maps-research/export?session_id=${encodeURIComponent(activeSession.id)}&format=xlsx`,
-                  `google_maps_full_urls_${activeSession.id}.xlsx`
+                  `google_maps_per_keyword_urls_${activeSession.id}.xlsx`
                 )
               }
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-bold"
@@ -239,7 +330,7 @@ export default function GoogleMapsResearchStudioPage() {
         </div>
       </div>
 
-      {/* Alerts & Checkpoint Recovery */}
+      {/* Feedback & Checkpoint Recovery */}
       {error && (
         <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-xs text-rose-400 flex items-center gap-2">
           <AlertCircle className="h-4 w-4 shrink-0" /> <span>{error}</span>
@@ -253,7 +344,7 @@ export default function GoogleMapsResearchStudioPage() {
       {recoverableSession && recoverableSession.status === "PAUSED" && (
         <div className="rounded-xl border border-blue-500/30 bg-blue-500/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
           <div className="text-xs text-blue-200">
-            <strong>Previous research session found:</strong> &ldquo;{recoverableSession.name}&rdquo; ({recoverableSession.completed_keywords}/{recoverableSession.total_keywords} keywords, {recoverableSession.total_urls_saved} URLs saved). Resume from saved progress?
+            <strong>Previous research session found:</strong> &ldquo;{recoverableSession.name}&rdquo; ({recoverableSession.completed_keywords}/{recoverableSession.total_keywords} keywords, {recoverableSession.total_urls_saved} URLs saved).
           </div>
           <button
             onClick={() => void handleSessionControl("resume", recoverableSession.id)}
@@ -264,35 +355,149 @@ export default function GoogleMapsResearchStudioPage() {
         </div>
       )}
 
-      {/* Local Chrome Agent Connection Panel */}
+      {/* Step-by-Step Windows Local Chrome Automation Bridge */}
       <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2 font-bold text-sm">
             <Chrome className="h-5 w-5 text-sky-500" />
-            <span>Authorized Local Chrome Automation Bridge</span>
-            <span className="text-xs px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-mono">
-              Status: {activeSession?.browser_status || "READY_TO_CONNECT"}
+            <span>Local Windows Chrome Automation Bridge</span>
+            <span className={`text-xs px-2.5 py-0.5 rounded border font-semibold ${bridge.color}`}>
+              {bridge.label}
             </span>
           </div>
-          <button
-            onClick={() => {
-              navigator.clipboard.writeText(connectCmd);
-              setSuccess("PowerShell Chrome Agent command copied to clipboard!");
-            }}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold"
-          >
-            <Copy className="h-3.5 w-3.5" /> Copy Launch Command
-          </button>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => setShowLaunchCmd(!showLaunchCmd)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold"
+            >
+              {showLaunchCmd ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+              {showLaunchCmd ? "Hide Command" : "Show PowerShell Command"}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                navigator.clipboard.writeText(connectCmd);
+                setSuccess("Windows PowerShell launch command copied to clipboard!");
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold"
+            >
+              <Copy className="h-3.5 w-3.5" /> Copy Launch Command
+            </button>
+          </div>
         </div>
-        <p className="text-xs text-slate-500 dark:text-slate-400">
-          To open your visible local Chrome browser and stream captured Google Maps URLs directly into PostgreSQL, run the copied command once in PowerShell (zero paid APIs):
-        </p>
-        <pre className="p-3 rounded-xl bg-slate-950 text-emerald-300 text-[11px] overflow-x-auto font-mono">
-          {connectCmd}
-        </pre>
+
+        <ol className="text-xs text-slate-500 dark:text-slate-400 list-decimal pl-5 space-y-1">
+          <li>Download or open the <code className="text-slate-300">local-maps-agent</code> folder from this repository on your Windows computer and run <code className="text-slate-300">npm install</code> once.</li>
+          <li>Open <strong>Windows PowerShell</strong> inside the project folder, click <strong>Copy Launch Command</strong> above, paste it into PowerShell, and press Enter.</li>
+          <li>Google Chrome opens visibly on your desktop and connects to this Studio (status turns <strong>Connected</strong>).</li>
+          <li>Return to this web page and click <strong>START RESEARCH</strong>. Chrome stays open on your desktop and saves every listing URL directly to Neon.</li>
+        </ol>
+
+        {showLaunchCmd && (
+          <pre className="p-3 rounded-xl bg-slate-950 text-emerald-300 text-[11px] overflow-x-auto font-mono">
+            {connectCmd}
+          </pre>
+        )}
       </div>
 
-      {/* Live Progress & Start / Pause / Resume / Stop / Cancel Controls */}
+      {/* Add Keywords: Method 1 (Single) & Method 2 (Paste / File) */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <form
+          onSubmit={handleAddSingleKeyword}
+          className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-5 space-y-3"
+        >
+          <h2 className="text-sm font-bold flex items-center gap-2">
+            <Plus className="h-4 w-4 text-amber-500" />
+            Method 1: Add Single Keyword
+          </h2>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Include geographical context directly in the keyword (searched verbatim in Google Maps).
+          </p>
+          <div className="flex gap-2">
+            <input
+              type="text"
+              placeholder="e.g. Appointment setting agency in Philadelphia PA"
+              value={singleKeyword}
+              onChange={(e) => setSingleKeyword(e.target.value)}
+              required
+              className="flex-1 px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent text-xs"
+            />
+            <button
+              type="submit"
+              disabled={importing}
+              className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-xs"
+            >
+              Add to Queue
+            </button>
+          </div>
+        </form>
+
+        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-5 space-y-3">
+          <h2 className="text-sm font-bold flex items-center gap-2">
+            <Upload className="h-4 w-4 text-amber-500" />
+            Method 2: Multiple Keywords (Paste Lines or Upload CSV/XLSX)
+          </h2>
+          <div className="flex flex-wrap gap-2 items-center">
+            <input
+              type="text"
+              placeholder="Session Name (optional)"
+              value={batchName}
+              onChange={(e) => setBatchName(e.target.value)}
+              className="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent text-xs flex-1 min-w-[180px]"
+            />
+            <input
+              type="file"
+              accept=".csv,.xlsx,.xls"
+              onChange={(e) => void handleFileSelect(e.target.files?.[0] || null)}
+              className="text-xs"
+            />
+          </div>
+          <textarea
+            rows={3}
+            placeholder={"Paste one keyword per line:\nAppointment setting agency in Philadelphia PA\nAppointment setting agency in Portland"}
+            value={pasteKeywords}
+            onChange={(e) => setPasteKeywords(e.target.value)}
+            className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent text-xs"
+          />
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={handleParseText}
+              disabled={!pasteKeywords.trim()}
+              className="px-3.5 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold disabled:opacity-40"
+            >
+              Preview Pasted Lines
+            </button>
+            {parsedKeywords.length > 0 && (
+              <button
+                type="button"
+                disabled={importing || validCount === 0}
+                onClick={() => void handleConfirmImport()}
+                className="px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold"
+              >
+                Confirm Import ({validCount} Valid Keywords)
+              </button>
+            )}
+          </div>
+          {importHeaderError && <p className="text-xs text-rose-400">{importHeaderError}</p>}
+          {parsedKeywords.length > 0 && (
+            <div className="max-h-40 overflow-y-auto border border-slate-200 dark:border-slate-800 rounded-xl p-2 text-xs space-y-1">
+              <div className="font-semibold">
+                Preview: {validCount} valid / {invalidCount} invalid (order preserved)
+              </div>
+              {parsedKeywords.slice(0, 100).map((r) => (
+                <div key={r.rowNumber} className="flex justify-between gap-2 border-t border-slate-100 dark:border-white/5 pt-1">
+                  <span className="truncate">#{r.rowNumber}: {r.keyword || "(blank)"}</span>
+                  <span className={r.valid ? "text-emerald-400" : "text-rose-400"}>{r.valid ? "Valid" : r.error}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Active Session Queue & Controls */}
       {activeSession && (
         <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-6 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-4">
@@ -303,8 +508,8 @@ export default function GoogleMapsResearchStudioPage() {
                   {activeSession.status}
                 </span>
               </div>
-              <div className="text-xs text-slate-500 font-mono mt-1">
-                Session ID: {activeSession.id}
+              <div className="text-xs text-slate-500 mt-0.5">
+                Completed Keywords: {activeSession.completed_keywords}/{activeSession.total_keywords} | URLs Saved: {activeSession.total_urls_saved} | Duplicates Skipped: {activeSession.duplicate_urls_skipped}
               </div>
             </div>
 
@@ -334,160 +539,69 @@ export default function GoogleMapsResearchStudioPage() {
                 </button>
               )}
               {["RUNNING", "PAUSED"].includes(activeSession.status) && (
-                <>
-                  <button
-                    onClick={() => void handleSessionControl("stop")}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold"
-                  >
-                    <Square className="h-3.5 w-3.5" /> STOP
-                  </button>
-                  <button
-                    onClick={() => void handleSessionControl("cancel")}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-rose-500/40 text-rose-400 text-xs font-semibold"
-                  >
-                    <XCircle className="h-3.5 w-3.5" /> CANCEL
-                  </button>
-                </>
+                <button
+                  onClick={() => void handleSessionControl("stop")}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold"
+                >
+                  <Square className="h-3.5 w-3.5" /> STOP
+                </button>
               )}
             </div>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3 text-xs">
-            <div className="p-3 rounded-xl bg-slate-100 dark:bg-slate-800/60">
-              <div className="text-slate-500">Current Keyword</div>
-              <div className="font-bold truncate mt-0.5">{activeSession.current_keyword_text || "Waiting..."}</div>
-            </div>
-            <div className="p-3 rounded-xl bg-slate-100 dark:bg-slate-800/60">
-              <div className="text-slate-500">Location / Country</div>
-              <div className="font-bold truncate mt-0.5">
-                {[activeSession.current_location_text, activeSession.current_country_text].filter(Boolean).join(", ") || "—"}
-              </div>
-            </div>
-            <div className="p-3 rounded-xl bg-slate-100 dark:bg-slate-800/60">
-              <div className="text-slate-500">Keywords Done / Total</div>
-              <div className="font-bold mt-0.5">
-                {activeSession.completed_keywords} / {activeSession.total_keywords}
-              </div>
-            </div>
-            <div className="p-3 rounded-xl bg-slate-100 dark:bg-slate-800/60">
-              <div className="text-slate-500">Full URLs Saved</div>
-              <div className="font-bold text-emerald-500 mt-0.5">{activeSession.total_urls_saved}</div>
-            </div>
-            <div className="p-3 rounded-xl bg-slate-100 dark:bg-slate-800/60">
-              <div className="text-slate-500">Duplicates Skipped</div>
-              <div className="font-bold text-amber-500 mt-0.5">{activeSession.duplicate_urls_skipped}</div>
-            </div>
-            <div className="p-3 rounded-xl bg-slate-100 dark:bg-slate-800/60">
-              <div className="text-slate-500">Errors</div>
-              <div className="font-bold text-rose-400 mt-0.5">{activeSession.errors_count}</div>
-            </div>
+          {/* Per-Keyword Queue Table */}
+          <div className="overflow-x-auto max-h-72 border border-slate-200 dark:border-slate-800 rounded-xl">
+            <table className="w-full text-xs text-left">
+              <thead className="bg-slate-100 dark:bg-slate-800/80 text-slate-500 sticky top-0">
+                <tr>
+                  <th className="p-2.5">#</th>
+                  <th className="p-2.5">Keyword</th>
+                  <th className="p-2.5">Status</th>
+                  <th className="p-2.5">URLs Saved</th>
+                  <th className="p-2.5">Duplicates</th>
+                  <th className="p-2.5">Export Keyword</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                {items.map((it) => (
+                  <tr key={it.id}>
+                    <td className="p-2.5 font-mono">{it.sort_order}</td>
+                    <td className="p-2.5 font-semibold">{it.keyword}</td>
+                    <td className="p-2.5">{it.status}</td>
+                    <td className="p-2.5 font-mono text-emerald-500">{it.collected_count}</td>
+                    <td className="p-2.5 font-mono">{it.duplicates_skipped}</td>
+                    <td className="p-2.5">
+                      <button
+                        onClick={() =>
+                          void handleAuthorizedDownload(
+                            `/api/admin/maps-research/export?session_id=${encodeURIComponent(activeSession.id)}&keyword_item_id=${it.id}&format=csv`,
+                            `${it.keyword.replace(/[^a-z0-9]+/gi, "_")}.csv`
+                          )
+                        }
+                        className="text-sky-400 hover:underline font-semibold"
+                      >
+                        CSV ({it.collected_count})
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </div>
       )}
 
-      {/* Import Keywords Section */}
-      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-6 space-y-4">
-        <h2 className="text-base font-semibold flex items-center gap-2">
-          <Upload className="h-4 w-4 text-amber-500" />
-          Import Keywords (.csv or .xlsx)
-        </h2>
-        <div className="flex flex-wrap items-center gap-3">
-          <input
-            type="text"
-            placeholder="Session Name (optional)"
-            value={batchName}
-            onChange={(e) => setBatchName(e.target.value)}
-            className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent text-xs min-w-[220px]"
-          />
-          <input
-            type="file"
-            accept=".csv,.xlsx,.xls"
-            onChange={(e) => void handleFileSelect(e.target.files?.[0] || null)}
-            className="text-xs"
-          />
-          {parsedKeywords.length > 0 && (
-            <button
-              onClick={() => void handleConfirmImport()}
-              disabled={importing || validCount === 0}
-              className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-xs font-bold"
-            >
-              {importing ? "Importing..." : `Confirm Import (${validCount} Valid Keywords)`}
-            </button>
-          )}
-        </div>
-
-        {importHeaderError && <p className="text-xs text-rose-400">{importHeaderError}</p>}
-
-        {parsedKeywords.length > 0 && (
-          <div className="space-y-2">
-            <div className="text-xs">
-              Preview: <strong>{parsedKeywords.length}</strong> rows |{" "}
-              <span className="text-emerald-400">{validCount} valid</span> |{" "}
-              <span className="text-rose-400">{invalidCount} invalid</span>
-            </div>
-            <div className="max-h-60 overflow-y-auto border border-slate-200 dark:border-slate-800 rounded-xl">
-              <table className="w-full text-xs text-left">
-                <thead className="bg-slate-100 dark:bg-slate-800/80 text-slate-500 sticky top-0">
-                  <tr>
-                    <th className="p-2">Row</th>
-                    <th className="p-2">Keyword</th>
-                    <th className="p-2">Location</th>
-                    <th className="p-2">Country</th>
-                    <th className="p-2">Max</th>
-                    <th className="p-2">Validation</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                  {parsedKeywords.slice(0, 200).map((r) => (
-                    <tr key={r.rowNumber}>
-                      <td className="p-2">{r.rowNumber}</td>
-                      <td className="p-2">{r.keyword}</td>
-                      <td className="p-2">{r.location}</td>
-                      <td className="p-2">{r.country}</td>
-                      <td className="p-2">{r.max_results}</td>
-                      <td className="p-2">
-                        {r.valid ? (
-                          <span className="text-emerald-400">Valid</span>
-                        ) : (
-                          <span className="text-rose-400">{r.error}</span>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Collected Full Google Maps URLs Table */}
+      {/* Collected Full Google Maps URLs */}
       <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-6 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-base font-semibold">
-            Collected Full Google Maps Listing URLs ({urls.length})
-          </h2>
-          {activeSession && (
-            <button
-              onClick={() =>
-                void handleAuthorizedDownload(
-                  `/api/admin/maps-research/export?session_id=${encodeURIComponent(activeSession.id)}&format=csv`,
-                  `google_maps_urls_${activeSession.id}.csv`
-                )
-              }
-              className="text-xs text-sky-400 hover:underline font-semibold"
-            >
-              Download CSV
-            </button>
-          )}
-        </div>
-        <div className="overflow-x-auto max-h-96">
+        <h2 className="text-base font-semibold">
+          Collected Individual Google Maps URLs ({urls.length})
+        </h2>
+        <div className="overflow-x-auto max-h-80">
           <table className="w-full text-xs text-left">
             <thead className="text-slate-500 border-b border-slate-200 dark:border-slate-800">
               <tr>
-                <th className="py-2 pr-3">ID</th>
-                <th className="py-2 pr-3">Business Name</th>
-                <th className="py-2 pr-3">Keyword / Location</th>
+                <th className="py-2 pr-3">#</th>
+                <th className="py-2 pr-3">Keyword</th>
                 <th className="py-2 pr-3">Full Google Maps URL</th>
                 <th className="py-2 pr-3">Captured</th>
               </tr>
@@ -496,18 +610,15 @@ export default function GoogleMapsResearchStudioPage() {
               {urls.map((u) => (
                 <tr key={u.id}>
                   <td className="py-2 pr-3 font-mono">{u.id}</td>
-                  <td className="py-2 pr-3 font-semibold">{u.business_name || "Listing"}</td>
-                  <td className="py-2 pr-3">
-                    {u.keyword} ({u.location}, {u.country})
-                  </td>
-                  <td className="py-2 pr-3 max-w-md truncate">
+                  <td className="py-2 pr-3 font-semibold">{u.keyword}</td>
+                  <td className="py-2 pr-3 max-w-lg truncate">
                     <a
                       href={u.full_maps_url}
                       target="_blank"
                       rel="noreferrer"
                       className="text-sky-400 hover:underline inline-flex items-center gap-1 font-mono"
                     >
-                      <span className="truncate max-w-sm">{u.full_maps_url}</span>
+                      <span className="truncate max-w-md">{u.full_maps_url}</span>
                       <ExternalLink className="h-3 w-3 shrink-0" />
                     </a>
                   </td>
@@ -516,8 +627,8 @@ export default function GoogleMapsResearchStudioPage() {
               ))}
               {urls.length === 0 && (
                 <tr>
-                  <td colSpan={5} className="py-6 text-center text-slate-500">
-                    No full Google Maps listing URLs saved yet for this session.
+                  <td colSpan={4} className="py-6 text-center text-slate-500">
+                    No Google Maps listing URLs saved yet in this session.
                   </td>
                 </tr>
               )}
@@ -526,7 +637,7 @@ export default function GoogleMapsResearchStudioPage() {
         </div>
       </div>
 
-      {/* Research Sessions History */}
+      {/* Research History */}
       <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-6 space-y-3">
         <div className="flex items-center justify-between">
           <h2 className="text-base font-semibold">Research Sessions History ({sessions.length})</h2>
@@ -534,12 +645,12 @@ export default function GoogleMapsResearchStudioPage() {
             onClick={() =>
               void handleAuthorizedDownload(
                 "/api/admin/maps-research/export?scope=all&format=xlsx",
-                "google_maps_all_sessions_urls.xlsx"
+                "google_maps_all_sessions.xlsx"
               )
             }
             className="text-xs text-amber-400 hover:underline font-semibold"
           >
-            Download All Sessions (.xlsx)
+            Export All Historical Sessions (.xlsx)
           </button>
         </div>
         <div className="overflow-x-auto">
@@ -549,7 +660,6 @@ export default function GoogleMapsResearchStudioPage() {
                 <th className="py-2 pr-3">Session Name</th>
                 <th className="py-2 pr-3">Keywords</th>
                 <th className="py-2 pr-3">URLs Saved</th>
-                <th className="py-2 pr-3">Duplicates</th>
                 <th className="py-2 pr-3">Status</th>
                 <th className="py-2 pr-3">Actions</th>
               </tr>
@@ -558,30 +668,34 @@ export default function GoogleMapsResearchStudioPage() {
               {sessions.map((s) => (
                 <tr key={s.id}>
                   <td className="py-2 pr-3 font-semibold">
-                    <button onClick={() => void loadStudio(s.id)} className="hover:underline text-left">
+                    <button
+                      onClick={() => {
+                        selectedSessionIdRef.current = s.id;
+                        void loadStudio(s.id, true);
+                      }}
+                      className="hover:underline text-left"
+                    >
                       {s.name}
                     </button>
                   </td>
                   <td className="py-2 pr-3">{s.completed_keywords}/{s.total_keywords}</td>
                   <td className="py-2 pr-3 font-mono">{s.total_urls_saved}</td>
-                  <td className="py-2 pr-3 font-mono">{s.duplicate_urls_skipped}</td>
                   <td className="py-2 pr-3">{s.status}</td>
                   <td className="py-2 pr-3 flex items-center gap-3">
                     <button
                       onClick={() =>
                         void handleAuthorizedDownload(
                           `/api/admin/maps-research/export?session_id=${encodeURIComponent(s.id)}&format=xlsx`,
-                          `google_maps_urls_${s.id}.xlsx`
+                          `google_maps_per_keyword_urls_${s.id}.xlsx`
                         )
                       }
                       className="text-sky-400 hover:underline"
                     >
-                      Export
+                      Export XLSX
                     </button>
                     <button
                       onClick={() => void handleSessionControl("delete", s.id)}
                       className="text-rose-400 hover:text-rose-300"
-                      title="Delete session"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
