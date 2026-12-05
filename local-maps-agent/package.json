@@ -1,0 +1,12 @@
+{
+  "name": "usman-maps-local-chrome-agent",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Free local Chrome automation helper for Owner-Only Google Maps Research Studio",
+  "scripts": {
+    "start": "node agent.js"
+  },
+  "dependencies": {
+    "playwright-core": "^1.49.0"
+  }
+}

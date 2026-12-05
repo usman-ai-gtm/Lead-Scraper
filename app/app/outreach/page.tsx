@@ -219,6 +219,15 @@ function ColdEmailContent() {
     fetchHistory();
     fetchTemplates();
     fetchSuppressions();
+    // Auto-load persistent cross-search selections
+    fetch("/api/selections", { headers: getAuthHeaders() })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d && Array.isArray(d.selected_lead_ids) && d.selected_lead_ids.length > 0) {
+          setSelectedLeadIds(d.selected_lead_ids);
+        }
+      })
+      .catch(() => {});
   }, [historyFilter]);
 
   const handleAddSuppression = async (e: React.FormEvent) => {

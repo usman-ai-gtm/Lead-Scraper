@@ -151,12 +151,13 @@ export async function POST(req: Request, { params }: { params: { id: string } })
       }
 
       case "firecrawl": {
-        const res = await fetch("https://api.firecrawl.dev/v0/scrape", {
+        const res = await fetch("https://api.firecrawl.dev/v1/scrape", {
           method: "POST",
           headers: { Authorization: `Bearer ${secretKey}`, "Content-Type": "application/json" },
-          body: JSON.stringify({ url: "https://example.com" }),
+          body: JSON.stringify({ url: "https://example.com", formats: ["markdown"] }),
         });
         status = res.ok ? "CONNECTED" : `HTTP_${res.status}`;
+        if (!res.ok) detailMsg = await res.text().catch(() => "");
         break;
       }
 
@@ -192,8 +193,111 @@ export async function POST(req: Request, { params }: { params: { id: string } })
         break;
       }
 
+      case "sambanova": {
+        const res = await fetch("https://api.sambanova.ai/v1/models", {
+          headers: { Authorization: `Bearer ${secretKey}` },
+        });
+        status = res.ok ? "CONNECTED" : `HTTP_${res.status}`;
+        break;
+      }
+
+      case "aiml": {
+        const res = await fetch("https://api.aimlapi.com/v1/models", {
+          headers: { Authorization: `Bearer ${secretKey}` },
+        });
+        status = res.ok ? "CONNECTED" : `HTTP_${res.status}`;
+        break;
+      }
+
+      case "plugsky": {
+        const res = await fetch("https://api.plugsky.ai/v1/models", {
+          headers: { Authorization: `Bearer ${secretKey}` },
+        });
+        status = res.ok ? "CONNECTED" : `HTTP_${res.status}`;
+        break;
+      }
+
+      case "deepseek": {
+        const res = await fetch("https://api.deepseek.com/models", {
+          headers: { Authorization: `Bearer ${secretKey}` },
+        });
+        status = res.ok ? "CONNECTED" : `HTTP_${res.status}`;
+        break;
+      }
+
+      case "cloudflare": {
+        const res = await fetch("https://api.cloudflare.com/client/v4/user/tokens/verify", {
+          headers: { Authorization: `Bearer ${secretKey}` },
+        });
+        status = res.ok ? "CONNECTED" : `HTTP_${res.status}`;
+        break;
+      }
+
+      case "cohere": {
+        const res = await fetch("https://api.cohere.com/v1/models", {
+          headers: { Authorization: `Bearer ${secretKey}` },
+        });
+        status = res.ok ? "CONNECTED" : `HTTP_${res.status}`;
+        break;
+      }
+
+      case "siliconflow": {
+        const res = await fetch("https://api.siliconflow.cn/v1/models", {
+          headers: { Authorization: `Bearer ${secretKey}` },
+        });
+        status = res.ok ? "CONNECTED" : `HTTP_${res.status}`;
+        break;
+      }
+
+      case "aion": {
+        const res = await fetch("https://api.aionlabs.ai/v1/models", {
+          headers: { Authorization: `Bearer ${secretKey}` },
+        });
+        status = res.ok ? "CONNECTED" : `HTTP_${res.status}`;
+        break;
+      }
+
+      case "venice": {
+        const res = await fetch("https://api.venice.ai/api/v1/models", {
+          headers: { Authorization: `Bearer ${secretKey}` },
+        });
+        status = res.ok ? "CONNECTED" : `HTTP_${res.status}`;
+        break;
+      }
+
+      case "deepinfra": {
+        const res = await fetch("https://api.deepinfra.com/v1/openai/models", {
+          headers: { Authorization: `Bearer ${secretKey}` },
+        });
+        status = res.ok ? "CONNECTED" : `HTTP_${res.status}`;
+        break;
+      }
+
+      case "novita": {
+        const res = await fetch("https://api.novita.ai/v3/openai/models", {
+          headers: { Authorization: `Bearer ${secretKey}` },
+        });
+        status = res.ok ? "CONNECTED" : `HTTP_${res.status}`;
+        break;
+      }
+
+      case "hyperbolic": {
+        const res = await fetch("https://api.hyperbolic.xyz/v1/models", {
+          headers: { Authorization: `Bearer ${secretKey}` },
+        });
+        status = res.ok ? "CONNECTED" : `HTTP_${res.status}`;
+        break;
+      }
+
+      case "friendli": {
+        const res = await fetch("https://api.friendli.ai/serverless/v1/models", {
+          headers: { Authorization: `Bearer ${secretKey}` },
+        });
+        status = res.ok ? "CONNECTED" : `HTTP_${res.status}`;
+        break;
+      }
+
       default: {
-        // Generic active verification
         status = "CONFIGURED";
         break;
       }

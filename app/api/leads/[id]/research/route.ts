@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getCurrentUserFromRequest, verifyClientActiveSubscription } from "@/lib/serverless-auth";
 import { getNeonSql, isNeonConfigured } from "@/lib/neon-db";
+import { callUnifiedAiRouter } from "@/lib/ai-router";
 
 export const dynamic = "force-dynamic";
 
@@ -8,51 +9,71 @@ interface RouteParams {
   params: { id: string };
 }
 
+function buildEvidenceBreakdown(lead: any) {
+  return {
+    verified_from_source: [
+      lead.source ? `Discovery Source: ${lead.source}` : null,
+      lead.source_url ? `Primary Source URL: ${lead.source_url}` : null,
+      lead.email_source_url ? `Email Source URL: ${lead.email_source_url}` : null,
+    ].filter(Boolean),
+    extracted_from_public_website: [
+      lead.website ? `Website: ${lead.website}` : null,
+      lead.email ? `Public Email (${lead.email_status || "Extracted"}): ${lead.email}` : null,
+      lead.phone ? `Public Phone (${lead.phone_status || "Extracted"}): ${lead.phone}` : null,
+      lead.linkedin ? `LinkedIn: ${lead.linkedin}` : null,
+    ].filter(Boolean),
+    estimated_or_inferred: [
+      lead.industry ? `Inferred Industry: ${lead.industry}` : null,
+      lead.quality_score != null ? `Lead Quality Estimate: ${lead.quality_score}/100` : null,
+      "AI executive summary & outreach pitch angles (model-synthesized)",
+    ].filter(Boolean),
+    not_available: [
+      !lead.email ? "Public email address not discovered" : null,
+      !lead.phone ? "Public phone number not discovered" : null,
+      !lead.employee_count_estimate ? "Verified headcount / revenue unavailable" : null,
+    ].filter(Boolean),
+  };
+}
+
 function generateLocalResearch(lead: any) {
-  const company = lead.company_name || lead.business_name || "Target Company";
-  const industry = lead.industry || "B2B / Technology Services";
-  const city = lead.city || "";
-  const country = lead.country || "";
-  const locationStr = [city, country].filter(Boolean).join(", ");
+  const company = lead.business_name || lead.company_name || "Target Company";
+  const industry = lead.industry || lead.category || "B2B Services";
+  const locationStr = [lead.city, lead.country].filter(Boolean).join(", ");
 
   return {
     status: "success",
     lead_id: lead.id,
     company_name: company,
-    website: lead.website || lead.domain || "N/A",
+    website: lead.website || lead.domain || "Not Available",
     industry,
     location: locationStr || "Global",
-    executive_summary: `${company} operates within the ${industry} space${locationStr ? ` based in ${locationStr}` : ""}. Their public profile indicates an active business presence requiring consistent client acquisition and operational scaling.`,
+    evidence_breakdown: buildEvidenceBreakdown(lead),
+    executive_summary: `${company} operates in ${industry}${locationStr ? ` (${locationStr})` : ""}. Based strictly on discovered records, public contact channels include ${[lead.website, lead.email, lead.phone].filter(Boolean).join(", ") || "limited web presence"}.`,
     opportunities: [
       {
-        title: "B2B Outbound Acquisition & Pipeline Modernization",
-        description: `Current outbound lead generation can be enhanced by targeting verified decision-makers within ${industry} rather than generic inbound channels.`,
+        title: "Targeted B2B Outbound Pipeline",
+        description: `Engage ${company} around verified positioning in ${industry}.`,
         impact: "High",
       },
       {
-        title: "Personalized Digital Outreach Conversion",
-        description: `Prospects in ${industry} respond 3x better to personalized problem-focused introductions rather than generic corporate templates.`,
-        impact: "High",
-      },
-      {
-        title: "Domain Deliverability & Reputational Security",
-        description: "Executing email outreach through authenticated Google Workspace / Gmail infrastructure prevents spam-box routing and guarantees inbox delivery.",
+        title: "Direct Multi-Channel Outreach",
+        description: lead.email ? `Direct public email discovered (${lead.email}).` : "Website contact form or phone outreach recommended.",
         impact: "Medium",
       },
     ],
     personalized_proposal: {
-      subject: `Quick question regarding ${company}'s client acquisition`,
+      subject: `Quick question regarding ${company}`,
       greeting: `Hi Team at ${company},`,
-      body: `I came across ${company} while looking at leading organizations in the ${industry} sector.\n\nWe recently helped several peers in your space streamline their B2B prospect discovery and cold outreach without adding headcount or expensive software subscriptions.\n\nAre you open to a brief 5-minute chat next Tuesday to see how this could support your pipeline?`,
-      call_to_action: "Would 10 minutes next Tuesday or Wednesday work for a quick introduction?",
-      signature: "Best regards,\nUSMAN AI GTM Outreach Team",
+      body: `I reviewed ${company}'s work in ${industry}${locationStr ? ` in ${locationStr}` : ""} and wanted to share a brief idea on scaling qualified B2B pipeline.\n\nWould you be open to a short 5-minute chat next week?`,
+      call_to_action: "Open to a brief 5-minute intro next week?",
+      signature: "Best regards,\nOutreach Team",
     },
     explainability: {
-      target_angle: "Focus on low-friction introductory conversation rather than a hard pitch.",
-      pain_point_addressed: `High cost of customer acquisition in ${industry}.`,
-      why_this_converts: "Decision-makers appreciate brevity, relevance to their exact niche, and a zero-pressure call-to-action.",
+      target_angle: "Direct, concise, non-intrusive business relevance.",
+      pain_point_addressed: `Pipeline consistency in ${industry}.`,
+      why_this_converts: "References actual discovered business context without fabricated claims.",
     },
-    generated_by: "AI Lead Research Engine (USMAN AI GTM)",
+    generated_by: "Fallback Local Research Engine",
   };
 }
 
@@ -64,138 +85,107 @@ export async function POST(req: Request, { params }: RouteParams) {
       return NextResponse.json(
         {
           error: subCheck.statusCode === 401 ? "UNAUTHORIZED" : "UPGRADE_REQUIRED",
-          detail:
-            subCheck.message ||
-            "AI Lead Research requires an active plan with AI Research enabled (Lifetime or Custom Plan).",
-          upgrade_url: "/app/subscription",
+          detail: subCheck.message || "AI Lead Research requires an active subscription.",
         },
         { status: subCheck.statusCode || 403 }
       );
     }
 
     const workspaceId = Number(subCheck.userRecord?.workspace_id || user.workspace_id) || 1;
+    const userId = Number(subCheck.userRecord?.id || user.id) || 1;
     const leadId = parseInt(params.id, 10);
     const body = await req.json().catch(() => ({}));
 
-    // Find lead strictly inside caller's authoritative workspace (zero cross-tenant leakage)
     let lead: any = null;
     if (!isNaN(leadId) && leadId > 0 && isNeonConfigured()) {
-      const sql = getNeonSql();
-      if (sql) {
-        const rows = await sql`
-          SELECT id, company_name, domain, website, email, phone, city, country, industry, address, rating
-          FROM leads
-          WHERE id = ${leadId} AND workspace_id = ${workspaceId}
-          LIMIT 1
-        `;
-        if (rows && rows.length > 0) lead = rows[0];
-      }
+      const sql = getNeonSql()!;
+      const rows = await sql.query(
+        `SELECT id, business_name, category, domain, website, email, email_status, phone, phone_status,
+                city, country, industry, address, source, source_url, linkedin, quality_score, employee_count_estimate, snippet
+         FROM leads
+         WHERE id = $1 AND workspace_id = $2
+         LIMIT 1`,
+        [leadId, workspaceId]
+      );
+      if (rows && rows.length > 0) lead = rows[0];
     }
 
-    // Fallback to body data if not in DB (e.g. unsaved lead search result)
     if (!lead) {
       lead = {
         id: leadId || 0,
-        company_name: body.company_name || body.business_name || body.name || "Business",
+        business_name: body.company_name || body.business_name || body.name || "Business",
         domain: body.domain || body.website || "",
         website: body.website || body.domain || "",
         email: body.email || "",
         phone: body.phone || "",
         city: body.city || "",
         country: body.country || "",
-        industry: body.industry || "",
+        industry: body.industry || body.category || "",
         address: body.address || "",
+        source: body.source || "",
+        source_url: body.source_url || "",
       };
     }
 
-    const apiKey = (process.env.GEMINI_API_KEY || "").trim();
-
-    if (!apiKey || apiKey.length < 10) {
-      // Local high-quality generated research
-      return NextResponse.json(generateLocalResearch(lead));
-    }
-
-    // Call Gemini 3.5 Flash Lite
-    try {
-      const prompt = `
-You are the AI Lead Research Agent for USMAN AI GTM.
-Analyze the following business lead and generate a high-value B2B intelligence report and cold email proposal.
-
-Lead Data:
-- Business Name: ${lead.company_name || lead.business_name}
-- Domain / Website: ${lead.domain || lead.website || "Not specified"}
-- Industry: ${lead.industry || "General B2B"}
+    const company = lead.business_name || "Target Company";
+    const prompt = `Analyze this real B2B prospect strictly using the facts below (NEVER invent facts, revenue, or contacts not provided):
+- Business Name: ${company}
+- Website: ${lead.website || lead.domain || "Not Available"}
+- Industry/Category: ${lead.industry || lead.category || "General B2B"}
 - Location: ${[lead.city, lead.country].filter(Boolean).join(", ") || "Global"}
-- Phone: ${lead.phone || "Not specified"}
-- Email: ${lead.email || "Not specified"}
+- Public Snippet: ${lead.snippet || "None"}
 
-Instructions:
-1. Executive Summary: 2 concise sentences summarizing this company's business model and likely customer profile.
-2. 3 Specific Growth Opportunities / Pain Points in their industry.
-3. Personalized Outreach Proposal: Short cold email (under 100 words), low-pressure CTA, tailored to their industry.
-4. Conversion Explainability: 2 sentences explaining why this specific email hook converts.
-
-Respond ONLY with valid JSON matching this exact schema:
+Respond ONLY with valid JSON:
 {
-  "executive_summary": "...",
+  "executive_summary": "2 concise factual sentences summarizing what the business appears to do",
   "opportunities": [
-    { "title": "...", "description": "...", "impact": "High" },
     { "title": "...", "description": "...", "impact": "High" },
     { "title": "...", "description": "...", "impact": "Medium" }
   ],
   "personalized_proposal": {
     "subject": "...",
     "greeting": "...",
-    "body": "...",
+    "body": "Under 95 words, factual, natural B2B email with zero fake compliments",
     "call_to_action": "...",
-    "signature": "..."
+    "signature": "Best regards"
   },
   "explainability": {
     "target_angle": "...",
     "pain_point_addressed": "...",
     "why_this_converts": "..."
   }
-}
-`;
+}`;
 
-      const geminiRes = await fetch(
-        "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
-        {
-          method: "POST",
-          headers: {
-            "x-goog-api-key": apiKey,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: prompt }] }],
-            generationConfig: { responseMimeType: "application/json" },
-          }),
+    const aiRes = await callUnifiedAiRouter(prompt, { jsonMode: true });
+    if (aiRes.ok) {
+      try {
+        const parsed = JSON.parse(aiRes.text);
+        if (lead.id > 0 && isNeonConfigured()) {
+          const sql = getNeonSql()!;
+          await sql.query(
+            "UPDATE leads SET is_enriched = true, enriched_at = NOW(), ai_summary = $1, crm_stage = CASE WHEN crm_stage IN ('New', 'New Lead', 'Lead Discovered') THEN 'Researched' ELSE crm_stage END WHERE id = $2 AND workspace_id = $3",
+            [parsed.executive_summary || null, lead.id, workspaceId]
+          ).catch(() => {});
+          await sql.query(
+            "INSERT INTO lead_activities (workspace_id, lead_id, user_id, activity_type, title, details) VALUES ($1,$2,$3,'RESEARCH','AI Company Research Completed',$4)",
+            [workspaceId, lead.id, userId, `Provider: ${aiRes.providerUsed} (${aiRes.modelUsed})`]
+          ).catch(() => {});
         }
-      );
-
-      if (geminiRes.ok) {
-        const geminiData = await geminiRes.json();
-        const rawJsonText = geminiData?.candidates?.[0]?.content?.parts?.[0]?.text;
-        if (rawJsonText) {
-          const parsed = JSON.parse(rawJsonText);
-          return NextResponse.json({
-            status: "success",
-            lead_id: lead.id,
-            company_name: lead.company_name || lead.business_name,
-            website: lead.website || lead.domain,
-            industry: lead.industry,
-            location: [lead.city, lead.country].filter(Boolean).join(", "),
-            ...parsed,
-            generated_by: "Smart Business Research Engine (USMAN AI GTM)",
-          });
-        }
-      }
-
-      // Fallback if Gemini returned unexpected format
-      return NextResponse.json(generateLocalResearch(lead));
-    } catch {
-      return NextResponse.json(generateLocalResearch(lead));
+        return NextResponse.json({
+          status: "success",
+          lead_id: lead.id,
+          company_name: company,
+          website: lead.website || lead.domain,
+          industry: lead.industry || lead.category,
+          location: [lead.city, lead.country].filter(Boolean).join(", "),
+          evidence_breakdown: buildEvidenceBreakdown(lead),
+          ...parsed,
+          generated_by: `AI Router (${aiRes.providerUsed} / ${aiRes.modelUsed})`,
+        });
+      } catch {}
     }
+
+    return NextResponse.json(generateLocalResearch(lead));
   } catch (err: any) {
     return NextResponse.json({ detail: err?.message || "Failed to generate research report." }, { status: 500 });
   }

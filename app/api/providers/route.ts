@@ -112,11 +112,19 @@ export async function POST(req: Request) {
               updated_at = NOW()`,
             [targetDef.providerKey, targetDef.name, targetDef.category, model_name || targetDef.model, targetDef.envVar, enc, masked]
           );
-        } else if (is_enabled !== undefined) {
-          await sql.query(
-            "UPDATE owner_provider_credentials SET is_enabled = $1, updated_at = NOW() WHERE provider_key = $2",
-            [Boolean(is_enabled), targetDef.providerKey]
-          );
+        } else if (is_enabled !== undefined || priority !== undefined) {
+          if (is_enabled !== undefined) {
+            await sql.query(
+              "UPDATE owner_provider_credentials SET is_enabled = $1, updated_at = NOW() WHERE provider_key = $2",
+              [Boolean(is_enabled), targetDef.providerKey]
+            );
+          }
+          if (priority !== undefined) {
+            await sql.query(
+              "UPDATE owner_provider_credentials SET priority = $1, updated_at = NOW() WHERE provider_key = $2",
+              [Math.max(1, Number(priority) || 1), targetDef.providerKey]
+            );
+          }
         }
       }
     }

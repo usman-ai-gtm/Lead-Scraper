@@ -443,6 +443,30 @@ export async function saveNeonSearchRecordAndLeads(
       }
     }
 
+    // Also synchronize into search_groups & group_leads for cross-search selection
+    try {
+      const groupName = [searchMeta.keyword || "General", searchMeta.country || ""].filter(Boolean).join(" — ");
+      const sgRes = await sql.query(
+        `INSERT INTO search_groups (workspace_id, search_record_id, name, keyword, country, city, leads_count)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
+         ON CONFLICT (search_record_id) DO UPDATE SET
+           leads_count = EXCLUDED.leads_count,
+           updated_at = NOW()
+         RETURNING id`,
+        [workspaceId, recordId, groupName, searchMeta.keyword || "General", searchMeta.country || "", searchMeta.city || "", qualifiedLeads.length]
+      );
+      const groupId = sgRes?.[0]?.id;
+      if (groupId) {
+        await sql.query(
+          `INSERT INTO group_leads (group_id, lead_id, workspace_id)
+           SELECT $1, srl.lead_id, $2 FROM search_record_leads srl
+           WHERE srl.search_record_id = $3 AND srl.workspace_id = $2
+           ON CONFLICT (group_id, lead_id) DO NOTHING`,
+          [groupId, workspaceId, recordId]
+        );
+      }
+    } catch {}
+
     return {
       id: recordId,
       workspace_id: workspaceId,

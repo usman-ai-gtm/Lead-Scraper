@@ -11,7 +11,8 @@ import {
   LayoutDashboard, Search, Database, Download, Settings,
   Shield, Users2, SlidersHorizontal, Activity, LogOut,
   Menu, X, Sparkles, Bell, CheckCircle2, Mail, Send,
-  Briefcase, History, CreditCard, Receipt, MessageCircle, AlertCircle, MapPin, RefreshCw, StopCircle
+  Briefcase, History, CreditCard, Receipt, MessageCircle, AlertCircle, MapPin, RefreshCw, StopCircle,
+  BarChart3, FileSignature, Layers, Lock
 } from "lucide-react";
 
 interface NavItem {
@@ -106,10 +107,12 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   };
 
   const emailLower = String(user?.email || "").trim().toLowerCase();
-  const isAdmin =
-    user?.role === "ADMIN" ||
+  const isTrueMasterOwner =
     user?.role === "SUPER_ADMIN" ||
-    (user as any)?.account_type === "MASTER_OWNER" ||
+    (user as any)?.account_type === "MASTER_OWNER";
+  const isAdmin =
+    isTrueMasterOwner ||
+    user?.role === "ADMIN" ||
     [
       "transaction000501@gmail.com",
       "admin@usmanai.com",
@@ -168,17 +171,27 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     { name: "Google Maps Leads", href: "/app/google-maps", icon: MapPin },
     { name: "Saved Leads", href: "/app/saved-leads", icon: Database },
     { name: "Search History", href: "/app/history", icon: History },
+    { name: "CRM Pipeline", href: "/app/crm", icon: Layers },
     { name: "Email Accounts", href: "/app/accounts", icon: Mail },
     { name: "Cold Email", href: "/app/outreach", icon: Send },
+    { name: "Campaign Studio", href: "/app/cold-campaigns", icon: Mail },
+    { name: "Signature Studio", href: "/app/signatures", icon: FileSignature },
+    { name: "Analytics", href: "/app/analytics", icon: BarChart3 },
     { name: "AI Assistant", href: "/app/assistant", icon: MessageCircle },
     { name: "Usage & Subscription", href: "/app/subscription", icon: CreditCard },
   ];
 
-  // Exactly 4 Admin Navigation Items (Role: ADMIN only - Section 13)
+  // Admin Navigation Items (Role: ADMIN / MASTER_OWNER only)
   const adminNav: NavItem[] = [
     { name: "Client Accounts", href: "/app/admin/clients", icon: Users2 },
     { name: "Payments", href: "/app/admin/payments", icon: Receipt },
     { name: "API Configuration", href: "/app/admin/providers", icon: SlidersHorizontal },
+    ...(isTrueMasterOwner
+      ? [{ name: "Google Maps Research Studio", href: "/app/admin/maps-research", icon: MapPin }]
+      : []),
+    { name: "Private Features", href: "/app/admin/private-features", icon: Shield },
+    { name: "Live Research Studio", href: "/app/owner-research", icon: Lock },
+    { name: "48h Free Leads", href: "/app/admin/free-48h", icon: Sparkles },
     { name: "System Usage", href: "/app/admin", icon: Activity },
   ];
 

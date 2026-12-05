@@ -6,7 +6,7 @@ import { api } from "@/lib/api";
 import {
   History, Search, Calendar, Clock, Globe, Database,
   ArrowRight, Download, FileSpreadsheet, FileText, CheckCircle2,
-  ExternalLink, Mail, Phone, X, Filter, RefreshCw, Eye
+  ExternalLink, Mail, Phone, X, Filter, RefreshCw, Eye, CheckSquare, Square, Send, Trash2
 } from "lucide-react";
 
 interface SearchRecordItem {
@@ -42,11 +42,79 @@ export default function SearchHistoryPage() {
   const [snapshotLoading, setSnapshotLoading] = useState(false);
   const [exportLoading, setExportLoading] = useState(false);
 
+  // Cross-Search Groups & Persistent Selection State
+  const [searchGroups, setSearchGroups] = useState<any[]>([]);
+  const [selectedLeadIds, setSelectedLeadIds] = useState<number[]>([]);
+  const [uniqueEmailCount, setUniqueEmailCount] = useState(0);
+  const [selectionBusy, setSelectionBusy] = useState(false);
+
+  const getToken = () =>
+    typeof window !== "undefined" ? localStorage.getItem("usman_gtm_token") || "" : "";
+
+  const fetchSelectionsAndGroups = async () => {
+    try {
+      const [gRes, sRes] = await Promise.all([
+        fetch("/api/search-groups", { headers: { Authorization: `Bearer ${getToken()}` }, cache: "no-store" }),
+        fetch("/api/selections", { headers: { Authorization: `Bearer ${getToken()}` }, cache: "no-store" }),
+      ]);
+      if (gRes.ok) {
+        const gData = await gRes.json();
+        setSearchGroups(gData.groups || []);
+      }
+      if (sRes.ok) {
+        const sData = await sRes.json();
+        setSelectedLeadIds(sData.selected_lead_ids || []);
+        setUniqueEmailCount(Number(sData.unique_email_recipients_count || 0));
+      }
+    } catch {}
+  };
+
+  const toggleGroupSelection = async (group: any, isCurrentlySelected: boolean) => {
+    setSelectionBusy(true);
+    try {
+      const res = await fetch("/api/selections", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${getToken()}` },
+        body: JSON.stringify({
+          action: isCurrentlySelected ? "deselect_group" : "select_group",
+          group_id: group.id,
+        }),
+      });
+      if (res.ok) {
+        const sData = await res.json();
+        setSelectedLeadIds(sData.selected_lead_ids || []);
+        setUniqueEmailCount(Number(sData.unique_email_recipients_count || 0));
+      }
+    } finally {
+      setSelectionBusy(false);
+    }
+  };
+
+  const clearAllSelections = async () => {
+    setSelectionBusy(true);
+    try {
+      const res = await fetch("/api/selections", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${getToken()}` },
+        body: JSON.stringify({ action: "clear" }),
+      });
+      if (res.ok) {
+        setSelectedLeadIds([]);
+        setUniqueEmailCount(0);
+      }
+    } finally {
+      setSelectionBusy(false);
+    }
+  };
+
   const fetchRecords = async () => {
     setLoading(true);
     setError(null);
     try {
-      const data = await api.get<any>("/searches");
+      const [data] = await Promise.all([
+        api.get<any>("/searches"),
+        fetchSelectionsAndGroups(),
+      ]);
       const list = Array.isArray(data) ? data : (data?.records || []);
       setRecords(list);
     } catch (err: any) {
@@ -213,6 +281,38 @@ export default function SearchHistoryPage() {
         </div>
       )}
 
+      {/* PERSISTENT CROSS-SEARCH SELECTION SUMMARY BAR */}
+      {selectedLeadIds.length > 0 && (
+        <div className="p-4 rounded-2xl border border-blue-500/30 bg-blue-500/10 flex flex-wrap items-center justify-between gap-4">
+          <div className="text-xs">
+            <span className="font-bold text-blue-300 text-sm">
+              {selectedLeadIds.length} Leads Selected Across Search Groups
+            </span>
+            <span className="ml-2 text-slate-300 font-mono">
+              ({uniqueEmailCount} unique deduplicated email recipients)
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void clearAllSelections()}
+              disabled={selectionBusy}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-white/15 text-slate-300 hover:text-white text-xs font-semibold"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              Clear Selection
+            </button>
+            <Link
+              href="/app/outreach?from=selection"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-glow-sm"
+            >
+              <Send className="h-3.5 w-3.5" />
+              Create Personalized Campaign ({uniqueEmailCount} Recipients)
+            </Link>
+          </div>
+        </div>
+      )}
+
       {/* COMPACT SEARCH HISTORY CARDS */}
       {loading ? (
         <div className="py-16 text-center text-xs text-slate-500">Loading historical search snapshots...</div>
@@ -227,22 +327,50 @@ export default function SearchHistoryPage() {
           {filteredRecords.map((r) => {
             const sourcesList = Array.isArray(r.sources) ? r.sources : [];
             const primarySource = sourcesList[0] || "Google Organic Search";
+            const matchedGroup = searchGroups.find((g) => g.search_record_id === r.id);
+            const groupLeadIds: number[] = Array.isArray(matchedGroup?.lead_ids) ? matchedGroup.lead_ids : [];
+            const selectedSet = new Set(selectedLeadIds);
+            const allGroupSelected =
+              groupLeadIds.length > 0 && groupLeadIds.every((id) => selectedSet.has(id));
 
             return (
               <div
                 key={r.id}
                 onClick={() => handleOpenSnapshot(r)}
-                className="group rounded-2xl border border-white/[0.08] bg-[#0c1017] hover:border-blue-500/40 hover:bg-[#0e1422] p-5 transition-all cursor-pointer flex flex-col justify-between space-y-4 shadow-sm"
+                className={`group rounded-2xl border ${
+                  allGroupSelected ? "border-emerald-500/50 bg-emerald-500/5" : "border-white/[0.08] bg-[#0c1017]"
+                } hover:border-blue-500/40 hover:bg-[#0e1422] p-5 transition-all cursor-pointer flex flex-col justify-between space-y-4 shadow-sm`}
               >
                 <div>
                   <div className="flex items-start justify-between gap-2 mb-2">
                     <span className="text-[10px] font-bold uppercase tracking-wider text-blue-400 bg-blue-500/10 px-2 py-0.5 rounded border border-blue-500/20 truncate max-w-[180px]">
                       {r.country || "Global"} {r.city ? `• ${r.city}` : ""}
                     </span>
-                    <span className="text-[10px] font-mono text-slate-500 flex items-center gap-1">
-                      <Clock className="h-3 w-3 text-slate-400" />
-                      {r.search_time || "PKT"}
-                    </span>
+                    <div className="flex items-center gap-2">
+                      {matchedGroup && groupLeadIds.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void toggleGroupSelection(matchedGroup, allGroupSelected);
+                          }}
+                          disabled={selectionBusy}
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold border ${
+                            allGroupSelected
+                              ? "bg-emerald-600/20 border-emerald-500/40 text-emerald-300"
+                              : "bg-white/5 border-white/10 text-slate-300 hover:border-blue-400"
+                          }`}
+                          title="Select or deselect entire Search Group for outreach"
+                        >
+                          {allGroupSelected ? <CheckSquare className="h-3 w-3" /> : <Square className="h-3 w-3" />}
+                          <span>{allGroupSelected ? "Selected" : "Select Group"}</span>
+                        </button>
+                      )}
+                      <span className="text-[10px] font-mono text-slate-500 flex items-center gap-1">
+                        <Clock className="h-3 w-3 text-slate-400" />
+                        {r.search_time || "PKT"}
+                      </span>
+                    </div>
                   </div>
 
                   <h3 className="text-base font-bold text-white group-hover:text-blue-300 transition-colors line-clamp-1">
