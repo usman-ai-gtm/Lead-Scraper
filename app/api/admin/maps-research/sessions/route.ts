@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import crypto from "crypto";
 import { getNeonSql } from "@/lib/neon-db";
-import { verifyStrictMasterOwner, issueMasterAgentToken } from "@/lib/maps-research-auth";
+import { verifyStrictMasterOwner, issueMasterAgentToken, getOrInitAgentStatus } from "@/lib/maps-research-auth";
 
 export const dynamic = "force-dynamic";
 
@@ -13,12 +13,15 @@ export async function GET(req: Request) {
   const url = new URL(req.url);
   const sessionId = url.searchParams.get("session_id");
 
-  const sessions = await sql.query(
-    `SELECT * FROM maps_keyword_sessions
-     WHERE owner_user_id = $1
-     ORDER BY created_at DESC LIMIT 50`,
-    [auth.ownerUser.id]
-  );
+  const [sessions, agentStatus] = await Promise.all([
+    sql.query(
+      `SELECT * FROM maps_keyword_sessions
+       WHERE owner_user_id = $1
+       ORDER BY created_at DESC LIMIT 50`,
+      [auth.ownerUser.id]
+    ),
+    getOrInitAgentStatus(auth.ownerUser.id),
+  ]);
 
   const targetId = sessionId || sessions[0]?.id || null;
   let items: any[] = [];
@@ -52,7 +55,8 @@ export async function GET(req: Request) {
     items,
     urls,
     recoverable_session: recoverable,
-    agent_token: issueMasterAgentToken(auth.ownerUser),
+    agent_status: agentStatus,
+    agent_token: issueMasterAgentToken(auth.ownerUser, agentStatus.token_version),
   });
 }
 
@@ -70,6 +74,27 @@ export async function POST(req: Request) {
   const sql = getNeonSql()!;
   const ownerId = auth.ownerUser.id;
   const action = String(body.action || "create");
+
+  // Rotate / Revoke Chrome Agent Token
+  if (action === "rotate_agent_token") {
+    const updatedStatus = await sql.query(
+      `INSERT INTO maps_agent_status (owner_user_id, token_version, browser_status, last_heartbeat_at)
+       VALUES ($1, 3, 'DISCONNECTED', NULL)
+       ON CONFLICT (owner_user_id) DO UPDATE SET
+         token_version = maps_agent_status.token_version + 1,
+         browser_status = 'DISCONNECTED',
+         last_heartbeat_at = NULL,
+         updated_at = NOW()
+       RETURNING *`,
+      [ownerId]
+    );
+    const st = updatedStatus[0];
+    return NextResponse.json({
+      rotated: true,
+      agent_status: st,
+      agent_token: issueMasterAgentToken(auth.ownerUser, st.token_version),
+    });
+  }
 
   // Create new research session with imported keywords
   if (action === "create") {

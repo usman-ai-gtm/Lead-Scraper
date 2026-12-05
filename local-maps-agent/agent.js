@@ -2,6 +2,7 @@
  * USMAN AI GTM — Free Local Chrome Agent for Owner-Only Google Maps Research Studio
  * Connects the user's visible local Chrome browser to the Master Owner research queue.
  */
+require("dns").setDefaultResultOrder("ipv4first");
 const fs = require("fs");
 const path = require("path");
 const { chromium } = require("playwright-core");
@@ -77,7 +78,8 @@ async function runAgent() {
 
   // Open Google Maps home once so user sees the visible browser session ready
   await page.goto("https://www.google.com/maps", { waitUntil: "domcontentloaded", timeout: 45000 }).catch(() => {});
-  console.log("[Maps Agent] Chrome ready and listening for START RESEARCH...");
+  console.log("[Maps Agent] Chrome opened visibly. Sending initial heartbeat to Studio...");
+  let loggedConnected = false;
 
   while (running) {
     try {
@@ -86,9 +88,18 @@ async function runAgent() {
       const poll = await apiFetch(`/api/admin/maps-research/agent?${qs.toString()}`);
 
       if (!poll.ok) {
+        loggedConnected = false;
         console.error(`[Maps Agent] Auth/Poll HTTP ${poll.status}:`, poll.data?.detail || "");
+        if (poll.status === 401 || poll.status === 403) {
+          console.error("[Maps Agent] Token rejected or revoked. Copy a fresh Launch Command from Google Maps Research Studio.");
+        }
         await sleep(5000);
         continue;
+      }
+
+      if (!loggedConnected) {
+        console.log("[Maps Agent] CONNECTED cleanly to Studio! Waiting for START RESEARCH...");
+        loggedConnected = true;
       }
 
       if (!poll.data?.active || !poll.data?.next_keyword) {

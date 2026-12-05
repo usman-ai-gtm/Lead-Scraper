@@ -14,13 +14,24 @@ export const dynamic = "force-dynamic";
  * and updates browser heartbeat.
  */
 export async function GET(req: Request) {
-  const auth = await verifyStrictMasterOwner(req);
+  const auth = await verifyStrictMasterOwner(req, { isAgentRequest: true });
   if (!auth.ok) return NextResponse.json({ detail: auth.detail }, { status: auth.status });
 
   const sql = getNeonSql()!;
   const url = new URL(req.url);
   const browserStatus = String(url.searchParams.get("browser_status") || "CONNECTED");
   const sessionIdParam = url.searchParams.get("session_id");
+
+  // Always record persistent Chrome bridge heartbeat immediately even BEFORE a session starts!
+  await sql.query(
+    `INSERT INTO maps_agent_status (owner_user_id, token_version, browser_status, last_heartbeat_at, updated_at)
+     VALUES ($1, 2, $2, NOW(), NOW())
+     ON CONFLICT (owner_user_id) DO UPDATE SET
+       browser_status = EXCLUDED.browser_status,
+       last_heartbeat_at = NOW(),
+       updated_at = NOW()`,
+    [auth.ownerUser.id, browserStatus]
+  );
 
   const sessions = sessionIdParam
     ? await sql.query(
@@ -33,7 +44,7 @@ export async function GET(req: Request) {
       );
 
   if (!sessions || sessions.length === 0) {
-    return NextResponse.json({ active: false, session: null, next_keyword: null });
+    return NextResponse.json({ connected: true, active: false, session: null, next_keyword: null });
   }
 
   const sess = sessions[0];
@@ -96,7 +107,7 @@ export async function GET(req: Request) {
  * Local Chrome Automation Agent Checkpoint & Immediate URL Persistence Endpoint
  */
 export async function POST(req: Request) {
-  const auth = await verifyStrictMasterOwner(req);
+  const auth = await verifyStrictMasterOwner(req, { isAgentRequest: true });
   if (!auth.ok) return NextResponse.json({ detail: auth.detail }, { status: auth.status });
 
   let body: any = {};

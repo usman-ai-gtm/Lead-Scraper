@@ -12,24 +12,26 @@ import {
   Trash2, CheckCircle2, AlertCircle, Lock, Chrome, Copy, RefreshCw, ExternalLink, Plus, Eye, EyeOff
 } from "lucide-react";
 
-function computeHonestBridgeStatus(activeSession: any): {
+function computeHonestBridgeStatus(activeSession: any, agentStatus: any): {
   label: "Not Connected" | "Connecting" | "Connected" | "Running" | "Paused" | "Error";
   color: string;
 } {
-  if (!activeSession || !activeSession.last_heartbeat_at) {
+  const hbIso = agentStatus?.last_heartbeat_at || activeSession?.last_heartbeat_at;
+  if (!hbIso) {
     return { label: "Not Connected", color: "text-slate-400 bg-slate-800/70 border-slate-700" };
   }
-  const ageMs = Date.now() - new Date(activeSession.last_heartbeat_at).getTime();
+  const ageMs = Date.now() - new Date(hbIso).getTime();
   if (ageMs > 25000) {
     return { label: "Not Connected", color: "text-slate-400 bg-slate-800/70 border-slate-700" };
   }
-  if (activeSession.browser_status === "CAPTCHA_PAUSED") {
+  const bStatus = agentStatus?.browser_status || activeSession?.browser_status;
+  if (bStatus === "CAPTCHA_PAUSED") {
     return { label: "Error", color: "text-rose-300 bg-rose-500/20 border-rose-500/40" };
   }
-  if (activeSession.status === "RUNNING") {
+  if (activeSession?.status === "RUNNING") {
     return { label: "Running", color: "text-emerald-300 bg-emerald-500/20 border-emerald-500/40" };
   }
-  if (activeSession.status === "PAUSED") {
+  if (activeSession?.status === "PAUSED") {
     return { label: "Paused", color: "text-amber-300 bg-amber-500/20 border-amber-500/40" };
   }
   return { label: "Connected", color: "text-sky-300 bg-sky-500/20 border-sky-500/40" };
@@ -39,6 +41,7 @@ export default function GoogleMapsResearchStudioPage() {
   const { user, loading: authLoading } = useAuth();
   const [sessions, setSessions] = useState<any[]>([]);
   const [activeSession, setActiveSession] = useState<any>(null);
+  const [agentStatus, setAgentStatus] = useState<any>(null);
   const [items, setItems] = useState<any[]>([]);
   const [urls, setUrls] = useState<any[]>([]);
   const [recoverableSession, setRecoverableSession] = useState<any>(null);
@@ -89,6 +92,7 @@ export default function GoogleMapsResearchStudioPage() {
       }
       setSessions(data.sessions || []);
       setActiveSession(data.active_session || null);
+      if (data.agent_status) setAgentStatus(data.agent_status);
       if (data.active_session?.id) {
         selectedSessionIdRef.current = data.active_session.id;
       }
@@ -117,14 +121,16 @@ export default function GoogleMapsResearchStudioPage() {
     }
   }, [authLoading, user?.id, isTrueMasterOwner]);
 
-  // Controlled silent polling only while RUNNING
+  // Silent live connection & queue polling while Studio is open (never triggers initialLoading spinner)
   useEffect(() => {
-    if (!activeSession || activeSession.status !== "RUNNING") return;
+    if (initialLoading || forbidden || !isTrueMasterOwner) return;
     const t = setInterval(() => {
-      void loadStudio(activeSession.id, true);
+      if (typeof document !== "undefined" && !document.hidden) {
+        void loadStudio(selectedSessionIdRef.current, true);
+      }
     }, 4000);
     return () => clearInterval(t);
-  }, [activeSession?.id, activeSession?.status]);
+  }, [initialLoading, forbidden, isTrueMasterOwner]);
 
   const handleAddSingleKeyword = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -278,9 +284,27 @@ export default function GoogleMapsResearchStudioPage() {
     );
   }
 
+  const handleRotateAgentToken = async () => {
+    if (!confirm("Revoke previous agent token and generate a fresh token? Existing running agents must be restarted with the new command.")) return;
+    setError("");
+    setSuccess("");
+    const res = await fetch("/api/admin/maps-research/sessions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${getToken()}` },
+      body: JSON.stringify({ action: "rotate_agent_token" }),
+    });
+    const data = await res.json();
+    if (!res.ok) setError(data.detail || "Failed to rotate token");
+    else {
+      if (data.agent_token) setAgentToken(data.agent_token);
+      if (data.agent_status) setAgentStatus(data.agent_status);
+      setSuccess("Previous agent token revoked! Fresh token generated.");
+    }
+  };
+
   const originUrl = typeof window !== "undefined" ? window.location.origin : "https://lead-scraper-mxs5.vercel.app";
-  const connectCmd = `cd "local-maps-agent"; $env:USMAN_API_BASE="${originUrl}"; $env:USMAN_AGENT_TOKEN="${agentToken}"; node agent.js`;
-  const bridge = computeHonestBridgeStatus(activeSession);
+  const connectCmd = `$env:USMAN_API_BASE="${originUrl}"; $env:USMAN_AGENT_TOKEN="${agentToken}"; node agent.js`;
+  const bridge = computeHonestBridgeStatus(activeSession, agentStatus);
   const validCount = parsedKeywords.filter((r) => r.valid).length;
   const invalidCount = parsedKeywords.filter((r) => !r.valid).length;
 
@@ -365,7 +389,14 @@ export default function GoogleMapsResearchStudioPage() {
               {bridge.label}
             </span>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => void handleRotateAgentToken()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-rose-500/40 text-rose-400 hover:bg-rose-500/10 text-xs font-semibold"
+            >
+              <RotateCcw className="h-3.5 w-3.5" /> Revoke &amp; Rotate Token
+            </button>
             <button
               type="button"
               onClick={() => setShowLaunchCmd(!showLaunchCmd)}
@@ -378,7 +409,7 @@ export default function GoogleMapsResearchStudioPage() {
               type="button"
               onClick={() => {
                 navigator.clipboard.writeText(connectCmd);
-                setSuccess("Windows PowerShell launch command copied to clipboard!");
+                setSuccess("Windows PowerShell launch command copied! Paste directly inside your local-maps-agent folder.");
               }}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold"
             >
@@ -388,10 +419,9 @@ export default function GoogleMapsResearchStudioPage() {
         </div>
 
         <ol className="text-xs text-slate-500 dark:text-slate-400 list-decimal pl-5 space-y-1">
-          <li>Download or open the <code className="text-slate-300">local-maps-agent</code> folder from this repository on your Windows computer and run <code className="text-slate-300">npm install</code> once.</li>
-          <li>Open <strong>Windows PowerShell</strong> inside the project folder, click <strong>Copy Launch Command</strong> above, paste it into PowerShell, and press Enter.</li>
-          <li>Google Chrome opens visibly on your desktop and connects to this Studio (status turns <strong>Connected</strong>).</li>
-          <li>Return to this web page and click <strong>START RESEARCH</strong>. Chrome stays open on your desktop and saves every listing URL directly to Neon.</li>
+          <li>Open <strong>Windows PowerShell</strong> directly inside your <code className="text-slate-300">local-maps-agent</code> folder (run <code className="text-slate-300">npm install</code> once if not already installed).</li>
+          <li>Click <strong>Copy Launch Command</strong> above, paste it directly into PowerShell (no extra <code className="text-slate-300">cd</code> needed), and press Enter.</li>
+          <li>Chrome opens visibly and sends an instant heartbeat; status above switches to <strong>Connected</strong> immediately.</li>
         </ol>
 
         {showLaunchCmd && (

@@ -2,11 +2,15 @@ import crypto from "crypto";
 import { getCurrentUserFromRequest, createJwtToken } from "@/lib/serverless-auth";
 import { getNeonSql, isNeonConfigured } from "@/lib/neon-db";
 
-export async function verifyStrictMasterOwner(req: Request): Promise<{
+export async function verifyStrictMasterOwner(
+  req: Request,
+  options?: { isAgentRequest?: boolean }
+): Promise<{
   ok: boolean;
   status: number;
   detail?: string;
   ownerUser?: any;
+  tokenUser?: any;
 }> {
   const tokenUser = getCurrentUserFromRequest(req);
   if (!tokenUser) {
@@ -51,18 +55,62 @@ export async function verifyStrictMasterOwner(req: Request): Promise<{
     };
   }
 
-  return { ok: true, status: 200, ownerUser: dbUser };
+  // Enforce agent token version check so revoked / old agent tokens are rejected immediately
+  if (options?.isAgentRequest || tokenUser.username === "maps_agent") {
+    const statusRows = await sql.query(
+      "SELECT token_version FROM maps_agent_status WHERE owner_user_id = $1 LIMIT 1",
+      [dbUser.id]
+    ).catch(() => []);
+    const activeVersion = Number(statusRows[0]?.token_version || 2);
+    const tokenSv = Number(tokenUser.sv || 1);
+    if (tokenSv < activeVersion) {
+      return {
+        ok: false,
+        status: 401,
+        detail: "Agent token has been revoked. Copy the fresh Launch Command from Google Maps Research Studio.",
+      };
+    }
+  }
+
+  return { ok: true, status: 200, ownerUser: dbUser, tokenUser };
 }
 
-export function issueMasterAgentToken(ownerUser: any): string {
+export async function getOrInitAgentStatus(ownerUserId: number): Promise<{
+  owner_user_id: number;
+  token_version: number;
+  browser_status: string;
+  last_heartbeat_at: string | null;
+  last_error: string | null;
+}> {
+  const sql = getNeonSql()!;
+  const res = await sql.query(
+    `INSERT INTO maps_agent_status (owner_user_id, token_version, browser_status)
+     VALUES ($1, 2, 'DISCONNECTED')
+     ON CONFLICT (owner_user_id) DO UPDATE SET updated_at = maps_agent_status.updated_at
+     RETURNING owner_user_id, token_version, browser_status, last_heartbeat_at, last_error`,
+    [ownerUserId]
+  );
+  const row = res[0] || {};
+  return {
+    owner_user_id: Number(row.owner_user_id || ownerUserId),
+    token_version: Number(row.token_version || 2),
+    browser_status: String(row.browser_status || "DISCONNECTED"),
+    last_heartbeat_at: row.last_heartbeat_at ? String(row.last_heartbeat_at) : null,
+    last_error: row.last_error ? String(row.last_error) : null,
+  };
+}
+
+export function issueMasterAgentToken(ownerUser: any, tokenVersion = 2): string {
   return createJwtToken({
     sub: String(ownerUser.id),
     email: ownerUser.email,
+    username: "maps_agent",
     full_name: ownerUser.full_name,
     role: ownerUser.role,
     account_type: ownerUser.account_type,
     workspace_id: 1,
     tenant_id: 1,
+    sv: tokenVersion,
   });
 }
 
