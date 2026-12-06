@@ -59,5 +59,6 @@ scratch/
 
 # Local Chrome Agent profiles & isolated deps (never commit browser cookies)
 local-maps-agent/chrome-profile/
+local-maps-agent/chrome-profile-enrich/
 local-maps-agent/chrome-test-profile/
 local-maps-agent/node_modules/

@@ -1,0 +1,550 @@
+/**
+ * USMAN AI GTM — Master Owner Local Enrichment Agent
+ * Visits individual Google Maps listing URLs cleanly via local Chrome,
+ * researches each business's official website + linked contact pages,
+ * verifies emails via syntax + real DNS MX lookup, normalizes phones,
+ * and saves every completed record immediately to Neon DB checkpoints.
+ */
+require("dns").setDefaultResultOrder("ipv4first");
+const fs = require("fs");
+const path = require("path");
+const { chromium } = require("playwright-core");
+const {
+  unwrapRedirectUrl,
+  cleanDomain,
+  normalizeBusinessPhoneHonest,
+  parseStructuredAddress,
+  researchOfficialWebsite,
+} = require("./enrichment-core");
+
+const API_BASE = (process.env.USMAN_API_BASE || "http://localhost:3000").replace(/\/+$/, "");
+const ENRICH_TOKEN = (process.env.USMAN_ENRICH_TOKEN || "").trim();
+const BATCH_FILTER = (process.env.USMAN_BATCH_ID || "").trim();
+const HEADLESS = String(process.env.HEADLESS || "false").toLowerCase() === "true";
+const WORKER_ID = `win-enrich-${process.pid}-${Math.random().toString(36).slice(2, 7)}`;
+
+if (!ENRICH_TOKEN) {
+  console.error("ERROR: USMAN_ENRICH_TOKEN environment variable is required.");
+  console.error("Copy the Launch Command from Business Contact Enrichment Studio -> Local Enrichment Worker panel.");
+  process.exit(1);
+}
+
+function findLocalChrome() {
+  const candidates = [
+    process.env.CHROME_PATH,
+    "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+    "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
+    "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "/usr/bin/google-chrome",
+    "/usr/bin/chromium",
+  ].filter(Boolean);
+  for (const p of candidates) {
+    if (fs.existsSync(p)) return p;
+  }
+  return null;
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function apiFetch(route, options = {}) {
+  const url = `${API_BASE}${route}`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 30000);
+  try {
+    const res = await fetch(url, {
+      ...options,
+      signal: controller.signal,
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${ENRICH_TOKEN}`,
+        ...(options.headers || {}),
+      },
+    });
+    clearTimeout(timer);
+    const data = await res.json().catch(() => ({}));
+    return { ok: res.ok, status: res.status, data };
+  } catch (err) {
+    clearTimeout(timer);
+    return { ok: false, status: 0, data: { detail: err?.message || "Network error" } };
+  }
+}
+
+async function extractGoogleMapsListing(page, mapsUrl) {
+  await page.goto(mapsUrl, { waitUntil: "domcontentloaded", timeout: 45000 });
+
+  // Wait cleanly for business side-panel heading or consent banner
+  await page.waitForSelector('div[role="main"] h1, form[action*="consent"], #sorry', { timeout: 12000 }).catch(() => {});
+  await sleep(1400);
+
+  const curUrl = page.url();
+  const pageTitle = await page.title().catch(() => "");
+  const bodySnippet = await page.evaluate(() => (document.body?.innerText || "").slice(0, 1200)).catch(() => "");
+  const lowBody = bodySnippet.toLowerCase();
+
+  if (
+    curUrl.includes("/sorry/") ||
+    lowBody.includes("unusual traffic from your computer") ||
+    lowBody.includes("our systems have detected unusual traffic") ||
+    pageTitle.toLowerCase().includes("unusual traffic")
+  ) {
+    return {
+      captchaBlocked: true,
+      error: "Google CAPTCHA / unusual traffic check detected. Resolve verification in Chrome window and resume.",
+    };
+  }
+
+  // Wait briefly if phone/website buttons are still hydrating
+  await page.waitForSelector('div[role="main"] button[data-item-id], div[role="main"] a[data-item-id="authority"]', {
+    timeout: 4500,
+  }).catch(() => {});
+  await sleep(600);
+
+  const raw = await page.evaluate(() => {
+    const main = document.querySelector('div[role="main"]') || document.body;
+    const headingEl =
+      main.querySelector("h1.DUwDvf") ||
+      main.querySelector("h1");
+    let businessName = headingEl ? (headingEl.innerText || "").trim() : "";
+    if (["results", "google maps", ""].includes(businessName.toLowerCase())) {
+      const ogTitle = document.querySelector('meta[property="og:title"]')?.getAttribute("content") || "";
+      if (ogTitle && !ogTitle.toLowerCase().includes("google maps")) {
+        businessName = ogTitle.split("·")[0].trim();
+      } else {
+        businessName = "";
+      }
+    }
+
+    // Phone
+    let phone = "";
+    const phoneBtn =
+      main.querySelector('button[data-item-id^="phone:tel:"]') ||
+      main.querySelector('a[data-item-id^="phone:tel:"]') ||
+      main.querySelector('[aria-label^="Phone:"]');
+    if (phoneBtn) {
+      const inner = phoneBtn.querySelector(".Io6YTe")?.innerText?.trim();
+      const aria = phoneBtn.getAttribute("aria-label") || "";
+      phone = inner || aria.replace(/^Phone\s*:\s*/i, "").trim();
+      if (!phone && phoneBtn.tagName === "A") {
+        const href = phoneBtn.getAttribute("href") || "";
+        if (href.startsWith("tel:")) phone = href.replace(/^tel:/i, "").trim();
+      }
+    }
+
+    // Website
+    let website = "";
+    const authLink =
+      main.querySelector('a[data-item-id="authority"]') ||
+      main.querySelector('button[data-item-id="authority"]');
+    if (authLink) {
+      website = authLink.getAttribute("href") || "";
+      if (!website) {
+        const aria = authLink.getAttribute("aria-label") || "";
+        const txt = authLink.querySelector(".Io6YTe")?.innerText?.trim() || "";
+        const cand = txt || aria.replace(/^Website\s*:\s*/i, "").trim();
+        if (cand && cand.includes(".")) {
+          website = cand.startsWith("http") ? cand : `https://${cand}`;
+        }
+      }
+    }
+
+    // Address
+    let address = "";
+    const addrBtn =
+      main.querySelector('button[data-item-id="address"]') ||
+      main.querySelector('[aria-label^="Address:"]');
+    if (addrBtn) {
+      const inner = addrBtn.querySelector(".Io6YTe")?.innerText?.trim();
+      const aria = addrBtn.getAttribute("aria-label") || "";
+      address = inner || aria.replace(/^Address\s*:\s*/i, "").trim();
+    }
+
+    // Category
+    let category = "";
+    const catBtn =
+      main.querySelector('button[jsaction*="pane.rating.category"]') ||
+      main.querySelector('button[jsaction*="category"]') ||
+      main.querySelector("span.DkEaL");
+    if (catBtn) {
+      category = (catBtn.innerText || "").trim();
+    }
+
+    return {
+      businessName,
+      phone,
+      website,
+      address,
+      category,
+      finalUrl: window.location.href,
+    };
+  });
+
+  const cleanWebsite = unwrapRedirectUrl(raw.website || "");
+  const parsedAddr = parseStructuredAddress(raw.address || "");
+
+  return {
+    captchaBlocked: false,
+    businessName: raw.businessName || "",
+    phone: raw.phone || "",
+    website: cleanWebsite || "",
+    address: parsedAddr.address || raw.address || "",
+    city: parsedAddr.city || "",
+    state_region: parsedAddr.state_region || "",
+    country: parsedAddr.country || "",
+    business_category: raw.category || "",
+    finalUrl: raw.finalUrl || mapsUrl,
+  };
+}
+
+let lastMapsGateAt = 0;
+async function waitForMapsRateGate(delayMs) {
+  const gap = Math.max(500, Number(delayMs || 1500));
+  const now = Date.now();
+  const wait = lastMapsGateAt + gap - now;
+  if (wait > 0) {
+    lastMapsGateAt = now + wait;
+    await sleep(wait);
+  } else {
+    lastMapsGateAt = now;
+  }
+}
+
+async function processSingleItem(page, item, batchConfig) {
+  const mapsUrl = item.google_maps_url;
+  const maxRetries = Math.max(0, Number(batchConfig.max_retries ?? 2));
+  const attempt = Number(item.attempt_count || 1);
+
+  try {
+    await waitForMapsRateGate(batchConfig.delay_ms || 1500);
+    const mapsRes = await extractGoogleMapsListing(page, mapsUrl);
+
+    if (mapsRes.captchaBlocked) {
+      return {
+        captchaPause: true,
+        payload: {
+          action: "save_result",
+          batch_id: item.batch_id,
+          item_id: item.id,
+          google_maps_url: mapsUrl,
+          job_status: "BLOCKED_CAPTCHA",
+          maps_stage_status: "CAPTCHA_BLOCKED",
+          website_stage_status: "PENDING",
+          extraction_status: "Blocked / Verification Required",
+          last_error: mapsRes.error,
+        },
+      };
+    }
+
+    const businessName = mapsRes.businessName || item.source_business_name || "";
+    const website = mapsRes.website || item.website || "";
+    const websiteDomain = cleanDomain(website);
+    const countryHint = mapsRes.country || "";
+
+    // Gather Maps phone cleanly (never fabricate!)
+    const allPhones = [];
+    let primaryPhone = "";
+    let normPhone = "";
+    let phoneStatus = "Missing";
+    let phoneSourceUrl = "";
+
+    if (mapsRes.phone) {
+      const pNorm = normalizeBusinessPhoneHonest(mapsRes.phone, countryHint, mapsUrl);
+      if (pNorm.raw && pNorm.status !== "Missing") {
+        primaryPhone = pNorm.raw;
+        normPhone = pNorm.normalized;
+        phoneStatus = pNorm.status;
+        phoneSourceUrl = mapsUrl;
+        allPhones.push({
+          raw: pNorm.raw,
+          normalized: pNorm.normalized,
+          status: pNorm.status,
+          source_url: mapsUrl,
+          source_label: "Google Maps",
+        });
+      }
+    }
+
+    // Official Website Research + Verification
+    let webRes = {
+      stageStatus: "NO_WEBSITE",
+      blocked: false,
+      note: "",
+      emails: [],
+      phones: [],
+      contactPageUrl: "",
+      businessName: "",
+      address: "",
+    };
+
+    if (website) {
+      webRes = await researchOfficialWebsite(website, {
+        countryHint,
+        maxSubpages: 4,
+        timeoutMs: 8000,
+        resolveMx: true,
+      });
+    }
+
+    // Merge website phone if Maps lacked one or add as extra traceable phone reference
+    for (const wp of webRes.phones || []) {
+      const exists = allPhones.some((p) => (p.normalized || p.raw) === (wp.normalized || wp.raw));
+      if (!exists) {
+        allPhones.push({
+          raw: wp.raw,
+          normalized: wp.normalized,
+          status: wp.status,
+          source_url: wp.sourceUrl,
+          source_label: "Official Website",
+        });
+      }
+      if (!primaryPhone) {
+        primaryPhone = wp.raw;
+        normPhone = wp.normalized;
+        phoneStatus = wp.status;
+        phoneSourceUrl = wp.sourceUrl;
+      }
+    }
+
+    // Structured address fallback from website JSON-LD only if Google Maps had none
+    let finalAddress = mapsRes.address;
+    let finalCity = mapsRes.city;
+    let finalState = mapsRes.state_region;
+    let finalCountry = mapsRes.country;
+    if (!finalAddress && webRes.address) {
+      const parsed = parseStructuredAddress(webRes.address);
+      finalAddress = parsed.address;
+      finalCity = parsed.city;
+      finalState = parsed.state_region;
+      finalCountry = parsed.country;
+    }
+
+    const bestEmail = (webRes.emails && webRes.emails[0]) || null;
+    const extraEmails = (webRes.emails || []).slice(1).map((e) => ({
+      email: e.email,
+      status: e.status,
+      mx_valid: e.mxValid,
+      source_url: e.sourceUrl,
+    }));
+
+    let extractionStatus = "Maps Only (No Website)";
+    if (bestEmail) {
+      extractionStatus = "Enriched";
+    } else if (webRes.blocked) {
+      extractionStatus = "Blocked / Verification Required";
+    } else if (website) {
+      extractionStatus = "Maps + Website (No Email)";
+    }
+
+    const sourceRefs = {
+      maps_listing_url: mapsUrl,
+      ...(website ? { website_source_url: mapsRes.website ? mapsUrl : "Uploaded File" } : {}),
+      ...(phoneSourceUrl ? { phone_source_url: phoneSourceUrl } : {}),
+      ...(bestEmail?.sourceUrl ? { email_source_url: bestEmail.sourceUrl } : {}),
+      ...(webRes.contactPageUrl ? { contact_page_url: webRes.contactPageUrl } : {}),
+    };
+
+    return {
+      captchaPause: false,
+      payload: {
+        action: "save_result",
+        batch_id: item.batch_id,
+        item_id: item.id,
+        google_maps_url: mapsUrl,
+        job_status: "COMPLETED",
+        maps_stage_status: "DONE",
+        website_stage_status: webRes.stageStatus,
+        business_name: businessName || webRes.businessName || "",
+        phone: primaryPhone,
+        normalized_phone: normPhone,
+        phone_status: phoneStatus,
+        phone_source_url: phoneSourceUrl,
+        all_phones: allPhones,
+        website,
+        website_domain: websiteDomain,
+        website_source_url: website ? (mapsRes.website ? mapsUrl : "Uploaded File") : "",
+        address: finalAddress,
+        city: finalCity,
+        state_region: finalState,
+        country: finalCountry,
+        business_category: mapsRes.business_category || "",
+        email: bestEmail ? bestEmail.email : "",
+        additional_emails: extraEmails,
+        email_verification_status: bestEmail ? bestEmail.status : "Missing",
+        email_syntax_valid: Boolean(bestEmail?.syntaxValid),
+        email_domain: bestEmail ? bestEmail.domain : "",
+        email_mx_checked: Boolean(bestEmail?.mxChecked),
+        email_mx_valid: Boolean(bestEmail?.mxValid),
+        email_source_url: bestEmail ? bestEmail.sourceUrl : "",
+        contact_page_url: webRes.contactPageUrl || "",
+        source_references: sourceRefs,
+        extraction_status: extractionStatus,
+        last_error: webRes.note || null,
+      },
+    };
+  } catch (err) {
+    const errMsg = err?.message || String(err);
+    const shouldRetryLater = attempt <= maxRetries;
+    return {
+      captchaPause: false,
+      payload: {
+        action: "save_result",
+        batch_id: item.batch_id,
+        item_id: item.id,
+        google_maps_url: mapsUrl,
+        job_status: shouldRetryLater ? "PENDING" : "FAILED",
+        maps_stage_status: "FAILED",
+        website_stage_status: "PENDING",
+        extraction_status: shouldRetryLater ? "Pending" : "Failed",
+        last_error: errMsg.slice(0, 450),
+      },
+    };
+  }
+}
+
+async function runEnrichmentAgent() {
+  const chromeExe = findLocalChrome();
+  if (!chromeExe) {
+    console.error("ERROR: Could not find Chrome or Edge on this computer. Set CHROME_PATH env var.");
+    process.exit(1);
+  }
+
+  const profileDir = path.join(__dirname, "chrome-profile-enrich");
+  console.log(`[Enrichment Agent] Launching Chrome: ${chromeExe} (headless=${HEADLESS})`);
+  console.log(`[Enrichment Agent] Studio API: ${API_BASE}`);
+
+  const context = await chromium.launchPersistentContext(profileDir, {
+    executablePath: chromeExe,
+    headless: HEADLESS,
+    viewport: { width: 1280, height: 860 },
+    args: ["--disable-blink-features=AutomationControlled"],
+  });
+
+  const mainPage = context.pages()[0] || (await context.newPage());
+  let running = true;
+
+  context.on("close", () => {
+    running = false;
+    console.log("[Enrichment Agent] Chrome browser closed. Shutting down safely (all saved checkpoints intact in Neon).");
+    process.exit(0);
+  });
+
+  await mainPage.goto("https://www.google.com/maps", { waitUntil: "domcontentloaded", timeout: 45000 }).catch(() => {});
+  console.log("[Enrichment Agent] Browser ready. Sending initial heartbeat...");
+
+  let loggedConnected = false;
+  let activeWorkersCount = 0;
+
+  while (running) {
+    try {
+      const qs = new URLSearchParams({
+        worker_status: activeWorkersCount > 0 ? "RUNNING" : "CONNECTED",
+        browser_ready: "true",
+        active_workers: String(activeWorkersCount),
+      });
+      if (BATCH_FILTER) qs.set("batch_id", BATCH_FILTER);
+
+      const poll = await apiFetch(`/api/admin/enrichment/agent?${qs.toString()}`);
+      if (!poll.ok) {
+        loggedConnected = false;
+        console.error(`[Enrichment Agent] HTTP ${poll.status}:`, poll.data?.detail || "");
+        if (poll.status === 401 || poll.status === 403) {
+          console.error("[Enrichment Agent] Worker token rejected or revoked. Copy fresh Launch Command from Business Contact Enrichment Studio.");
+        }
+        await sleep(5000);
+        continue;
+      }
+
+      if (!loggedConnected) {
+        console.log("[Enrichment Agent] CONNECTED cleanly to Business Contact Enrichment Studio! Waiting for RUNNING batch...");
+        loggedConnected = true;
+      }
+
+      if (!poll.data?.active || !poll.data?.batch) {
+        await sleep(3000);
+        continue;
+      }
+
+      const batch = poll.data.batch;
+      const concurrency = Math.max(1, Math.min(3, Number(batch.concurrency_limit || 2)));
+
+      // Claim next chunk cleanly via FOR UPDATE SKIP LOCKED
+      const claimRes = await apiFetch("/api/admin/enrichment/agent", {
+        method: "POST",
+        body: JSON.stringify({
+          action: "claim_batch",
+          batch_id: batch.id,
+          worker_id: WORKER_ID,
+          limit: concurrency,
+        }),
+      });
+
+      const items = claimRes.data?.items || [];
+      if (!claimRes.ok || !claimRes.data?.active || items.length === 0) {
+        await sleep(3000);
+        continue;
+      }
+
+      // Ensure we have enough Chrome tabs for configured concurrency (up to 3 tabs max)
+      const pages = [mainPage];
+      while (pages.length < Math.min(items.length, concurrency)) {
+        pages.push(await context.newPage());
+      }
+
+      activeWorkersCount = items.length;
+      let captchaDetected = false;
+
+      await Promise.all(
+        items.map(async (item, idx) => {
+          const tab = pages[idx % pages.length];
+          const out = await processSingleItem(tab, item, batch);
+          if (out.captchaPause) {
+            captchaDetected = true;
+          }
+          const saveRes = await apiFetch("/api/admin/enrichment/agent", {
+            method: "POST",
+            body: JSON.stringify(out.payload),
+          });
+          const p = out.payload;
+          console.log(
+            `  [Item #${item.id}] ${p.business_name || "(No Name)"} | Email: ${p.email || "-"} (${p.email_verification_status || "-"}) | Phone: ${p.phone || "-"} | Web: ${p.website || "-"} | [${p.extraction_status}]`
+          );
+          if (saveRes.data?.batch_status && saveRes.data.batch_status !== "RUNNING") {
+            console.log(`[Enrichment Agent] Batch status changed to ${saveRes.data.batch_status}.`);
+          }
+        })
+      );
+
+      activeWorkersCount = 0;
+
+      // Close extra worker tabs gently to keep memory crisp over 30,003+ URLs
+      for (let i = 1; i < pages.length; i++) {
+        await pages[i].close().catch(() => {});
+      }
+
+      if (captchaDetected) {
+        console.warn("[Enrichment Agent] Google verification screen detected. Auto-pausing batch cleanly for manual check.");
+        await apiFetch("/api/admin/enrichment/agent", {
+          method: "POST",
+          body: JSON.stringify({
+            action: "heartbeat",
+            batch_id: batch.id,
+            worker_status: "CAPTCHA_PAUSED",
+            browser_ready: true,
+            active_workers: 0,
+            error: "Google verification / CAPTCHA screen detected in Chrome. Batch paused safely.",
+          }),
+        });
+        await sleep(10000);
+      }
+    } catch (e) {
+      activeWorkersCount = 0;
+      console.error("[Enrichment Agent] Loop error:", e?.message || e);
+      await sleep(4000);
+    }
+  }
+}
+
+runEnrichmentAgent().catch((e) => {
+  console.error("Fatal enrichment agent error:", e);
+  process.exit(1);
+});

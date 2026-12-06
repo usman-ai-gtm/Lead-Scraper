@@ -4,7 +4,8 @@
   "private": true,
   "description": "Free local Chrome automation helper for Owner-Only Google Maps Research Studio",
   "scripts": {
-    "start": "node agent.js"
+    "start": "node agent.js",
+    "enrich": "node enrichment-agent.js"
   },
   "dependencies": {
     "playwright-core": "^1.49.0"
