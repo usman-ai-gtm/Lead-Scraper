@@ -54,6 +54,7 @@ export async function GET(req: Request) {
       const stats = {
         total_paid: paidClients.length,
         active_basic: paidClients.filter((c: any) => String(c.raw_plan || c.plan || "").toUpperCase().includes("BASIC") && c.status === "ACTIVE").length,
+        active_annual: paidClients.filter((c: any) => String(c.raw_plan || c.plan || "").toUpperCase().includes("ANNUAL") && c.status === "ACTIVE").length,
         active_lifetime: paidClients.filter((c: any) => String(c.raw_plan || c.plan || "").toUpperCase().includes("LIFETIME") && c.status === "ACTIVE").length,
         active_custom: paidClients.filter((c: any) => String(c.raw_plan || c.plan_type || "").toUpperCase() === "CUSTOM" && c.status === "ACTIVE").length,
         expired: paidClients.filter((c: any) => c.status === "EXPIRED").length,
@@ -77,6 +78,7 @@ export async function GET(req: Request) {
       stats: {
         total_paid: 0,
         active_basic: 0,
+        active_annual: 0,
         active_lifetime: 0,
         expired: 0,
         locked: 0,
@@ -125,19 +127,23 @@ export async function POST(req: Request) {
     }
 
     const rawPlan = String(body.plan || "BASIC").toUpperCase();
-    const plan: "BASIC" | "LIFETIME" | "CUSTOM" =
-      rawPlan === "LIFETIME" ? "LIFETIME" : rawPlan === "CUSTOM" ? "CUSTOM" : "BASIC";
+    const plan: "BASIC" | "ANNUAL" | "LIFETIME" | "CUSTOM" =
+      rawPlan === "ANNUAL" || rawPlan === "LIFETIME"
+        ? "ANNUAL"
+        : rawPlan === "CUSTOM"
+        ? "CUSTOM"
+        : "BASIC";
     const clientNotes = body.client_notes ? String(body.client_notes).trim() : undefined;
 
     const validUnits: DurationUnit[] = ["hours", "days", "weeks", "months", "years", "lifetime"];
-    let durationUnit: DurationUnit = "days";
-    let durationValue: number | null = 30;
+    let durationUnit: DurationUnit = plan === "ANNUAL" ? "years" : "days";
+    let durationValue: number | null = plan === "ANNUAL" ? 1 : 30;
     let normalizedFeatures: any = undefined;
-    let googleMapsEnabled = plan === "LIFETIME";
-    let dailyEmailLimit = plan === "LIFETIME" ? 500 : 10;
-    let suggestedPriceUsd = plan === "LIFETIME" ? 100 : 25;
-    let customPriceUsd = plan === "LIFETIME" ? 100 : 25;
-    let planLabel = plan === "LIFETIME" ? "Lifetime Plan ($100 One-Time)" : "Basic Plan ($25 / 30 Days)";
+    let googleMapsEnabled = plan === "ANNUAL";
+    let dailyEmailLimit = plan === "ANNUAL" ? 500 : 10;
+    let suggestedPriceUsd = plan === "ANNUAL" ? 100 : 25;
+    let customPriceUsd = plan === "ANNUAL" ? 100 : 25;
+    let planLabel = plan === "ANNUAL" ? "Annual Pro ($100 / Year)" : "Basic Plan ($25 / 30 Days)";
 
     if (plan === "CUSTOM") {
       const reqUnit = String(body.duration_unit || "days").toLowerCase() as DurationUnit;
@@ -257,10 +263,13 @@ export async function POST(req: Request) {
         : null;
 
     const ownerSettings = await getOwnerPlatformSettings().catch(() => null);
-    const isLifetime = plan === "LIFETIME" || (plan === "CUSTOM" && durationUnit === "lifetime");
+    const isLifetime = (plan === "CUSTOM" && durationUnit === "lifetime");
+    const isAnnual = plan === "ANNUAL";
     const durationHuman =
       plan === "CUSTOM"
         ? formatDurationLabel(durationValue, durationUnit)
+        : isAnnual
+        ? "1 Year (12 Months)"
         : isLifetime
         ? "Permanent Access — No Expiry"
         : "30 Days from Creation";
@@ -277,7 +286,7 @@ export async function POST(req: Request) {
         role: "CLIENT",
         account_type: "PAID_CLIENT",
         status: "ACTIVE",
-        plan: plan === "CUSTOM" ? planLabel : isLifetime ? "LIFETIME ($100)" : "BASIC ($25/30 Days)",
+        plan: plan === "CUSTOM" ? planLabel : isAnnual ? "ANNUAL ($100/Yr)" : isLifetime ? "LIFETIME (Legacy)" : "BASIC ($25/30 Days)",
         raw_plan: plan,
         plan_type: plan,
         plan_label: planLabel,
@@ -299,10 +308,10 @@ export async function POST(req: Request) {
         username,
         password: plainPassword,
         customer_name: customerName || "",
-        plan: plan === "CUSTOM" ? planLabel : isLifetime ? "Lifetime Access ($100 One-Time)" : "Basic Plan ($25 / 30 Days)",
+        plan: plan === "CUSTOM" ? planLabel : isAnnual ? "Annual Pro ($100 / Year)" : isLifetime ? "Legacy Lifetime" : "Basic Plan ($25 / 30 Days)",
         duration: durationHuman,
         start_date: res.client.subscription_start,
-        expires_at: isLifetime ? "Never (Lifetime)" : res.client.subscription_expires_at || "30 Days",
+        expires_at: isLifetime ? "Never (Lifetime)" : res.client.subscription_expires_at || (isAnnual ? "1 Year (365 Days)" : "30 Days"),
         is_lifetime: isLifetime,
         google_maps_enabled: googleMapsEnabled,
         daily_email_limit: dailyEmailLimit,

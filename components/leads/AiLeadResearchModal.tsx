@@ -84,7 +84,7 @@ export function AiLeadResearchModal({ isOpen, onClose, lead, onPushToOutreach }:
           setUpgradeRequired(true);
           setUpgradeMessage(
             errData.detail ||
-              "The AI Lead Research Agent is an exclusive capability of the $100 Lifetime Plan. Upgrade to unlock deep business analysis, growth opportunities, and hyper-personalized proposals."
+              "The AI Lead Research Agent is an exclusive capability of Annual Pro ($100/Year) or Custom Maps/AI plans. Upgrade to unlock deep business analysis, growth opportunities, and hyper-personalized proposals."
           );
           return;
         }
@@ -186,12 +186,12 @@ export function AiLeadResearchModal({ isOpen, onClose, lead, onPushToOutreach }:
 
               <div className="pt-2 flex flex-col sm:flex-row items-center justify-center gap-2.5">
                 <a
-                  href={`https://wa.me/923174383702?text=Hello%20Usman%2C%20I%20want%20to%20upgrade%20to%20the%20Lifetime%20Plan%20($100)%20for%20AI%20Lead%20Research`}
+                  href={`https://wa.me/923174383702?text=Hello%20Usman%2C%20I%20want%20to%20upgrade%20to%20Annual%20Pro%20($100/Year)%20for%20AI%20Lead%20Research`}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-gradient-to-r from-amber-400 to-yellow-500 hover:from-amber-300 hover:to-yellow-400 text-black font-bold text-xs shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer"
                 >
-                  <span>Upgrade to Lifetime ($100)</span>
+                  <span>Upgrade to Annual Pro ($100/Yr)</span>
                   <ArrowRight className="h-3.5 w-3.5" />
                 </a>
 

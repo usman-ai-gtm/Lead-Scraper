@@ -2,12 +2,14 @@ import { NextResponse } from "next/server";
 import { getCurrentUserFromRequest, verifyClientActiveSubscription } from "@/lib/serverless-auth";
 import {
   isNeonConfigured,
+  getNeonSql,
   saveNeonSearchRecordAndLeads,
   getNeonWorkspaceLeadSignatures,
   getWorkspaceLeadQuotaState,
   acquireActiveSearchJob,
   completeActiveSearchJob,
 } from "@/lib/neon-db";
+import { consumeFree48hFeatureQuota } from "@/lib/free-48h";
 import {
   resolveSerperKey,
   parseContactRequirement,
@@ -36,7 +38,7 @@ export async function POST(req: Request) {
           code: "UPGRADE_REQUIRED",
           message: subCheck.message || "Google Maps Lead Generator access is restricted for this plan.",
           upgrade_url:
-            "https://wa.me/923174383702?text=Hi%20Usman%2C%20I%20want%20to%20upgrade%20to%20the%20%24100%20Lifetime%20Plan%20for%20Google%20Maps%20Lead%20Generator",
+            "https://wa.me/923174383702?text=Hi%20Usman%2C%20I%20want%20to%20upgrade%20to%20the%20%24100%20Annual%20Plan%20for%20Google%20Maps%20Lead%20Generator",
         },
         { status: subCheck.statusCode || 403 }
       );
@@ -72,7 +74,22 @@ export async function POST(req: Request) {
     const workspaceId = Number(subCheck.userRecord?.workspace_id || user.workspace_id) || 1;
     const userId = Number(subCheck.userRecord?.id || user.id) || 1;
 
-    if (isNeonConfigured()) {
+    if (subCheck.trialStatus?.isActive) {
+      const remMaps = subCheck.trialStatus.remainingMapsInCurrentDay;
+      if (remMaps <= 0) {
+        const dayNum = subCheck.trialStatus.windowNumber || 1;
+        return NextResponse.json(
+          {
+            status: "error",
+            code: "TRIAL_DAILY_QUOTA_EXCEEDED",
+            message: `48-Hour Trial Day ${dayNum} Google Maps Leads limit reached (${dayNum === 1 ? "5/5" : "10/10"} used). Find Leads allowance is tracked separately; ${dayNum === 1 ? "Day 2 opens 10 Maps leads after 24 hours." : "upgrade to unlock unlimited access."}`,
+            trial_48h: subCheck.trialStatus,
+          },
+          { status: 403 }
+        );
+      }
+      requestedQuantity = Math.min(requestedQuantity, remMaps);
+    } else if (isNeonConfigured()) {
       const quota = await getWorkspaceLeadQuotaState(workspaceId, subCheck.userRecord);
       if (quota.remainingLeadsQuota !== null) {
         if (quota.remainingLeadsQuota <= 0) {
@@ -206,6 +223,22 @@ export async function POST(req: Request) {
           },
           qualifiedLeads
         );
+        if (subCheck.trialStatus?.isActive && subCheck.trialStatus.entitlementId && subCheck.trialStatus.windowNumber) {
+          await consumeFree48hFeatureQuota(
+            subCheck.trialStatus.entitlementId,
+            subCheck.trialStatus.windowNumber,
+            "google_maps",
+            qualifiedLeads.length
+          );
+          const sqlT = getNeonSql();
+          if (sqlT) {
+            await sqlT.query(
+              `INSERT INTO free_48h_usage_logs (entitlement_id, user_id, workspace_id, window_number, source_feature, leads_generated, keyword, provider_used)
+               VALUES ($1,$2,$3,$4,'google_maps',$5,$6,'google_maps_search')`,
+              [subCheck.trialStatus.entitlementId, userId, workspaceId, subCheck.trialStatus.windowNumber, qualifiedLeads.length, keyword]
+            ).catch(() => {});
+          }
+        }
       } catch (dbErr) {
         console.error("[Google Maps Lead DB Persistence] Error:", dbErr);
       }

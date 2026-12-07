@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getCurrentUserFromRequest } from "@/lib/serverless-auth";
 import { getNeonSql, isNeonConfigured } from "@/lib/neon-db";
-import { consumeFree48hQuota, getClientFree48hStatus, SPECIAL_PLAN_DISPLAY_NAME } from "@/lib/free-48h";
+import { consumeFree48hFeatureQuota, getClientFree48hStatus, SPECIAL_PLAN_DISPLAY_NAME } from "@/lib/free-48h";
 import { executeMultiProviderSearch } from "@/lib/search-providers";
 
 export const dynamic = "force-dynamic";
@@ -30,9 +30,9 @@ export async function POST(req: Request) {
     );
   }
 
-  if (status.remainingInCurrentWindow <= 0) {
+  if (status.remainingFindInCurrentDay <= 0) {
     return NextResponse.json(
-      { detail: `Daily allowance reached (10/10 leads used in Window ${status.windowNumber}).` },
+      { detail: `Day ${status.windowNumber} Find Leads allowance reached (${status.windowNumber === 1 ? "5/5" : "10/10"} used).` },
       { status: 429 }
     );
   }
@@ -48,8 +48,8 @@ export async function POST(req: Request) {
   const country = String(body.country || "United States").trim();
   const city = String(body.city || "").trim();
   const requested = Math.min(
-    status.remainingInCurrentWindow,
-    Math.max(1, Number(body.quantity) || status.remainingInCurrentWindow)
+    status.remainingFindInCurrentDay,
+    Math.max(1, Number(body.quantity) || status.remainingFindInCurrentDay)
   );
 
   if (!keyword) return NextResponse.json({ detail: "keyword is required" }, { status: 400 });
@@ -81,7 +81,7 @@ export async function POST(req: Request) {
     city,
   }));
 
-  const reserved = await consumeFree48hQuota(status.entitlementId, status.windowNumber, leads.length);
+  const reserved = await consumeFree48hFeatureQuota(status.entitlementId, status.windowNumber, "find_leads", leads.length);
   if (!reserved) {
     return NextResponse.json(
       { detail: "Concurrent quota limit reached for this 24-hour window." },

@@ -54,16 +54,20 @@ export async function POST(req: Request) {
     );
   }
 
-  // Strict Server-Side Plan Gate: Google Maps Campaigns are Lifetime-Only ($100)
+  // Strict Server-Side Plan Gate: Google Maps Campaigns require Annual Pro ($100/Year), Legacy Lifetime, or Maps-enabled Custom Plan
   const isSuperAdmin = currentUser.role === "SUPER_ADMIN" || currentUser.role === "ADMIN";
-  const isLifetime = currentUser.plan === "LIFETIME" || currentUser.plan === "OWNER_LIFETIME";
+  const hasMapsPlan =
+    currentUser.plan === "ANNUAL" ||
+    currentUser.plan === "LIFETIME" ||
+    currentUser.plan === "OWNER_LIFETIME" ||
+    Boolean((currentUser as any).google_maps_enabled);
 
-  if (campaignType === "GOOGLE_MAPS" && !isLifetime && !isSuperAdmin) {
+  if (campaignType === "GOOGLE_MAPS" && !hasMapsPlan && !isSuperAdmin) {
     return NextResponse.json(
       {
-        error: "Google Maps Campaigns are exclusive to the $100 Lifetime Plan. Please upgrade to unlock.",
+        error: "Google Maps Campaigns are included in Annual Pro ($100 / Year) or Custom Maps-enabled plans. Please upgrade to unlock.",
         code: "UPGRADE_REQUIRED",
-        upgrade_url: "https://wa.me/923174383702?text=Hi%20Usman%2C%20I%20want%20to%20upgrade%20to%20the%20Lifetime%20Plan%20for%20Google%20Maps%20Leads",
+        upgrade_url: "https://wa.me/923174383702?text=Hi%20Usman%2C%20I%20want%20to%20upgrade%20to%20Annual%20Pro%20($100/Year)%20for%20Google%20Maps%20Leads",
       },
       { status: 403 }
     );

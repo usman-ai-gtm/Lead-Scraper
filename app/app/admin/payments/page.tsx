@@ -53,7 +53,7 @@ export default function AdminPaymentsPage() {
   // Review / Approve / Reject / More Info Confirmation Modal
   const [reviewSub, setReviewSub] = useState<any | null>(null);
   const [reviewAction, setReviewAction] = useState<"APPROVE" | "REJECT" | "MORE_INFO_REQUIRED">("APPROVE");
-  const [reviewPlan, setReviewPlan] = useState<"BASIC" | "LIFETIME" | "CUSTOM">("BASIC");
+  const [reviewPlan, setReviewPlan] = useState<"BASIC" | "ANNUAL" | "CUSTOM">("BASIC");
   const [reviewPrice, setReviewPrice] = useState<string>("25");
   const [reviewNotes, setReviewNotes] = useState<string>("");
   const [reviewCustomUnit, setReviewCustomUnit] = useState<string>("hours");
@@ -170,8 +170,8 @@ export default function AdminPaymentsPage() {
     setReviewAction(mode);
     setReviewConfirmedFunds(false);
     const reqP = String(sub.requested_plan || "BASIC").toUpperCase();
-    setReviewPlan(reqP === "LIFETIME" ? "LIFETIME" : reqP === "CUSTOM" ? "CUSTOM" : "BASIC");
-    setReviewPrice(String(sub.agreed_price_usd ?? (reqP === "LIFETIME" ? 100 : 25)));
+    setReviewPlan(reqP === "ANNUAL" || reqP === "LIFETIME" ? "ANNUAL" : reqP === "CUSTOM" ? "CUSTOM" : "BASIC");
+    setReviewPrice(String(sub.agreed_price_usd ?? (reqP === "ANNUAL" || reqP === "LIFETIME" ? 100 : 25)));
     setReviewNotes(sub.admin_notes || "");
     const u = String(sub.custom_duration_unit || "hours").toLowerCase();
     const v = Number(sub.custom_duration_value) || 1;
@@ -1310,15 +1310,15 @@ export default function AdminPaymentsPage() {
                     <select
                       value={reviewPlan}
                       onChange={(e) => {
-                        const val = e.target.value as "BASIC" | "LIFETIME" | "CUSTOM";
+                        const val = e.target.value as "BASIC" | "ANNUAL" | "CUSTOM";
                         setReviewPlan(val);
                         if (val === "BASIC") setReviewPrice("25");
-                        if (val === "LIFETIME") setReviewPrice("100");
+                        if (val === "ANNUAL") setReviewPrice("100");
                       }}
                       className="w-full rounded-xl border border-white/10 bg-[#121824] px-3 py-2 text-white"
                     >
                       <option value="BASIC">Basic Plan (30 Days • Maps Excluded)</option>
-                      <option value="LIFETIME">Lifetime Access (Permanent • Maps Included)</option>
+                      <option value="ANNUAL">Annual Pro ($100 / Year • Maps Included)</option>
                       <option value="CUSTOM">Custom Plan</option>
                     </select>
                   </div>

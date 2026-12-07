@@ -16,6 +16,10 @@ const {
   parseStructuredAddress,
   researchOfficialWebsite,
 } = require("./enrichment-core");
+const {
+  analyzeGoogleMapsReviewsHonest,
+  generatePersonalizedColdEmail,
+} = require("./enrichment-intelligence");
 
 const API_BASE = (process.env.USMAN_API_BASE || "http://localhost:3000").replace(/\/+$/, "");
 const ENRICH_TOKEN = (process.env.USMAN_ENRICH_TOKEN || "").trim();
@@ -182,6 +186,81 @@ async function extractGoogleMapsListing(page, mapsUrl) {
   const cleanWebsite = unwrapRedirectUrl(raw.website || "");
   const parsedAddr = parseStructuredAddress(raw.address || "");
 
+  // Phase 5: Permitted Google Maps Reviews Tab Inspection (anonymous ratings + text only; zero reviewer PII)
+  let rawReviews = [];
+  let reviewsAccessible = false;
+  let reviewErrorNote = "No public Reviews tab visible on listing.";
+  let reviewSourceUrl = raw.finalUrl || mapsUrl;
+
+  try {
+    const revTabBtn = page
+      .locator('div[role="main"] button[role="tab"]')
+      .filter({ hasText: /reviews/i })
+      .first();
+
+    if ((await revTabBtn.count()) > 0) {
+      await revTabBtn.click({ timeout: 3500 }).catch(() => {});
+      await sleep(1100);
+      reviewSourceUrl = page.url() || reviewSourceUrl;
+      await page.waitForSelector('div[role="main"] [data-review-id], div[role="main"] .jftiEf', {
+        timeout: 3500,
+      }).catch(() => {});
+
+      // Attempt polite "Lowest rating" sort when visible so low-rated feedback surfaces accurately
+      const sortBtn = page
+        .locator('div[role="main"] button[aria-label*="Sort"], div[role="main"] button:has-text("Sort")')
+        .first();
+      if ((await sortBtn.count()) > 0) {
+        await sortBtn.click({ timeout: 2000 }).catch(() => {});
+        await sleep(500);
+        const lowestOption = page.locator('[role="menuitemradio"]:has-text("Lowest"), li:has-text("Lowest")').first();
+        if ((await lowestOption.count()) > 0) {
+          await lowestOption.click({ timeout: 2000 }).catch(() => {});
+          await sleep(900);
+        }
+      }
+
+      // Expand visible truncated review snippets gently (up to 6 buttons)
+      await page
+        .evaluate(() => {
+          const btns = Array.from(document.querySelectorAll('div[role="main"] button.w8nwRe'));
+          for (const b of btns.slice(0, 6)) {
+            if (b instanceof HTMLElement) b.click();
+          }
+        })
+        .catch(() => {});
+      await sleep(250);
+
+      rawReviews = await page.evaluate(() => {
+        const cards = Array.from(
+          document.querySelectorAll('div[role="main"] [data-review-id], div[role="main"] .jftiEf')
+        ).slice(0, 15);
+        const out = [];
+        for (const card of cards) {
+          const starEl =
+            card.querySelector('[role="img"][aria-label*="star"]') ||
+            card.querySelector('[aria-label*="stars"]');
+          const starAria = starEl ? starEl.getAttribute("aria-label") || "" : "";
+          const starMatch = starAria.match(/([1-5](?:\.\d+)?)/);
+          const rating = starMatch ? Number(starMatch[1]) : null;
+          const textEl = card.querySelector(".wiI7pd") || card.querySelector("span.wiI7pd");
+          const text = textEl ? (textEl.innerText || "").trim() : "";
+          const dateEl = card.querySelector(".rsqaWe");
+          const dateText = dateEl ? (dateEl.innerText || "").trim() : "";
+          if (rating !== null || text) {
+            out.push({ rating, text, dateText });
+          }
+        }
+        return out;
+      });
+      reviewsAccessible = true;
+      reviewErrorNote = "";
+    }
+  } catch (revErr) {
+    reviewsAccessible = false;
+    reviewErrorNote = "Reviews tab could not be loaded cleanly (" + (revErr?.message || "timeout").slice(0, 120) + ").";
+  }
+
   return {
     captchaBlocked: false,
     businessName: raw.businessName || "",
@@ -193,6 +272,10 @@ async function extractGoogleMapsListing(page, mapsUrl) {
     country: parsedAddr.country || "",
     business_category: raw.category || "",
     finalUrl: raw.finalUrl || mapsUrl,
+    rawReviews,
+    reviewsAccessible,
+    reviewErrorNote,
+    reviewSourceUrl,
   };
 }
 
@@ -343,8 +426,36 @@ async function processSingleItem(page, item, batchConfig) {
       ...(webRes.contactPageUrl ? { contact_page_url: webRes.contactPageUrl } : {}),
     };
 
+    const reviewAnalysis = analyzeGoogleMapsReviewsHonest(mapsRes.rawReviews || [], {
+      sourceUrl: mapsRes.reviewSourceUrl || mapsUrl,
+      businessName: businessName || webRes.businessName || "",
+      category: mapsRes.business_category || "",
+      accessible: mapsRes.reviewsAccessible !== false,
+      errorNote: mapsRes.reviewErrorNote || undefined,
+    });
+
+    const emailDraft = generatePersonalizedColdEmail({
+      businessName: businessName || webRes.businessName || "",
+      category: mapsRes.business_category || "",
+      city: finalCity,
+      stateRegion: finalState,
+      country: finalCountry,
+      website,
+      websiteDomain,
+      originalKeyword: item.original_keyword || "",
+      reviewNegativeCount: reviewAnalysis.review_negative_count,
+      reviewThemes: reviewAnalysis.review_themes,
+      opportunityAnalysis: reviewAnalysis.opportunity_analysis,
+    });
+
+    const throttleTriggered = Boolean(
+      webRes.blocked ||
+      (webRes.note && /429|rate|too many requests|timed out|timeout/i.test(String(webRes.note)))
+    );
+
     return {
       captchaPause: false,
+      throttleTriggered,
       payload: {
         action: "save_result",
         batch_id: item.batch_id,
@@ -379,6 +490,20 @@ async function processSingleItem(page, item, batchConfig) {
         source_references: sourceRefs,
         extraction_status: extractionStatus,
         last_error: webRes.note || null,
+        review_total_examined: reviewAnalysis.review_total_examined,
+        review_negative_count: reviewAnalysis.review_negative_count,
+        review_themes: reviewAnalysis.review_themes,
+        review_problems: reviewAnalysis.review_problems,
+        review_summary: reviewAnalysis.review_summary,
+        review_confidence: reviewAnalysis.review_confidence,
+        review_status: reviewAnalysis.review_status,
+        review_evidence: reviewAnalysis.review_evidence,
+        review_source_url: reviewAnalysis.review_source_url,
+        opportunity_analysis: reviewAnalysis.opportunity_analysis,
+        recommended_modules: reviewAnalysis.recommended_modules,
+        personalized_subject: emailDraft.personalized_subject,
+        personalized_body: emailDraft.personalized_body,
+        personalization_confidence: emailDraft.personalization_confidence,
       },
     };
   } catch (err) {
@@ -433,6 +558,9 @@ async function runEnrichmentAgent() {
 
   let loggedConnected = false;
   let activeWorkersCount = 0;
+  let adaptiveConcurrencyCap = 5;
+  let consecutiveCleanBatches = 0;
+  let extraBackoffMs = 0;
 
   while (running) {
     try {
@@ -465,7 +593,12 @@ async function runEnrichmentAgent() {
       }
 
       const batch = poll.data.batch;
-      const concurrency = Math.max(1, Math.min(3, Number(batch.concurrency_limit || 2)));
+      const requestedConcurrency = Math.max(1, Math.min(5, Number(batch.concurrency_limit || 3)));
+      const effectiveConcurrency = Math.max(1, Math.min(requestedConcurrency, adaptiveConcurrencyCap));
+      const effectiveBatchConfig = {
+        ...batch,
+        delay_ms: Number(batch.delay_ms || 1500) + extraBackoffMs,
+      };
 
       // Claim next chunk cleanly via FOR UPDATE SKIP LOCKED
       const claimRes = await apiFetch("/api/admin/enrichment/agent", {
@@ -474,7 +607,7 @@ async function runEnrichmentAgent() {
           action: "claim_batch",
           batch_id: batch.id,
           worker_id: WORKER_ID,
-          limit: concurrency,
+          limit: effectiveConcurrency,
         }),
       });
 
@@ -484,21 +617,25 @@ async function runEnrichmentAgent() {
         continue;
       }
 
-      // Ensure we have enough Chrome tabs for configured concurrency (up to 3 tabs max)
+      // Ensure we have enough Chrome tabs for configured concurrency (up to 5 tabs max: Slow=1, Balanced=3, Fast=5)
       const pages = [mainPage];
-      while (pages.length < Math.min(items.length, concurrency)) {
+      while (pages.length < Math.min(items.length, effectiveConcurrency)) {
         pages.push(await context.newPage());
       }
 
       activeWorkersCount = items.length;
       let captchaDetected = false;
+      let batchThrottleHits = 0;
 
       await Promise.all(
         items.map(async (item, idx) => {
           const tab = pages[idx % pages.length];
-          const out = await processSingleItem(tab, item, batch);
+          const out = await processSingleItem(tab, item, effectiveBatchConfig);
           if (out.captchaPause) {
             captchaDetected = true;
+          }
+          if (out.throttleTriggered) {
+            batchThrottleHits++;
           }
           const saveRes = await apiFetch("/api/admin/enrichment/agent", {
             method: "POST",
@@ -506,13 +643,56 @@ async function runEnrichmentAgent() {
           });
           const p = out.payload;
           console.log(
-            `  [Item #${item.id}] ${p.business_name || "(No Name)"} | Email: ${p.email || "-"} (${p.email_verification_status || "-"}) | Phone: ${p.phone || "-"} | Web: ${p.website || "-"} | [${p.extraction_status}]`
+            `  [Item #${item.id}] ${p.business_name || "(No Name)"} | Email: ${p.email || "-"} (${p.email_verification_status || "-"}) | Reviews: ${p.review_negative_count ?? 0}/${p.review_total_examined ?? 0} | [${p.extraction_status}]`
           );
           if (saveRes.data?.batch_status && saveRes.data.batch_status !== "RUNNING") {
             console.log(`[Enrichment Agent] Batch status changed to ${saveRes.data.batch_status}.`);
           }
         })
       );
+
+      // Adaptive concurrency & backoff regulation (Step down toward 1 on throttling; recover gently when clean)
+      if (batchThrottleHits >= 2) {
+        consecutiveCleanBatches = 0;
+        const prevCap = adaptiveConcurrencyCap;
+        adaptiveConcurrencyCap = Math.max(1, adaptiveConcurrencyCap - 1);
+        extraBackoffMs = Math.min(4000, extraBackoffMs + 800);
+        if (adaptiveConcurrencyCap < prevCap) {
+          console.warn(
+            `[Enrichment Agent] Throttling detected (${batchThrottleHits} hits). Reducing effective concurrency ${prevCap} -> ${adaptiveConcurrencyCap} (+${extraBackoffMs}ms polite backoff).`
+          );
+          await apiFetch("/api/admin/enrichment/agent", {
+            method: "POST",
+            body: JSON.stringify({
+              action: "heartbeat",
+              batch_id: batch.id,
+              worker_status: "RUNNING",
+              browser_ready: true,
+              active_workers: 0,
+              effective_concurrency: adaptiveConcurrencyCap,
+              auto_throttle_increment: 1,
+            }),
+          }).catch(() => {});
+        }
+      } else {
+        consecutiveCleanBatches++;
+        if (consecutiveCleanBatches >= 4 && (adaptiveConcurrencyCap < requestedConcurrency || extraBackoffMs > 0)) {
+          adaptiveConcurrencyCap = Math.min(5, adaptiveConcurrencyCap + 1);
+          extraBackoffMs = Math.max(0, extraBackoffMs - 400);
+          consecutiveCleanBatches = 0;
+          await apiFetch("/api/admin/enrichment/agent", {
+            method: "POST",
+            body: JSON.stringify({
+              action: "heartbeat",
+              batch_id: batch.id,
+              worker_status: "RUNNING",
+              browser_ready: true,
+              active_workers: 0,
+              effective_concurrency: Math.min(requestedConcurrency, adaptiveConcurrencyCap),
+            }),
+          }).catch(() => {});
+        }
+      }
 
       activeWorkersCount = 0;
 

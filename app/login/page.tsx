@@ -24,7 +24,7 @@ function LoginForm() {
     if (errParam) {
       const decoded = decodeURIComponent(errParam);
       if (decoded.includes("users_username_key") || decoded.includes("unique constraint")) {
-        setError("Your account is registered. Click 'Continue with Google' to access your command center, or contact WhatsApp (+923174383702) to activate your subscription ($25/mo Basic or $100 Lifetime).");
+        setError("Your account is registered. Click 'Continue with Google' to access your command center, or contact WhatsApp (+923174383702) to activate your subscription ($25/mo Basic or $100/Yr Annual Pro).");
       } else {
         setError(decoded);
       }
@@ -251,7 +251,7 @@ function LoginForm() {
             <Link href="/signup" className="text-blue-400 hover:text-blue-300 font-bold underline">
               Create a free customer account
             </Link>{" "}
-            to pick Basic ($25), Lifetime ($100), or a Custom plan &amp; submit payment proof.
+            to pick Basic ($25), Annual Pro ($100/Yr), or a Custom plan &amp; submit payment proof.
           </p>
           <p>
             WhatsApp Support: <strong className="text-emerald-400">+923174383702</strong>

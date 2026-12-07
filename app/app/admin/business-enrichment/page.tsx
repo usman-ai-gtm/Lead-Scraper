@@ -37,6 +37,12 @@ import {
   FileSpreadsheet,
   ShieldCheck,
   X,
+  FileText,
+  Sparkles,
+  MessageSquareWarning,
+  Archive,
+  FolderOpen,
+  Terminal,
 } from "lucide-react";
 
 function computeWorkerBadge(activeBatch: any, workerStatus: any): {
@@ -131,6 +137,15 @@ export default function BusinessContactEnrichmentStudioPage() {
   const [workerStatus, setWorkerStatus] = useState<any>(null);
   const [workerToken, setWorkerToken] = useState("");
   const [showLaunchCmd, setShowLaunchCmd] = useState(false);
+  const [localWorkerDir, setLocalWorkerDir] = useState("F:\\LUXURY DASHBOARD\\LUXURY DASHBOARD\\local-maps-agent");
+  const [workerDirInput, setWorkerDirInput] = useState("F:\\LUXURY DASHBOARD\\LUXURY DASHBOARD\\local-maps-agent");
+  const [savingWorkerDir, setSavingWorkerDir] = useState(false);
+  const [mapsStudioSummary, setMapsStudioSummary] = useState<{ sessions_count: number; keywords_count: number; urls_count: number }>({
+    sessions_count: 0,
+    keywords_count: 0,
+    urls_count: 0,
+  });
+  const [backups, setBackups] = useState<any[]>([]);
 
   // Filter & Search state
   const [activeFilter, setActiveFilter] = useState<EnrichmentFilterKey>("all");
@@ -148,16 +163,24 @@ export default function BusinessContactEnrichmentStudioPage() {
   const [importing, setImporting] = useState(false);
   const [importProgress, setImportProgress] = useState<{ done: number; total: number } | null>(null);
 
-  // Worker settings
-  const [concurrencyLimit, setConcurrencyLimit] = useState(2);
+  // Worker settings (3-Speed Presets: SLOW=1, BALANCED=3 default, FAST=5)
+  const [speedMode, setSpeedMode] = useState<"SLOW" | "BALANCED" | "FAST">("BALANCED");
+  const [concurrencyLimit, setConcurrencyLimit] = useState(3);
   const [delayMs, setDelayMs] = useState(1500);
   const [maxRetries, setMaxRetries] = useState(2);
 
-  // Detail & Export & Delete Modal state
+  // Detail & Export & Reset & Delete Modal state
   const [detailItem, setDetailItem] = useState<any>(null);
+  const [detailSubject, setDetailSubject] = useState("");
+  const [detailBody, setDetailBody] = useState("");
+  const [savingEmailDraft, setSavingEmailDraft] = useState(false);
   const [exportingLabel, setExportingLabel] = useState("");
   const [exportProgress, setExportProgress] = useState("");
   const [cloudWorking, setCloudWorking] = useState(false);
+  const [generatingEmails, setGeneratingEmails] = useState(false);
+  const [backingUp, setBackingUp] = useState(false);
+  const [resetTargetBatch, setResetTargetBatch] = useState<any>(null);
+  const [resetConfirmText, setResetConfirmText] = useState("");
   const [deleteTargetBatch, setDeleteTargetBatch] = useState<any>(null);
   const [deleteConfirmText, setDeleteConfirmText] = useState("");
 
@@ -235,11 +258,19 @@ export default function BusinessContactEnrichmentStudioPage() {
       if (data.pagination) setPagination(data.pagination);
       if (data.worker_status) setWorkerStatus(data.worker_status);
       if (data.worker_token) setWorkerToken(data.worker_token);
+      if (data.local_worker_dir) {
+        setLocalWorkerDir(data.local_worker_dir);
+        if (!silent) setWorkerDirInput(data.local_worker_dir);
+      }
+      if (data.maps_studio_summary) setMapsStudioSummary(data.maps_studio_summary);
+      if (Array.isArray(data.backups)) setBackups(data.backups);
 
       if (data.active_batch) {
         queryRef.current.batchId = data.active_batch.id;
         if (!silent) {
-          setConcurrencyLimit(Number(data.active_batch.concurrency_limit || 2));
+          const sm = String(data.active_batch.speed_mode || "").toUpperCase();
+          setSpeedMode(sm === "SLOW" ? "SLOW" : sm === "FAST" ? "FAST" : "BALANCED");
+          setConcurrencyLimit(Number(data.active_batch.concurrency_limit || 3));
           setDelayMs(Number(data.active_batch.delay_ms || 1500));
           setMaxRetries(Number(data.active_batch.max_retries ?? 2));
           setShowUploadPanel(false);
@@ -317,6 +348,7 @@ export default function BusinessContactEnrichmentStudioPage() {
           name: batchName.trim() || `Enrichment Batch (${parsedImport.validRows.length} URLs)`,
           original_filename: selectedFile?.name || "import.xlsx",
           file_format: parsedImport.fileFormat,
+          speed_mode: speedMode,
           concurrency_limit: concurrencyLimit,
           delay_ms: delayMs,
           max_retries: maxRetries,
@@ -430,6 +462,7 @@ export default function BusinessContactEnrichmentStudioPage() {
       body: JSON.stringify({
         action,
         batch_id: bid,
+        speed_mode: speedMode,
         concurrency_limit: concurrencyLimit,
         delay_ms: delayMs,
         max_retries: maxRetries,
@@ -450,6 +483,204 @@ export default function BusinessContactEnrichmentStudioPage() {
       };
       setSuccess(labelMap[action] || `Action "${action}" succeeded.`);
       await loadStudio({ batchId: bid }, true);
+    }
+  };
+
+  const applySpeedPreset = (mode: "SLOW" | "BALANCED" | "FAST") => {
+    setSpeedMode(mode);
+    if (mode === "SLOW") {
+      setConcurrencyLimit(1);
+      setDelayMs(2500);
+    } else if (mode === "FAST") {
+      setConcurrencyLimit(5);
+      setDelayMs(900);
+    } else {
+      setConcurrencyLimit(3);
+      setDelayMs(1500);
+    }
+  };
+
+  const handleSaveWorkerDir = async () => {
+    if (!workerDirInput.trim()) return;
+    setSavingWorkerDir(true);
+    setError("");
+    setSuccess("");
+    try {
+      const res = await fetch("/api/admin/enrichment/batches", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${getToken()}` },
+        body: JSON.stringify({ action: "save_worker_dir", local_worker_dir: workerDirInput.trim() }),
+      });
+      const data = await res.json();
+      if (!res.ok) setError(data.detail || "Failed to save worker folder path");
+      else {
+        setLocalWorkerDir(data.local_worker_dir);
+        setWorkerDirInput(data.local_worker_dir);
+        setSuccess("Saved configurable Windows Local Worker path.");
+      }
+    } finally {
+      setSavingWorkerDir(false);
+    }
+  };
+
+  const handleBackupBatch = async (targetBatchId?: string) => {
+    const bid = targetBatchId || activeBatch?.id;
+    if (!bid) return;
+    setBackingUp(true);
+    setError("");
+    setSuccess("");
+    try {
+      const res = await fetch("/api/admin/enrichment/batches", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${getToken()}` },
+        body: JSON.stringify({ action: "backup_batch", batch_id: bid }),
+      });
+      const data = await res.json();
+      if (!res.ok) setError(data.detail || "Backup failed");
+      else {
+        setSuccess(`Backup #${data.backup?.id} created (${Number(data.backed_items || 0).toLocaleString()} items safely archived).`);
+        await loadStudio(undefined, true);
+      }
+    } finally {
+      setBackingUp(false);
+    }
+  };
+
+  const handleConfirmResetBatch = async () => {
+    if (!resetTargetBatch?.id) return;
+    if (resetConfirmText.trim() !== "RESET_BATCH") {
+      setError('Type "RESET_BATCH" exactly to confirm backup & clean reset.');
+      return;
+    }
+    setBackingUp(true);
+    setError("");
+    try {
+      const res = await fetch("/api/admin/enrichment/batches", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${getToken()}` },
+        body: JSON.stringify({
+          action: "backup_and_reset",
+          batch_id: resetTargetBatch.id,
+          confirm_phrase: "RESET_BATCH",
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) setError(data.detail || "Reset failed");
+      else {
+        setSuccess(
+          `Saved DB Backup #${data.backup?.id} (${Number(data.backed_items || 0).toLocaleString()} rows) and safely reset "${resetTargetBatch.name}" to PENDING.`
+        );
+        setResetTargetBatch(null);
+        setResetConfirmText("");
+        await loadStudio({ batchId: resetTargetBatch.id, page: 1 }, false);
+      }
+    } finally {
+      setBackingUp(false);
+    }
+  };
+
+  const handleGenerateColdEmailsBatch = async (itemId?: number) => {
+    if (!activeBatch?.id) return;
+    setGeneratingEmails(true);
+    setError("");
+    setSuccess("");
+    try {
+      const res = await fetch("/api/admin/enrichment/reverify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${getToken()}` },
+        body: JSON.stringify({
+          action: "generate_emails",
+          batch_id: activeBatch.id,
+          ...(itemId ? { item_id: itemId } : {}),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) setError(data.detail || "Email draft generation failed");
+      else {
+        setSuccess(`Generated unique personalized cold email drafts for ${data.generated_count} business(es).`);
+        if (itemId && data.updated_items?.[0]) {
+          setDetailItem(data.updated_items[0]);
+          setDetailSubject(data.updated_items[0].personalized_subject || "");
+          setDetailBody(data.updated_items[0].personalized_body || "");
+        }
+        await loadStudio(undefined, true);
+      }
+    } finally {
+      setGeneratingEmails(false);
+    }
+  };
+
+  const handleSaveDetailEmail = async () => {
+    if (!activeBatch?.id || !detailItem?.id) return;
+    setSavingEmailDraft(true);
+    try {
+      const res = await fetch("/api/admin/enrichment/reverify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${getToken()}` },
+        body: JSON.stringify({
+          action: "save_email_draft",
+          batch_id: activeBatch.id,
+          item_id: detailItem.id,
+          personalized_subject: detailSubject,
+          personalized_body: detailBody,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) setError(data.detail || "Failed saving email draft");
+      else {
+        setDetailItem(data.item);
+        setSuccess("Saved edited personalized email draft for this business.");
+        await loadStudio(undefined, true);
+      }
+    } finally {
+      setSavingEmailDraft(false);
+    }
+  };
+
+  const handleExportFilteredPdf = async (filterKey: EnrichmentFilterKey, targetBatch?: any) => {
+    const batch = targetBatch || activeBatch;
+    if (!batch?.id) return;
+    const filterMeta = ENRICHMENT_FILTERS.find((f) => f.key === filterKey) || ENRICHMENT_FILTERS[0];
+    const estCount = targetBatch ? Number(targetBatch.total_valid_urls || 0) : Number(filterCounts[filterKey] ?? 0);
+    const PART_SIZE = 1200;
+    const totalParts = Math.max(1, Math.ceil(Math.max(1, estCount) / PART_SIZE));
+
+    setError("");
+    setExportingLabel(`${filterMeta.label} PDF`);
+    try {
+      for (let part = 1; part <= totalParts; part++) {
+        setExportProgress(
+          totalParts > 1
+            ? `Generating readable PDF part ${part} of ${totalParts}...`
+            : `Generating readable PDF (${filterMeta.label})...`
+        );
+        const qs = new URLSearchParams({
+          batch_id: batch.id,
+          filter: filterKey,
+          format: "pdf",
+          part: String(part),
+          part_size: String(PART_SIZE),
+        });
+        if (!targetBatch && appliedSearch) qs.set("search", appliedSearch);
+        if (!targetBatch && jobStatusFilter !== "ALL") qs.set("job_status", jobStatusFilter);
+
+        const res = await fetch(`/api/admin/enrichment/export?${qs.toString()}`, {
+          headers: { Authorization: `Bearer ${getToken()}` },
+        });
+        if (!res.ok) {
+          const d = await res.json().catch(() => ({}));
+          throw new Error(d.detail || "PDF export failed");
+        }
+        const blob = await res.blob();
+        const partSuffix = totalParts > 1 ? `_part${part}of${totalParts}` : "";
+        triggerDownload(blob, `business_enrichment_${filterMeta.filenameSlug}_${batch.id}${partSuffix}.pdf`);
+      }
+      setSuccess(`Downloaded readable PDF report${totalParts > 1 ? ` (${totalParts} parts)` : ""} cleanly.`);
+    } catch (e: any) {
+      setError(e?.message || "PDF export failed");
+    } finally {
+      setExportingLabel("");
+      setExportProgress("");
     }
   };
 
@@ -669,13 +900,14 @@ export default function BusinessContactEnrichmentStudioPage() {
         <Lock className="h-10 w-10 text-rose-400 mx-auto" />
         <h1 className="text-xl font-bold text-white">Restricted Master Owner Access</h1>
         <p className="text-sm text-slate-300">
-          Business Contact Enrichment Studio is strictly restricted to the verified Master Owner account. Customer, Basic, Lifetime, Preview, and standard Admin accounts do not have permission to view or run this module.
+          Business Contact Enrichment Studio is strictly restricted to the verified Master Owner account. Customer, Basic, Annual Pro, Legacy Lifetime, Preview, and standard Admin accounts do not have permission to view or run this module.
         </p>
       </div>
     );
   }
 
   const originUrl = typeof window !== "undefined" ? window.location.origin : "https://lead-scraper-mxs5.vercel.app";
+  const setupCmd = `Set-Location "${localWorkerDir}"`;
   const connectCmd = `$env:USMAN_API_BASE="${originUrl}"; $env:USMAN_ENRICH_TOKEN="${workerToken}"; node enrichment-agent.js`;
   const workerBadge = computeWorkerBadge(activeBatch, workerStatus);
   const progressPct = activeBatch?.total_valid_urls > 0
@@ -909,8 +1141,18 @@ export default function BusinessContactEnrichmentStudioPage() {
             <button
               type="button"
               onClick={() => {
+                navigator.clipboard.writeText(setupCmd);
+                setSuccess(`Copied PowerShell Setup Command: ${setupCmd}`);
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer"
+            >
+              <Terminal className="h-3.5 w-3.5" /> Copy PowerShell Setup Command
+            </button>
+            <button
+              type="button"
+              onClick={() => {
                 navigator.clipboard.writeText(connectCmd);
-                setSuccess("Enrichment Worker launch command copied! Paste directly inside your local-maps-agent folder.");
+                setSuccess("Enrichment Worker launch command copied! Paste directly after running the Setup Command.");
               }}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold cursor-pointer"
             >
@@ -920,13 +1162,34 @@ export default function BusinessContactEnrichmentStudioPage() {
         </div>
 
         <p className="text-xs text-slate-400">
-          For 30,003+ Google Maps listings + deep official website crawling &amp; DNS MX checks without serverless timeouts, run <code className="px-1.5 py-0.5 rounded bg-slate-800 text-emerald-300">node enrichment-agent.js</code> inside your existing <code className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-200">local-maps-agent</code> folder. Progress checkpoints after every single business.
+          Step 1: Paste <strong>Copy PowerShell Setup Command</strong> in PowerShell to open your local folder. Step 2: Paste <strong>Copy Launch Command</strong> to start <code className="px-1.5 py-0.5 rounded bg-slate-800 text-emerald-300">node enrichment-agent.js</code>. Progress checkpoints after every single business.
         </p>
 
+        <div className="flex flex-wrap items-center gap-2 text-xs pt-1">
+          <FolderOpen className="h-4 w-4 text-slate-400 shrink-0" />
+          <span className="text-slate-400">Local Worker Folder:</span>
+          <input
+            type="text"
+            value={workerDirInput}
+            onChange={(e) => setWorkerDirInput(e.target.value)}
+            className="flex-1 min-w-[260px] px-2.5 py-1.5 rounded-lg border border-slate-700 bg-slate-950 font-mono text-[11px] text-white"
+          />
+          <button
+            type="button"
+            disabled={savingWorkerDir || workerDirInput.trim() === localWorkerDir}
+            onClick={() => void handleSaveWorkerDir()}
+            className="px-3 py-1.5 rounded-lg border border-slate-700 hover:bg-slate-800 disabled:opacity-40 text-[11px] font-semibold cursor-pointer"
+          >
+            {savingWorkerDir ? "Saving..." : "Save Path"}
+          </button>
+        </div>
+
         {showLaunchCmd && (
-          <pre className="p-3 rounded-xl bg-slate-950 border border-slate-800 text-[11px] text-emerald-300 overflow-x-auto select-all font-mono">
-            {connectCmd}
-          </pre>
+          <div className="space-y-2">
+            <pre className="p-3 rounded-xl bg-slate-950 border border-slate-800 text-[11px] text-sky-300 overflow-x-auto select-all font-mono">
+              # 1. Setup Folder Command{"\n"}{setupCmd}{"\n\n"}# 2. Launch Command{"\n"}{connectCmd}
+            </pre>
+          </div>
         )}
 
         {activeBatch?.status === "RUNNING" && workerBadge.label === "Worker Not Connected" && (
@@ -1018,6 +1281,15 @@ export default function BusinessContactEnrichmentStudioPage() {
                     <ShieldCheck className="h-3.5 w-3.5" /> {cloudWorking ? "Verifying..." : "Verify Next 5 Websites"}
                   </button>
                 )}
+                <button
+                  type="button"
+                  disabled={generatingEmails}
+                  onClick={() => void handleGenerateColdEmailsBatch()}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-purple-500/40 text-purple-300 text-xs font-semibold hover:bg-purple-500/10 disabled:opacity-50 cursor-pointer"
+                  title="Generate business-specific cold email subjects & bodies (with 48h free trial) for completed records missing email copy"
+                >
+                  <Sparkles className="h-3.5 w-3.5" /> {generatingEmails ? "Generating..." : "Generate Cold Emails (150)"}
+                </button>
               </div>
             </div>
 
@@ -1066,22 +1338,38 @@ export default function BusinessContactEnrichmentStudioPage() {
               ))}
             </div>
 
-            {/* Worker Pacing Settings + Import Error Report */}
+            {/* 3-Mode Worker Pacing Settings + Backup/Reset + Import Error Report */}
             <div className="flex flex-wrap items-center justify-between gap-4 pt-2 border-t border-slate-800">
               <div className="flex flex-wrap items-center gap-3 text-xs">
                 <SlidersHorizontal className="h-4 w-4 text-slate-400" />
-                <label className="flex items-center gap-1.5 text-slate-400">
-                  <span>Concurrency:</span>
-                  <select
-                    value={concurrencyLimit}
-                    onChange={(e) => setConcurrencyLimit(Number(e.target.value))}
-                    className="px-2 py-1 rounded-lg border border-slate-700 bg-slate-950 text-xs text-white"
-                  >
-                    <option value={1}>1 tab (Steadiest)</option>
-                    <option value={2}>2 tabs (Balanced)</option>
-                    <option value={3}>3 tabs (Fast)</option>
-                  </select>
-                </label>
+                <div className="inline-flex rounded-lg border border-slate-700 bg-slate-950 p-0.5">
+                  {(
+                    [
+                      { key: "SLOW", label: "Slow (1)" },
+                      { key: "BALANCED", label: "Balanced (3)" },
+                      { key: "FAST", label: "Fast (5)" },
+                    ] as const
+                  ).map((preset) => (
+                    <button
+                      key={preset.key}
+                      type="button"
+                      onClick={() => applySpeedPreset(preset.key)}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-bold cursor-pointer transition-colors ${
+                        speedMode === preset.key
+                          ? "bg-emerald-600 text-white"
+                          : "text-slate-400 hover:text-white"
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+                <span className="text-[11px] font-mono text-slate-400">
+                  Live Effective: <strong className="text-sky-300">{activeBatch.effective_concurrency ?? concurrencyLimit}</strong>
+                  {Number(activeBatch.auto_throttle_events || 0) > 0
+                    ? ` (${activeBatch.auto_throttle_events} backoff events)`
+                    : ""}
+                </span>
                 <label className="flex items-center gap-1.5 text-slate-400">
                   <span>Delay (ms):</span>
                   <input
@@ -1110,20 +1398,40 @@ export default function BusinessContactEnrichmentStudioPage() {
                   onClick={() => void handleBatchAction("update_config")}
                   className="px-2.5 py-1 rounded-lg border border-slate-700 hover:bg-slate-800 text-xs font-semibold cursor-pointer"
                 >
-                  Save Pacing
+                  Save Speed &amp; Pacing
                 </button>
               </div>
 
-              {(Number(activeBatch.total_duplicate_urls || 0) + Number(activeBatch.total_invalid_urls || 0) > 0 ||
-                importErrorsPreview.length > 0) && (
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => void handleExportImportErrors(activeBatch.id, "xlsx")}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-amber-500/40 text-amber-600 dark:text-amber-300 text-xs font-semibold hover:bg-amber-500/10 cursor-pointer"
+                  disabled={backingUp}
+                  onClick={() => void handleBackupBatch(activeBatch.id)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-sky-500/40 text-sky-300 text-xs font-semibold hover:bg-sky-500/10 cursor-pointer"
                 >
-                  <Download className="h-3.5 w-3.5" /> Download Import Error Report (.xlsx)
+                  <Archive className="h-3.5 w-3.5" /> {backingUp ? "Backing up..." : "Create Safe Backup"}
                 </button>
-              )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setResetTargetBatch(activeBatch);
+                    setResetConfirmText("");
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-amber-500/40 text-amber-300 text-xs font-semibold hover:bg-amber-500/10 cursor-pointer"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" /> Backup &amp; Reset Results
+                </button>
+                {(Number(activeBatch.total_duplicate_urls || 0) + Number(activeBatch.total_invalid_urls || 0) > 0 ||
+                  importErrorsPreview.length > 0) && (
+                  <button
+                    type="button"
+                    onClick={() => void handleExportImportErrors(activeBatch.id, "xlsx")}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-amber-500/40 text-amber-600 dark:text-amber-300 text-xs font-semibold hover:bg-amber-500/10 cursor-pointer"
+                  >
+                    <Download className="h-3.5 w-3.5" /> Download Import Error Report (.xlsx)
+                  </button>
+                )}
+              </div>
             </div>
           </div>
 
@@ -1137,17 +1445,28 @@ export default function BusinessContactEnrichmentStudioPage() {
                 </p>
               </div>
 
-              <button
-                type="button"
-                disabled={Boolean(exportingLabel)}
-                onClick={() => void handleExportFilteredXlsx(activeFilter)}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 text-xs font-extrabold shadow-sm cursor-pointer"
-              >
-                <Download className="h-4 w-4" />
-                {exportingLabel
-                  ? exportingLabel + "..."
-                  : `${(ENRICHMENT_FILTERS.find((f) => f.key === activeFilter) || ENRICHMENT_FILTERS[0]).exportLabel} (${Number(filterCounts[activeFilter] ?? 0).toLocaleString()}).xlsx`}
-              </button>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={Boolean(exportingLabel)}
+                  onClick={() => void handleExportFilteredXlsx(activeFilter)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 text-xs font-extrabold shadow-sm cursor-pointer"
+                >
+                  <Download className="h-4 w-4" />
+                  {exportingLabel
+                    ? exportingLabel + "..."
+                    : `${(ENRICHMENT_FILTERS.find((f) => f.key === activeFilter) || ENRICHMENT_FILTERS[0]).exportLabel} (${Number(filterCounts[activeFilter] ?? 0).toLocaleString()}).xlsx`}
+                </button>
+                <button
+                  type="button"
+                  disabled={Boolean(exportingLabel)}
+                  onClick={() => void handleExportFilteredPdf(activeFilter)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white text-xs font-extrabold shadow-sm cursor-pointer"
+                >
+                  <FileText className="h-4 w-4" />
+                  Export PDF
+                </button>
+              </div>
             </div>
 
             {/* 9 Required Filter Pills */}
@@ -1183,14 +1502,24 @@ export default function BusinessContactEnrichmentStudioPage() {
                         </span>
                       </div>
                     </button>
-                    <button
-                      type="button"
-                      disabled={Boolean(exportingLabel)}
-                      onClick={() => void handleExportFilteredXlsx(f.key)}
-                      className="inline-flex items-center justify-center gap-1 px-2 py-1 rounded-lg bg-slate-800/80 hover:bg-amber-500 hover:text-slate-950 text-[10px] font-bold text-slate-300 transition-colors cursor-pointer"
-                    >
-                      <Download className="h-3 w-3" /> {f.exportLabel}
-                    </button>
+                    <div className="flex gap-1">
+                      <button
+                        type="button"
+                        disabled={Boolean(exportingLabel)}
+                        onClick={() => void handleExportFilteredXlsx(f.key)}
+                        className="flex-1 inline-flex items-center justify-center gap-1 px-2 py-1 rounded-lg bg-slate-800/80 hover:bg-amber-500 hover:text-slate-950 text-[10px] font-bold text-slate-300 transition-colors cursor-pointer"
+                      >
+                        <Download className="h-3 w-3" /> XLSX
+                      </button>
+                      <button
+                        type="button"
+                        disabled={Boolean(exportingLabel)}
+                        onClick={() => void handleExportFilteredPdf(f.key)}
+                        className="inline-flex items-center justify-center gap-1 px-2 py-1 rounded-lg bg-slate-800/80 hover:bg-rose-600 hover:text-white text-[10px] font-bold text-slate-300 transition-colors cursor-pointer"
+                      >
+                        <FileText className="h-3 w-3" /> PDF
+                      </button>
+                    </div>
                   </div>
                 );
               })}
@@ -1291,7 +1620,7 @@ export default function BusinessContactEnrichmentStudioPage() {
                     <th className="py-3 px-3">Website</th>
                     <th className="py-3 px-3">Address</th>
                     <th className="py-3 px-3">Google Maps URL</th>
-                    <th className="py-3 px-3">Email Status</th>
+                    <th className="py-3 px-3">Reviews &amp; Email</th>
                     <th className="py-3 px-3 text-right">Details</th>
                   </tr>
                 </thead>
@@ -1379,11 +1708,27 @@ export default function BusinessContactEnrichmentStudioPage() {
                         <td className="py-2.5 px-3 whitespace-nowrap">
                           <EmailBadge status={item.email_verification_status} />
                           <div className="text-[10px] text-slate-400 mt-0.5">{item.extraction_status}</div>
+                          <div className="flex items-center gap-1 mt-1">
+                            {Number(item.review_negative_count || 0) > 0 && (
+                              <span className="px-1.5 py-0.2 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 text-[9px] font-bold">
+                                {item.review_negative_count} neg rev ({item.review_confidence})
+                              </span>
+                            )}
+                            {item.has_personalized_email && (
+                              <span className="px-1.5 py-0.2 rounded bg-purple-500/15 text-purple-300 border border-purple-500/30 text-[9px] font-bold">
+                                Draft Ready
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td className="py-2.5 px-3 text-right whitespace-nowrap">
                           <button
                             type="button"
-                            onClick={() => setDetailItem(item)}
+                            onClick={() => {
+                              setDetailItem(item);
+                              setDetailSubject(item.personalized_subject || "");
+                              setDetailBody(item.personalized_body || "");
+                            }}
                             className="px-2.5 py-1 rounded-lg border border-slate-700 hover:bg-slate-800 text-[11px] font-semibold cursor-pointer"
                           >
                             Inspect
@@ -1436,12 +1781,28 @@ export default function BusinessContactEnrichmentStudioPage() {
         </div>
       )}
 
-      {/* PROCESSING HISTORY & DATA MANAGEMENT */}
+      {/* PROCESSING HISTORY, MAPS PRESERVATION STATUS & SAFE BACKUPS */}
       <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5 space-y-3">
-        <div className="flex items-center gap-2 text-sm font-bold text-white">
-          <History className="h-4 w-4 text-emerald-400" />
-          <span>Processing History &amp; Batch Management</span>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-sm font-bold text-white">
+            <History className="h-4 w-4 text-emerald-400" />
+            <span>Processing History &amp; Safe Batch Management</span>
+          </div>
+          <div className="text-[11px] font-mono text-emerald-300 bg-emerald-500/10 border border-emerald-500/30 px-2.5 py-1 rounded-lg">
+            Preserved Maps Studio Data: {mapsStudioSummary.sessions_count} sessions · {mapsStudioSummary.keywords_count.toLocaleString()} keywords · {mapsStudioSummary.urls_count.toLocaleString()} URLs
+          </div>
         </div>
+        {backups.length > 0 && (
+          <div className="text-[11px] text-slate-400 flex flex-wrap gap-2 items-center">
+            <Archive className="h-3.5 w-3.5 text-sky-400" />
+            <span>Verified Batch Backups in DB ({backups.length}):</span>
+            {backups.slice(0, 4).map((bk) => (
+              <span key={bk.id} className="px-2 py-0.5 rounded bg-slate-800 text-slate-200 font-mono text-[10px]">
+                #{bk.id} ({bk.backup_type} · {Number(bk.items_count || 0).toLocaleString()} items)
+              </span>
+            ))}
+          </div>
+        )}
 
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
@@ -1621,6 +1982,87 @@ export default function BusinessContactEnrichmentStudioPage() {
               </div>
             )}
 
+            {/* Phase 5: Negative Review Intelligence */}
+            <div className="rounded-xl border border-amber-500/25 bg-amber-950/15 p-3.5 text-xs space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-bold text-amber-200 flex items-center gap-1.5">
+                  <MessageSquareWarning className="h-4 w-4 text-amber-400" />
+                  Google Maps Negative Review Intelligence
+                </span>
+                <span className="px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 font-mono text-[10px]">
+                  Status: {detailItem.review_status || "Unavailable"} · Confidence: {detailItem.review_confidence || "Unavailable"}
+                </span>
+              </div>
+              <p className="text-slate-300">{detailItem.review_summary || "Reviews not yet analyzed for this business."}</p>
+              {Array.isArray(detailItem.review_problems) && detailItem.review_problems.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {detailItem.review_problems.map((p: string, idx: number) => (
+                    <span key={idx} className="px-2 py-0.5 rounded bg-rose-500/15 border border-rose-500/30 text-rose-200 text-[10px]">
+                      {p}
+                    </span>
+                  ))}
+                </div>
+              )}
+              {detailItem.opportunity_analysis && (
+                <div className="text-[11px] text-slate-300 bg-black/30 rounded-lg p-2.5 border border-white/10">
+                  <strong className="text-emerald-300 block mb-0.5">USMAN AI GTM Opportunity Fit:</strong>
+                  {detailItem.opportunity_analysis}
+                </div>
+              )}
+              {Array.isArray(detailItem.review_evidence) && detailItem.review_evidence.length > 0 && (
+                <div className="space-y-1">
+                  <div className="text-[10px] uppercase text-slate-400">Sanitized Excerpts (No Reviewer PII):</div>
+                  {detailItem.review_evidence.map((ev: any, idx: number) => (
+                    <div key={idx} className="text-[11px] text-slate-400 bg-slate-950/70 px-2.5 py-1.5 rounded border border-slate-800">
+                      [{ev.rating ? `${ev.rating}★` : "Low"}{ev.date_text ? ` · ${ev.date_text}` : ""}] &ldquo;{ev.excerpt}&rdquo;
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Phase 6: Personalized Cold Email Draft Editor */}
+            <div className="rounded-xl border border-purple-500/30 bg-purple-950/15 p-3.5 text-xs space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-bold text-purple-200 flex items-center gap-1.5">
+                  <Sparkles className="h-4 w-4 text-purple-400" />
+                  Personalized Cold Email Draft (48-Hour Trial)
+                </span>
+                <button
+                  type="button"
+                  disabled={generatingEmails}
+                  onClick={() => void handleGenerateColdEmailsBatch(detailItem.id)}
+                  className="px-2.5 py-1 rounded-lg bg-purple-600/30 hover:bg-purple-600/50 text-purple-200 border border-purple-500/40 text-[10px] font-bold cursor-pointer"
+                >
+                  {generatingEmails ? "Generating..." : "Auto-Generate Draft"}
+                </button>
+              </div>
+              <input
+                type="text"
+                value={detailSubject}
+                onChange={(e) => setDetailSubject(e.target.value)}
+                placeholder="Personalized subject line..."
+                className="w-full px-3 py-1.5 rounded-lg border border-slate-700 bg-slate-950 text-white text-xs"
+              />
+              <textarea
+                rows={6}
+                value={detailBody}
+                onChange={(e) => setDetailBody(e.target.value)}
+                placeholder="Personalized business-specific email body..."
+                className="w-full px-3 py-2 rounded-lg border border-slate-700 bg-slate-950 text-slate-200 text-xs font-sans"
+              />
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  disabled={savingEmailDraft}
+                  onClick={() => void handleSaveDetailEmail()}
+                  className="px-3 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 text-white text-[11px] font-bold cursor-pointer"
+                >
+                  {savingEmailDraft ? "Saving..." : "Save Cold Email Draft"}
+                </button>
+              </div>
+            </div>
+
             <div className="flex justify-end gap-2">
               {detailItem.website && (
                 <button
@@ -1638,6 +2080,49 @@ export default function BusinessContactEnrichmentStudioPage() {
                 className="px-3 py-1.5 rounded-lg border border-slate-700 text-xs font-semibold cursor-pointer"
               >
                 Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* EXPLICIT BACKUP & RESET BATCH MODAL */}
+      {resetTargetBatch && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-2xl border border-amber-500/40 bg-slate-900 p-5 space-y-4">
+            <h3 className="text-base font-bold text-amber-300 flex items-center gap-2">
+              <Archive className="h-4 w-4" /> Backup &amp; Reset Enrichment Results
+            </h3>
+            <p className="text-xs text-slate-300">
+              This will FIRST snapshot all <strong>{Number(resetTargetBatch.total_valid_urls || 0).toLocaleString()}</strong> records (including all <strong>{Number(resetTargetBatch.total_succeeded || 0).toLocaleString()}</strong> completed results) into a database backup, then clear extracted contacts/emails/reviews so all URLs return cleanly to <code className="text-white">PENDING</code>. Existing Google Maps Research Studio data is untouched.
+            </p>
+            <div>
+              <label className="block text-[11px] text-slate-400 mb-1">
+                Type <span className="font-mono font-bold text-white">RESET_BATCH</span> to confirm backup &amp; reset:
+              </label>
+              <input
+                type="text"
+                value={resetConfirmText}
+                onChange={(e) => setResetConfirmText(e.target.value)}
+                placeholder="RESET_BATCH"
+                className="w-full px-3 py-2 rounded-xl border border-slate-700 bg-slate-950 text-xs text-white font-mono"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setResetTargetBatch(null)}
+                className="px-3 py-1.5 rounded-lg border border-slate-700 text-xs font-semibold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={resetConfirmText.trim() !== "RESET_BATCH" || backingUp}
+                onClick={() => void handleConfirmResetBatch()}
+                className="px-3.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-40 text-slate-950 text-xs font-bold cursor-pointer"
+              >
+                {backingUp ? "Backing Up & Resetting..." : "Create Backup & Reset Batch"}
               </button>
             </div>
           </div>
@@ -1666,6 +2151,87 @@ export default function BusinessContactEnrichmentStudioPage() {
                 className="w-full px-3 py-2 rounded-xl border border-slate-700 bg-slate-950 text-xs text-white"
               />
             </div>
+            {/* Phase 5: Negative Review Intelligence */}
+            <div className="rounded-xl border border-amber-500/25 bg-amber-950/15 p-3.5 text-xs space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-bold text-amber-200 flex items-center gap-1.5">
+                  <MessageSquareWarning className="h-4 w-4 text-amber-400" />
+                  Google Maps Negative Review Intelligence
+                </span>
+                <span className="px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 font-mono text-[10px]">
+                  Status: {detailItem.review_status || "Unavailable"} · Confidence: {detailItem.review_confidence || "Unavailable"}
+                </span>
+              </div>
+              <p className="text-slate-300">{detailItem.review_summary || "Reviews not yet analyzed for this business."}</p>
+              {Array.isArray(detailItem.review_problems) && detailItem.review_problems.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {detailItem.review_problems.map((p: string, idx: number) => (
+                    <span key={idx} className="px-2 py-0.5 rounded bg-rose-500/15 border border-rose-500/30 text-rose-200 text-[10px]">
+                      {p}
+                    </span>
+                  ))}
+                </div>
+              )}
+              {detailItem.opportunity_analysis && (
+                <div className="text-[11px] text-slate-300 bg-black/30 rounded-lg p-2.5 border border-white/10">
+                  <strong className="text-emerald-300 block mb-0.5">USMAN AI GTM Opportunity Fit:</strong>
+                  {detailItem.opportunity_analysis}
+                </div>
+              )}
+              {Array.isArray(detailItem.review_evidence) && detailItem.review_evidence.length > 0 && (
+                <div className="space-y-1">
+                  <div className="text-[10px] uppercase text-slate-400">Sanitized Excerpts (No Reviewer PII):</div>
+                  {detailItem.review_evidence.map((ev: any, idx: number) => (
+                    <div key={idx} className="text-[11px] text-slate-400 bg-slate-950/70 px-2.5 py-1.5 rounded border border-slate-800">
+                      [{ev.rating ? `${ev.rating}★` : "Low"}{ev.date_text ? ` · ${ev.date_text}` : ""}] &ldquo;{ev.excerpt}&rdquo;
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Phase 6: Personalized Cold Email Draft Editor */}
+            <div className="rounded-xl border border-purple-500/30 bg-purple-950/15 p-3.5 text-xs space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-bold text-purple-200 flex items-center gap-1.5">
+                  <Sparkles className="h-4 w-4 text-purple-400" />
+                  Personalized Cold Email Draft (48-Hour Trial)
+                </span>
+                <button
+                  type="button"
+                  disabled={generatingEmails}
+                  onClick={() => void handleGenerateColdEmailsBatch(detailItem.id)}
+                  className="px-2.5 py-1 rounded-lg bg-purple-600/30 hover:bg-purple-600/50 text-purple-200 border border-purple-500/40 text-[10px] font-bold cursor-pointer"
+                >
+                  {generatingEmails ? "Generating..." : "Auto-Generate Draft"}
+                </button>
+              </div>
+              <input
+                type="text"
+                value={detailSubject}
+                onChange={(e) => setDetailSubject(e.target.value)}
+                placeholder="Personalized subject line..."
+                className="w-full px-3 py-1.5 rounded-lg border border-slate-700 bg-slate-950 text-white text-xs"
+              />
+              <textarea
+                rows={6}
+                value={detailBody}
+                onChange={(e) => setDetailBody(e.target.value)}
+                placeholder="Personalized business-specific email body..."
+                className="w-full px-3 py-2 rounded-lg border border-slate-700 bg-slate-950 text-slate-200 text-xs font-sans"
+              />
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  disabled={savingEmailDraft}
+                  onClick={() => void handleSaveDetailEmail()}
+                  className="px-3 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 text-white text-[11px] font-bold cursor-pointer"
+                >
+                  {savingEmailDraft ? "Saving..." : "Save Cold Email Draft"}
+                </button>
+              </div>
+            </div>
+
             <div className="flex justify-end gap-2">
               <button
                 type="button"

@@ -27,7 +27,7 @@ export default function SolutionsPage() {
       title: "Local Business & Map Lead Teams",
       badge: "Local Discovery",
       icon: Rocket,
-      desc: "Target brick-and-mortar clinics, contractors, salons, and regional firms via Google Maps discovery on Lifetime and Maps-enabled plans.",
+      desc: "Target brick-and-mortar clinics, contractors, salons, and regional firms via Google Maps discovery on Annual Pro and Maps-enabled plans.",
       benefits: [
         "Live Google Places extraction paired with website email crawling",
         "Mutual contact filters (Email & Phone, Email Only, Phone Only)",
@@ -57,7 +57,7 @@ export default function SolutionsPage() {
       icon: Users2,
       desc: "Run focused 1-to-1 cold email outreach without expensive per-seat enterprise lock-ins or complex external mail infrastructure.",
       benefits: [
-        "Predictable $25/month Basic or $100 one-time Lifetime pricing",
+        "Predictable $25/month Basic or $100/year Annual Pro pricing",
         "Server-enforced daily sending caps & duplicate recipient checks",
         "Intelligent outreach email copy & research briefs per saved company",
         "Direct WhatsApp & Dashboard Owner support (+923174383702)",

@@ -2,11 +2,12 @@ import {
   BASIC_DAILY_EMAIL_LIMIT,
   BASIC_FEATURES,
   ALL_FEATURES_ENABLED,
+  ANNUAL_GMAIL_DAILY_SAFE_CAP,
   LIFETIME_GMAIL_DAILY_SAFE_CAP,
   FeatureMap,
 } from "@/lib/entitlements";
 
-export type FixedOrCustomPlan = "BASIC" | "LIFETIME" | "CUSTOM";
+export type FixedOrCustomPlan = "BASIC" | "ANNUAL" | "LIFETIME" | "CUSTOM";
 export type BuilderDurationUnit = "hours" | "days" | "weeks" | "months";
 
 export const FIXED_PLAN_SPECS = {
@@ -23,18 +24,32 @@ export const FIXED_PLAN_SPECS = {
     features: { ...BASIC_FEATURES },
     summary: "Standard B2B web lead generation, contact checks & 10 emails/day for 30 days. Google Maps NOT included.",
   },
-  LIFETIME: {
-    plan: "LIFETIME" as const,
-    name: "Lifetime Access",
+  ANNUAL: {
+    plan: "ANNUAL" as const,
+    name: "Annual Pro",
     priceUsd: 100,
-    durationUnit: "lifetime" as const,
-    durationValue: null as number | null,
-    durationLabel: "Lifetime (One-Time, No Expiry)",
+    durationUnit: "years" as const,
+    durationValue: 1,
+    durationLabel: "1 Year (12 Months • Manual Renewal)",
+    googleMapsEnabled: true,
+    dailyEmailLimit: ANNUAL_GMAIL_DAILY_SAFE_CAP,
+    leadAllowance: 50000,
+    features: { ...ALL_FEATURES_ENABLED },
+    summary: "Full 1-year access (12 months), Google Maps Lead Generator included, AI Lead Briefs & up to 500 emails/day.",
+  },
+  // Legacy fallback reference retained solely for existing grandfathered accounts
+  LIFETIME: {
+    plan: "ANNUAL" as const,
+    name: "Annual Pro",
+    priceUsd: 100,
+    durationUnit: "years" as const,
+    durationValue: 1,
+    durationLabel: "1 Year (12 Months)",
     googleMapsEnabled: true,
     dailyEmailLimit: LIFETIME_GMAIL_DAILY_SAFE_CAP,
     leadAllowance: 50000,
     features: { ...ALL_FEATURES_ENABLED },
-    summary: "One-time payment with zero expiry, Google Maps Lead Generator included, AI Lead Briefs & up to 500 emails/day.",
+    summary: "Full 1-year access (12 months), Google Maps Lead Generator included, AI Lead Briefs & up to 500 emails/day.",
   },
 };
 
@@ -93,7 +108,7 @@ export interface CalculatedOrderSpec {
   error?: string;
   requestedPlan: FixedOrCustomPlan;
   planLabel: string;
-  durationUnit: BuilderDurationUnit | "lifetime";
+  durationUnit: BuilderDurationUnit | "years" | "lifetime";
   durationValue: number | null;
   durationDisplay: string;
   priceUsd: number;
@@ -153,21 +168,21 @@ export function calculateAuthoritativeOrderSpec(input: {
     };
   }
 
-  if (plan === "LIFETIME") {
-    const spec = FIXED_PLAN_SPECS.LIFETIME;
+  if (plan === "ANNUAL" || plan === "LIFETIME") {
+    const spec = FIXED_PLAN_SPECS.ANNUAL;
     return {
       ok: true,
-      requestedPlan: "LIFETIME",
-      planLabel: "Lifetime Access ($100 One-Time)",
-      durationUnit: "lifetime",
-      durationValue: null,
-      durationDisplay: "Lifetime (No Expiry)",
+      requestedPlan: "ANNUAL",
+      planLabel: "Annual Pro ($100 / Year)",
+      durationUnit: "years",
+      durationValue: 1,
+      durationDisplay: "1 Year (12 Months)",
       priceUsd: spec.priceUsd,
       leadAllowance: spec.leadAllowance,
       googleMapsEnabled: true,
       dailyEmailLimit: spec.dailyEmailLimit,
       features: { ...spec.features },
-      durationSeconds: null,
+      durationSeconds: 365 * 24 * 3600,
     };
   }
 
@@ -259,7 +274,7 @@ export function calculateAuthoritativeOrderSpec(input: {
 
   return {
     ok: false,
-    error: "Invalid plan selection. Choose BASIC, LIFETIME, or CUSTOM.",
+    error: "Invalid plan selection. Choose BASIC, ANNUAL, or CUSTOM.",
     requestedPlan: "BASIC",
     planLabel: "",
     durationUnit: "days",
@@ -308,8 +323,8 @@ export function resolvePlanLeadAllowance(user: {
     return 50;
   }
 
-  if (planUpper === "LIFETIME") {
-    return FIXED_PLAN_SPECS.LIFETIME.leadAllowance;
+  if (planUpper === "ANNUAL" || planUpper === "LIFETIME") {
+    return FIXED_PLAN_SPECS.ANNUAL.leadAllowance;
   }
 
   if (planUpper === "FREE_PREVIEW") {

@@ -128,7 +128,11 @@ function SubscriptionPageInner() {
 
   const qpPlanRaw = String(searchParams.get("plan") || "BASIC").toUpperCase();
   const initialPlan: FixedOrCustomPlan =
-    qpPlanRaw === "LIFETIME" || qpPlanRaw === "CUSTOM" ? qpPlanRaw : "BASIC";
+    qpPlanRaw === "ANNUAL" || qpPlanRaw === "LIFETIME"
+      ? "ANNUAL"
+      : qpPlanRaw === "CUSTOM"
+      ? "CUSTOM"
+      : "BASIC";
   const qpUnitRaw = String(searchParams.get("unit") || "hours").toLowerCase();
   const initialUnit: BuilderDurationUnit =
     qpUnitRaw === "days" || qpUnitRaw === "weeks" || qpUnitRaw === "months" ? qpUnitRaw : "hours";
@@ -162,16 +166,16 @@ function SubscriptionPageInner() {
   // Selected plan order synced with CustomPlanBuilder
   const [orderSelection, setOrderSelection] = useState<PlanSelectionValue>({
     plan: initialPlan,
-    durationUnit: initialPlan === "CUSTOM" ? initialUnit : initialPlan === "LIFETIME" ? "lifetime" : "days",
-    durationValue: initialPlan === "CUSTOM" ? initialQty : initialPlan === "LIFETIME" ? null : 30,
+    durationUnit: initialPlan === "CUSTOM" ? initialUnit : initialPlan === "ANNUAL" ? "years" : "days",
+    durationValue: initialPlan === "CUSTOM" ? initialQty : initialPlan === "ANNUAL" ? 1 : 30,
     includeGoogleMaps: initialPlan !== "BASIC",
-    priceUsd: initialPlan === "LIFETIME" ? 100 : initialPlan === "CUSTOM" ? initialQty : 25,
-    leadAllowance: initialPlan === "LIFETIME" ? 50000 : initialPlan === "CUSTOM" ? initialQty * 50 : 2500,
-    dailyEmailLimit: initialPlan === "LIFETIME" ? 500 : 10,
-    planLabel: initialPlan === "LIFETIME" ? "Lifetime Access ($100 One-Time)" : "Basic Plan ($25 / 30 Days)",
+    priceUsd: initialPlan === "ANNUAL" ? 100 : initialPlan === "CUSTOM" ? initialQty : 25,
+    leadAllowance: initialPlan === "ANNUAL" ? 50000 : initialPlan === "CUSTOM" ? initialQty * 50 : 2500,
+    dailyEmailLimit: initialPlan === "ANNUAL" ? 500 : 10,
+    planLabel: initialPlan === "ANNUAL" ? "Annual Pro ($100 / Year)" : "Basic Plan ($25 / 30 Days)",
     currency: initialCurrency,
     exchangeRate: 1,
-    convertedAmount: initialPlan === "LIFETIME" ? 100 : 25,
+    convertedAmount: initialPlan === "ANNUAL" ? 100 : 25,
     fxAvailable: true,
     fxSource: "Base Pricing Currency",
   });
@@ -259,6 +263,7 @@ function SubscriptionPageInner() {
   const isExpired = currentStatus === "EXPIRED";
   const isActive = currentStatus === "ACTIVE";
   const planTypeUpper = String(liveProfile?.plan_type || liveProfile?.plan || "").toUpperCase();
+  const isAnnual = planTypeUpper === "ANNUAL";
   const isLifetime =
     planTypeUpper === "LIFETIME" ||
     planTypeUpper === "OWNER_LIFETIME" ||
@@ -271,8 +276,10 @@ function SubscriptionPageInner() {
     liveProfile?.plan_label ||
       (isCustom
         ? "Custom Plan"
+        : isAnnual
+        ? "Annual Pro ($100 / Year)"
         : isLifetime
-        ? "Lifetime Plan ($100)"
+        ? "Legacy Lifetime Plan"
         : isActive
         ? "Basic Plan ($25 / 30 Days)"
         : "Free Preview / Inactive")
@@ -733,7 +740,7 @@ function SubscriptionPageInner() {
                   ? "Your subscription is active cleanly from database verification. You do not need to buy another plan unless you want to upgrade or extend."
                   : isExpired
                   ? "Your timed subscription has expired. Choose a fixed or custom package below to renew without losing your workspace or saved leads."
-                  : "Free Preview / Locked state. Pick Basic ($25), Lifetime ($100), or a Custom package below and submit payment proof to activate this account."}
+                  : "Free Preview / Trial state. Pick Basic ($25), Annual Pro ($100/Year), or a Custom package below and submit payment proof to activate this account."}
               </p>
             </div>
           </div>
@@ -860,7 +867,7 @@ function SubscriptionPageInner() {
               {isActive ? "Optional Upgrade, Renewal, or Custom Package Extension" : "Step 1 — Choose a Plan or Build a Custom Package"}
             </h2>
             <p className="text-xs text-slate-400">
-              Click <strong>Choose Basic</strong>, <strong>Choose Lifetime</strong>, or <strong>Use This Custom</strong> to save your package and jump straight to payment selection below.
+              Click <strong>Choose Basic</strong>, <strong>Choose Annual Pro</strong>, or <strong>Use This Custom</strong> to save your package and jump straight to payment selection below.
             </p>
           </div>
         </div>
@@ -1086,6 +1093,8 @@ function SubscriptionPageInner() {
               <strong className="text-purple-300 break-words block leading-snug">
                 {orderSelection.durationUnit === "lifetime"
                   ? "Lifetime"
+                  : orderSelection.durationUnit === "years"
+                  ? `${orderSelection.durationValue || 1} Year (12 Months)`
                   : `${orderSelection.durationValue} ${orderSelection.durationUnit}`}
               </strong>
             </div>

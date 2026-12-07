@@ -1,6 +1,18 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
+  experimental: {
+    outputFileTracingExcludes: {
+      "*": [
+        "./local-maps-agent/chrome-profile/**",
+        "./local-maps-agent/chrome-profile-enrich/**",
+        "./local-maps-agent/chrome-test-profile/**",
+        "./local-maps-agent/node_modules/**",
+        "**/chrome-profile/**",
+        "**/chrome-profile-enrich/**",
+      ],
+    },
+  },
   async headers() {
     return [
       {

@@ -31,6 +31,7 @@ import {
 } from "@/lib/lead-quality-engine";
 import { normalizeCountryName } from "@/lib/countries";
 import { parseMapsCountriesAndCities } from "@/lib/maps-extractor";
+import { consumeFree48hFeatureQuota } from "@/lib/free-48h";
 import { consumeRateLimit, rateLimitExceededResponse } from "@/lib/rate-limit";
 import {
   verifyLeadEmailTruthfully,
@@ -360,7 +361,22 @@ export async function POST(req: Request) {
     }
     const workspaceId = Number(authCheck.userRecord?.workspace_id || currentUser.workspace_id) || 1;
 
-    if (isNeonConfigured()) {
+    if (authCheck.trialStatus?.isActive) {
+      const remFind = authCheck.trialStatus.remainingFindInCurrentDay;
+      if (remFind <= 0) {
+        const dayNum = authCheck.trialStatus.windowNumber || 1;
+        return NextResponse.json(
+          {
+            status: "error",
+            code: "TRIAL_DAILY_QUOTA_EXCEEDED",
+            message: `48-Hour Trial Day ${dayNum} Find Leads limit reached (${dayNum === 1 ? "5/5" : "10/10"} used). Google Maps Leads allowance is tracked separately; ${dayNum === 1 ? "Day 2 opens 10 Find Leads after 24 hours." : "upgrade to unlock unlimited search."}`,
+            trial_48h: authCheck.trialStatus,
+          },
+          { status: 403 }
+        );
+      }
+      targetCount = Math.min(targetCount, remFind);
+    } else if (isNeonConfigured()) {
       const quota = await getWorkspaceLeadQuotaState(workspaceId, authCheck.userRecord);
       if (quota.remainingLeadsQuota !== null) {
         if (quota.remainingLeadsQuota <= 0) {
@@ -1138,6 +1154,29 @@ export async function POST(req: Request) {
             dbInsertionsSuccessful = savedRec.inserted_count;
           } else if (savedRec) {
             dbInsertionsSuccessful = qualifiedLeads.length;
+          }
+          if (authCheck.trialStatus?.isActive && authCheck.trialStatus.entitlementId && authCheck.trialStatus.windowNumber) {
+            const sqlT = getNeonSql();
+            await consumeFree48hFeatureQuota(
+              authCheck.trialStatus.entitlementId,
+              authCheck.trialStatus.windowNumber,
+              "find_leads",
+              qualifiedLeads.length
+            );
+            if (sqlT) {
+              await sqlT.query(
+                `INSERT INTO free_48h_usage_logs (entitlement_id, user_id, workspace_id, window_number, source_feature, leads_generated, keyword, provider_used)
+                 VALUES ($1,$2,$3,$4,'find_leads',$5,$6,'find_leads_search')`,
+                [
+                  authCheck.trialStatus.entitlementId,
+                  Number(authCheck.userRecord?.id || currentUser.id) || 0,
+                  workspaceId,
+                  authCheck.trialStatus.windowNumber,
+                  qualifiedLeads.length,
+                  effectiveKeyword,
+                ]
+              ).catch(() => {});
+            }
           }
         } catch (dbErr) {
           console.error("Neon PostgreSQL search auto-save error:", dbErr);

@@ -13,8 +13,132 @@ import {
   normalizeEnrichmentFilterKey,
 } from "@/lib/enrichment-filters";
 import { validateEnrichmentMapsUrl } from "@/lib/enrichment-import-parser";
+import { getOwnerPlatformSettings, updateOwnerPlatformSettings, DEFAULT_LOCAL_WORKER_DIR } from "@/lib/platform-settings-db";
 
 export const dynamic = "force-dynamic";
+
+type SpeedMode = "SLOW" | "BALANCED" | "FAST";
+
+function resolveSpeedPreset(rawMode: unknown, rawConcurrency?: unknown, rawDelayMs?: unknown): {
+  speedMode: SpeedMode;
+  concurrency: number;
+  delayMs: number;
+} {
+  const modeStr = String(rawMode || "").trim().toUpperCase();
+  if (modeStr === "SLOW") {
+    return {
+      speedMode: "SLOW",
+      concurrency: 1,
+      delayMs: rawDelayMs ? Math.max(500, Math.min(10000, Number(rawDelayMs))) : 2500,
+    };
+  }
+  if (modeStr === "FAST") {
+    return {
+      speedMode: "FAST",
+      concurrency: 5,
+      delayMs: rawDelayMs ? Math.max(500, Math.min(10000, Number(rawDelayMs))) : 900,
+    };
+  }
+  if (modeStr === "BALANCED") {
+    return {
+      speedMode: "BALANCED",
+      concurrency: 3,
+      delayMs: rawDelayMs ? Math.max(500, Math.min(10000, Number(rawDelayMs))) : 1500,
+    };
+  }
+  const cNum = Number(rawConcurrency || 0);
+  if (cNum === 1) {
+    return {
+      speedMode: "SLOW",
+      concurrency: 1,
+      delayMs: rawDelayMs ? Math.max(500, Math.min(10000, Number(rawDelayMs))) : 2500,
+    };
+  }
+  if (cNum >= 4) {
+    return {
+      speedMode: "FAST",
+      concurrency: 5,
+      delayMs: rawDelayMs ? Math.max(500, Math.min(10000, Number(rawDelayMs))) : 900,
+    };
+  }
+  return {
+    speedMode: "BALANCED",
+    concurrency: 3,
+    delayMs: rawDelayMs ? Math.max(500, Math.min(10000, Number(rawDelayMs))) : 1500,
+  };
+}
+
+async function createEnrichmentBatchBackup(
+  sql: any,
+  batchRow: any,
+  ownerId: number,
+  backupType: "MANUAL" | "PRE_RESET" | "PRE_DELETE"
+) {
+  const counts = await sql.query(
+    `SELECT
+       COUNT(*)::int AS items_count,
+       COUNT(*) FILTER (WHERE job_status = 'COMPLETED')::int AS completed_count
+     FROM enrichment_items
+     WHERE batch_id = $1`,
+    [batchRow.id]
+  );
+  const errCounts = await sql.query(
+    "SELECT COUNT(*)::int AS errors_count FROM enrichment_import_errors WHERE batch_id = $1",
+    [batchRow.id]
+  );
+
+  const itemsCount = Number(counts[0]?.items_count || 0);
+  const completedCount = Number(counts[0]?.completed_count || 0);
+  const errorsCount = Number(errCounts[0]?.errors_count || 0);
+
+  const bkRes = await sql.query(
+    `INSERT INTO enrichment_batch_backups (
+       batch_id, backup_type, batch_snapshot, items_count, completed_count, errors_count, created_by_user_id
+     ) VALUES ($1, $2, $3::jsonb, $4, $5, $6, $7)
+     RETURNING id, batch_id, backup_type, items_count, completed_count, errors_count, created_at`,
+    [batchRow.id, backupType, JSON.stringify(batchRow), itemsCount, completedCount, errorsCount, ownerId]
+  );
+  const backupHeader = bkRes[0];
+  const backupId = Number(backupHeader.id);
+
+  await sql.query(
+    `INSERT INTO enrichment_backup_rows (backup_id, row_kind, payload)
+     SELECT $1::bigint, 'item', to_jsonb(i)
+     FROM enrichment_items i
+     WHERE i.batch_id = $2
+     ORDER BY i.id ASC`,
+    [backupId, batchRow.id]
+  );
+
+  await sql.query(
+    `INSERT INTO enrichment_backup_rows (backup_id, row_kind, payload)
+     SELECT $1::bigint, 'import_error', to_jsonb(e)
+     FROM enrichment_import_errors e
+     WHERE e.batch_id = $2
+     ORDER BY e.id ASC`,
+    [backupId, batchRow.id]
+  );
+
+  const verifyRows = await sql.query(
+    `SELECT
+       COUNT(*) FILTER (WHERE row_kind = 'item')::int AS backed_items,
+       COUNT(*) FILTER (WHERE row_kind = 'import_error')::int AS backed_errors
+     FROM enrichment_backup_rows
+     WHERE backup_id = $1`,
+    [backupId]
+  );
+
+  const backedItems = Number(verifyRows[0]?.backed_items || 0);
+  if (backedItems !== itemsCount) {
+    throw new Error(`Backup verification mismatch: expected ${itemsCount} items, verified ${backedItems}`);
+  }
+
+  return {
+    backup: backupHeader,
+    backed_items: backedItems,
+    backed_errors: Number(verifyRows[0]?.backed_errors || 0),
+  };
+}
 
 export async function GET(req: Request) {
   const auth = await verifyStrictEnrichmentOwner(req);
@@ -30,7 +154,7 @@ export async function GET(req: Request) {
   const pageSize = Math.max(10, Math.min(200, Number(url.searchParams.get("page_size") || 50)));
   const offset = (page - 1) * pageSize;
 
-  const [batches, workerStatus] = await Promise.all([
+  const [batches, workerStatus, settings, mapsSessionsSummary, backups] = await Promise.all([
     sql.query(
       `SELECT * FROM enrichment_batches
        WHERE owner_user_id = $1
@@ -38,6 +162,25 @@ export async function GET(req: Request) {
       [auth.ownerUser.id]
     ),
     getOrInitEnrichmentAgentStatus(auth.ownerUser.id),
+    getOwnerPlatformSettings().catch(() => null),
+    sql
+      .query(
+        `SELECT
+           (SELECT COUNT(*)::int FROM maps_keyword_sessions WHERE owner_user_id = $1) AS sessions_count,
+           (SELECT COALESCE(SUM(total_keywords), 0)::int FROM maps_keyword_sessions WHERE owner_user_id = $1) AS keywords_count,
+           (SELECT COUNT(*)::int FROM maps_keyword_urls u INNER JOIN maps_keyword_sessions s ON s.id = u.session_id WHERE s.owner_user_id = $1) AS urls_count`,
+        [auth.ownerUser.id]
+      )
+      .catch(() => []),
+    sql
+      .query(
+        `SELECT id, batch_id, backup_type, items_count, completed_count, errors_count, created_at
+         FROM enrichment_batch_backups
+         WHERE created_by_user_id = $1
+         ORDER BY created_at DESC LIMIT 20`,
+        [auth.ownerUser.id]
+      )
+      .catch(() => []),
   ]);
 
   const targetBatchId = batchIdParam || batches[0]?.id || null;
@@ -121,6 +264,9 @@ export async function GET(req: Request) {
     recoverable_batch: recoverableBatch,
     worker_status: workerStatus,
     worker_token: issueEnrichmentAgentToken(auth.ownerUser, workerStatus.token_version),
+    local_worker_dir: settings?.localWorkerDir || DEFAULT_LOCAL_WORKER_DIR,
+    maps_studio_summary: mapsSessionsSummary?.[0] || { sessions_count: 0, keywords_count: 0, urls_count: 0 },
+    backups,
   });
 }
 
@@ -160,23 +306,46 @@ export async function POST(req: Request) {
     });
   }
 
+  // 1b. Update Configured Local Windows Worker Directory
+  if (action === "save_worker_dir") {
+    const actorEmail = String(auth.ownerUser.email || auth.ownerUser.username || "master_owner");
+    const updated = await updateOwnerPlatformSettings(
+      { local_worker_dir: String(body.local_worker_dir || "").trim() },
+      actorEmail
+    );
+    return NextResponse.json({
+      saved: true,
+      local_worker_dir: updated.localWorkerDir,
+    });
+  }
+
   // 2. Create New Import Batch Header (ready for chunked URL streaming)
   if (action === "create_batch") {
     const batchId = `BCH-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`;
     const name = String(body.name || `Business Enrichment Batch`).trim().slice(0, 180);
     const originalFilename = String(body.original_filename || "uploaded_file.xlsx").trim().slice(0, 240);
     const fileFormat = String(body.file_format || "xlsx").trim().toLowerCase().slice(0, 16);
-    const concurrency = Math.max(1, Math.min(5, Number(body.concurrency_limit || 2)));
-    const delayMs = Math.max(500, Math.min(10000, Number(body.delay_ms || 1500)));
+    const preset = resolveSpeedPreset(body.speed_mode || "BALANCED", body.concurrency_limit, body.delay_ms);
     const maxRetries = Math.max(0, Math.min(5, Number(body.max_retries ?? 2)));
     const totalUploadedRows = Math.max(0, Number(body.total_uploaded_rows || 0));
 
     const inserted = await sql.query(
       `INSERT INTO enrichment_batches
-       (id, owner_user_id, name, original_filename, file_format, status, concurrency_limit, delay_ms, max_retries, total_uploaded_rows)
-       VALUES ($1, $2, $3, $4, $5, 'IMPORTING', $6, $7, $8, $9)
+       (id, owner_user_id, name, original_filename, file_format, status, speed_mode, concurrency_limit, effective_concurrency, delay_ms, max_retries, total_uploaded_rows)
+       VALUES ($1, $2, $3, $4, $5, 'IMPORTING', $6, $7, $7, $8, $9, $10)
        RETURNING *`,
-      [batchId, ownerId, name, originalFilename, fileFormat, concurrency, delayMs, maxRetries, totalUploadedRows]
+      [
+        batchId,
+        ownerId,
+        name,
+        originalFilename,
+        fileFormat,
+        preset.speedMode,
+        preset.concurrency,
+        preset.delayMs,
+        maxRetries,
+        totalUploadedRows,
+      ]
     );
 
     return NextResponse.json({ batch: inserted[0] }, { status: 201 });
@@ -378,12 +547,11 @@ export async function POST(req: Request) {
 
   // 5. Processing Queue Lifecycle Controls
   if (action === "start" || action === "resume") {
-    const concurrency = body.concurrency_limit
-      ? Math.max(1, Math.min(5, Number(body.concurrency_limit)))
-      : batchRows[0].concurrency_limit;
-    const delayMs = body.delay_ms
-      ? Math.max(500, Math.min(10000, Number(body.delay_ms)))
-      : batchRows[0].delay_ms;
+    const preset = resolveSpeedPreset(
+      body.speed_mode || batchRows[0].speed_mode || "BALANCED",
+      body.concurrency_limit ?? batchRows[0].concurrency_limit,
+      body.delay_ms ?? batchRows[0].delay_ms
+    );
 
     // Release any orphaned/stalled PROCESSING locks so resume/start always continues cleanly from checkpoint
     await sql.query(
@@ -395,14 +563,16 @@ export async function POST(req: Request) {
     await sql.query(
       `UPDATE enrichment_batches
        SET status = 'RUNNING',
-           concurrency_limit = $2,
-           delay_ms = $3,
+           speed_mode = $2,
+           concurrency_limit = $3,
+           effective_concurrency = $3,
+           delay_ms = $4,
            started_at = COALESCE(started_at, NOW()),
            completed_at = NULL,
            last_error = NULL,
            updated_at = NOW()
-       WHERE id = $1 AND owner_user_id = $4`,
-      [batchId, concurrency, delayMs, ownerId]
+       WHERE id = $1 AND owner_user_id = $5`,
+      [batchId, preset.speedMode, preset.concurrency, preset.delayMs, ownerId]
     );
   } else if (action === "pause") {
     await sql.query(
@@ -467,27 +637,133 @@ export async function POST(req: Request) {
       [batchId, ownerId]
     );
   } else if (action === "update_config") {
-    const concurrency = Math.max(1, Math.min(5, Number(body.concurrency_limit || batchRows[0].concurrency_limit || 2)));
-    const delayMs = Math.max(500, Math.min(10000, Number(body.delay_ms || batchRows[0].delay_ms || 1500)));
+    const preset = resolveSpeedPreset(
+      body.speed_mode,
+      body.concurrency_limit ?? batchRows[0].concurrency_limit,
+      body.delay_ms ?? batchRows[0].delay_ms
+    );
     const maxRetries = Math.max(0, Math.min(5, Number(body.max_retries ?? batchRows[0].max_retries ?? 2)));
     await sql.query(
       `UPDATE enrichment_batches
-       SET concurrency_limit = $2, delay_ms = $3, max_retries = $4, updated_at = NOW()
-       WHERE id = $1 AND owner_user_id = $5`,
-      [batchId, concurrency, delayMs, maxRetries, ownerId]
+       SET speed_mode = $2, concurrency_limit = $3, effective_concurrency = $3, delay_ms = $4, max_retries = $5, updated_at = NOW()
+       WHERE id = $1 AND owner_user_id = $6`,
+      [batchId, preset.speedMode, preset.concurrency, preset.delayMs, maxRetries, ownerId]
     );
-  } else if (action === "delete_batch") {
-    if (body.confirm_delete !== "DELETE_BATCH") {
+  } else if (action === "backup_batch") {
+    const bk = await createEnrichmentBatchBackup(sql, batchRows[0], ownerId, "MANUAL");
+    return NextResponse.json({
+      backed_up: true,
+      backup: bk.backup,
+      backed_items: bk.backed_items,
+      backed_errors: bk.backed_errors,
+    });
+  } else if (action === "backup_and_reset") {
+    if (String(body.confirm_phrase || "").trim() !== "RESET_BATCH") {
       return NextResponse.json(
-        { detail: "Explicit confirmation (confirm_delete: 'DELETE_BATCH') is required to delete a batch." },
+        { detail: 'Explicit confirmation phrase "RESET_BATCH" is required before backing up and resetting batch results.' },
         { status: 400 }
       );
     }
+    const bk = await createEnrichmentBatchBackup(sql, batchRows[0], ownerId, "PRE_RESET");
+    await sql.query(
+      `UPDATE enrichment_items
+       SET job_status = 'PENDING',
+           worker_lock_id = NULL,
+           locked_at = NULL,
+           attempt_count = 0,
+           last_error = NULL,
+           maps_stage_status = 'PENDING',
+           website_stage_status = 'PENDING',
+           business_name = COALESCE(NULLIF(source_business_name, ''), NULL),
+           phone = NULL,
+           normalized_phone = NULL,
+           phone_status = 'Missing',
+           phone_source_url = NULL,
+           all_phones = '[]'::jsonb,
+           website = NULL,
+           website_domain = NULL,
+           website_source_url = NULL,
+           address = NULL,
+           city = NULL,
+           state_region = NULL,
+           country = NULL,
+           business_category = NULL,
+           email = NULL,
+           additional_emails = '[]'::jsonb,
+           email_verification_status = 'Missing',
+           email_syntax_valid = FALSE,
+           email_domain = NULL,
+           email_mx_checked = FALSE,
+           email_mx_valid = FALSE,
+           email_source_url = NULL,
+           contact_page_url = NULL,
+           source_references = '{}'::jsonb,
+           has_phone = FALSE,
+           has_email = FALSE,
+           has_website = FALSE,
+           extraction_status = 'Pending',
+           extracted_at = NULL,
+           review_total_examined = 0,
+           review_negative_count = 0,
+           review_themes = '[]'::jsonb,
+           review_problems = '[]'::jsonb,
+           review_summary = NULL,
+           review_confidence = 'Unavailable',
+           review_status = 'Unavailable',
+           review_evidence = '[]'::jsonb,
+           review_source_url = NULL,
+           opportunity_analysis = NULL,
+           recommended_modules = '[]'::jsonb,
+           personalized_subject = NULL,
+           personalized_body = NULL,
+           personalization_confidence = 'Pending',
+           has_review_insights = FALSE,
+           has_personalized_email = FALSE,
+           updated_at = NOW()
+       WHERE batch_id = $1 AND owner_user_id = $2`,
+      [batchId, ownerId]
+    );
+    await sql.query(
+      `UPDATE enrichment_batches
+       SET status = 'READY',
+           completed_at = NULL,
+           paused_at = NULL,
+           current_item_id = NULL,
+           current_business_name = NULL,
+           current_url = NULL,
+           last_error = NULL,
+           auto_throttle_events = 0,
+           updated_at = NOW()
+       WHERE id = $1 AND owner_user_id = $2`,
+      [batchId, ownerId]
+    );
+    const recomputed = await recomputeEnrichmentBatchStats(sql, batchId);
+    return NextResponse.json({
+      reset: true,
+      backup: bk.backup,
+      backed_items: bk.backed_items,
+      batch: recomputed.batch,
+      filter_counts: recomputed.filterCounts,
+    });
+  } else if (action === "backup_and_delete" || action === "delete_batch") {
+    const confirmToken = String(body.confirm_phrase || body.confirm_delete || "").trim();
+    if (confirmToken !== "DELETE_BATCH") {
+      return NextResponse.json(
+        { detail: 'Explicit confirmation phrase "DELETE_BATCH" is required to backup and remove a batch.' },
+        { status: 400 }
+      );
+    }
+    const bk = await createEnrichmentBatchBackup(sql, batchRows[0], ownerId, "PRE_DELETE");
     await sql.query(
       "DELETE FROM enrichment_batches WHERE id = $1 AND owner_user_id = $2",
       [batchId, ownerId]
     );
-    return NextResponse.json({ deleted: true, batch_id: batchId });
+    return NextResponse.json({
+      deleted: true,
+      batch_id: batchId,
+      backup: bk.backup,
+      backed_items: bk.backed_items,
+    });
   } else {
     return NextResponse.json({ detail: `Unsupported action "${action}"` }, { status: 400 });
   }

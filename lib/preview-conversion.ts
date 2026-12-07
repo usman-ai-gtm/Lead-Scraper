@@ -3,6 +3,7 @@ import {
   BASIC_FEATURES,
   ALL_FEATURES_ENABLED,
   BASIC_DAILY_EMAIL_LIMIT,
+  ANNUAL_GMAIL_DAILY_SAFE_CAP,
   LIFETIME_GMAIL_DAILY_SAFE_CAP,
   MAX_GMAIL_DAILY_SAFE_CAP,
   DurationUnit,
@@ -42,7 +43,7 @@ export async function convertPreviewUserToPaid(params: {
   clientId: number;
   adminId: number;
   adminEmail?: string;
-  plan: "BASIC" | "LIFETIME" | "CUSTOM";
+  plan: "BASIC" | "ANNUAL" | "LIFETIME" | "CUSTOM";
   customPriceUsd?: number | null;
   agreedCurrency?: string;
   durationValue?: number | null;
@@ -122,7 +123,24 @@ export async function convertPreviewUserToPaid(params: {
     explicitExpiresIso = parsedExp.toISOString();
   }
 
-  if (planType === "LIFETIME") {
+  if (planType === "ANNUAL") {
+    durationVal = 1;
+    durationUnit = "years";
+    deltaSeconds = 365 * 86400;
+    googleMapsEnabled = params.googleMapsEnabled !== false;
+    dailyEmailLimit =
+      params.dailyEmailLimit !== undefined
+        ? Math.max(0, Math.min(MAX_GMAIL_DAILY_SAFE_CAP, Math.floor(Number(params.dailyEmailLimit))))
+        : ANNUAL_GMAIL_DAILY_SAFE_CAP;
+    featuresObj = params.features
+      ? normalizeFeatures(params.features, googleMapsEnabled)
+      : { ...ALL_FEATURES_ENABLED, google_maps: googleMapsEnabled, multi_country_maps: googleMapsEnabled };
+    maxLeadsQuota = params.maxLeadsQuota ?? FIXED_PLAN_SPECS.ANNUAL.leadAllowance;
+    suggestedPriceUsd = 100;
+    if (params.customPriceUsd === undefined || params.customPriceUsd === null) customPriceUsd = 100;
+    planLabel = planLabel || `Annual Pro ($${customPriceUsd} / Year)`;
+  } else if (planType === "LIFETIME") {
+    // Only preserved for explicit legacy overrides; standard $100 plan is ANNUAL
     durationVal = null;
     durationUnit = "lifetime";
     googleMapsEnabled = params.googleMapsEnabled !== false;
@@ -133,10 +151,10 @@ export async function convertPreviewUserToPaid(params: {
     featuresObj = params.features
       ? normalizeFeatures(params.features, googleMapsEnabled)
       : { ...ALL_FEATURES_ENABLED, google_maps: googleMapsEnabled, multi_country_maps: googleMapsEnabled };
-    maxLeadsQuota = params.maxLeadsQuota ?? FIXED_PLAN_SPECS.LIFETIME.leadAllowance;
+    maxLeadsQuota = params.maxLeadsQuota ?? FIXED_PLAN_SPECS.ANNUAL.leadAllowance;
     suggestedPriceUsd = 100;
     if (params.customPriceUsd === undefined || params.customPriceUsd === null) customPriceUsd = 100;
-    planLabel = planLabel || `Lifetime Plan ($${customPriceUsd} One-Time)`;
+    planLabel = planLabel || `Legacy Lifetime Plan ($${customPriceUsd})`;
     explicitExpiresIso = null;
   } else if (planType === "BASIC") {
     durationVal = params.durationValue && params.durationValue > 0 ? Math.floor(params.durationValue) : 30;

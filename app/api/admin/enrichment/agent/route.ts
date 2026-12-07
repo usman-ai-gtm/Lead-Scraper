@@ -116,15 +116,39 @@ export async function POST(req: Request) {
     }
 
     let batchStatus = null;
+    let concurrencyLimit = null;
+    let speedMode = null;
+    let delayMs = null;
     if (body.batch_id) {
+      if (body.effective_concurrency !== undefined || body.auto_throttle_increment) {
+        const effConc = body.effective_concurrency !== undefined ? Math.max(1, Math.min(5, Number(body.effective_concurrency))) : null;
+        const incThrottle = Math.max(0, Number(body.auto_throttle_increment || 0));
+        await sql.query(
+          `UPDATE enrichment_batches
+           SET effective_concurrency = COALESCE($2::int, effective_concurrency),
+               auto_throttle_events = auto_throttle_events + $3::int,
+               updated_at = NOW()
+           WHERE id = $1 AND owner_user_id = $4`,
+          [String(body.batch_id), effConc, incThrottle, ownerId]
+        );
+      }
       const br = await sql.query(
-        "SELECT status FROM enrichment_batches WHERE id = $1 AND owner_user_id = $2 LIMIT 1",
+        "SELECT status, concurrency_limit, speed_mode, delay_ms FROM enrichment_batches WHERE id = $1 AND owner_user_id = $2 LIMIT 1",
         [String(body.batch_id), ownerId]
       );
       batchStatus = br[0]?.status || null;
+      concurrencyLimit = br[0]?.concurrency_limit || 3;
+      speedMode = br[0]?.speed_mode || "BALANCED";
+      delayMs = br[0]?.delay_ms || 1500;
     }
 
-    return NextResponse.json({ ok: true, batch_status: batchStatus });
+    return NextResponse.json({
+      ok: true,
+      batch_status: batchStatus,
+      concurrency_limit: concurrencyLimit,
+      speed_mode: speedMode,
+      delay_ms: delayMs,
+    });
   }
 
   const batchId = String(body.batch_id || "").trim();
@@ -186,9 +210,11 @@ export async function POST(req: Request) {
     return NextResponse.json({
       active: true,
       batch_status: batch.status,
-      concurrency_limit: batch.concurrency_limit,
-      delay_ms: batch.delay_ms,
-      max_retries: batch.max_retries,
+      speed_mode: batch.speed_mode || "BALANCED",
+      concurrency_limit: batch.concurrency_limit || 3,
+      effective_concurrency: batch.effective_concurrency || batch.concurrency_limit || 3,
+      delay_ms: batch.delay_ms || 1500,
+      max_retries: batch.max_retries ?? 2,
       items: claimed,
     });
   }
@@ -236,6 +262,24 @@ export async function POST(req: Request) {
     const hasEmail = Boolean(email);
     const hasWebsite = Boolean(website);
 
+    // Phase 5 & 6: Permitted Google Maps Review Intelligence & Personalized Cold Email
+    const reviewTotalExamined = Math.max(0, Number(body.review_total_examined || 0));
+    const reviewNegativeCount = Math.max(0, Number(body.review_negative_count || 0));
+    const reviewThemes = Array.isArray(body.review_themes) ? body.review_themes.slice(0, 12) : [];
+    const reviewProblems = Array.isArray(body.review_problems) ? body.review_problems.slice(0, 12) : [];
+    const reviewSummary = body.review_summary ? String(body.review_summary).trim().slice(0, 1200) : null;
+    const reviewConfidence = String(body.review_confidence || "Unavailable").slice(0, 40);
+    const reviewStatus = String(body.review_status || "Unavailable").slice(0, 40);
+    const reviewEvidence = Array.isArray(body.review_evidence) ? body.review_evidence.slice(0, 10) : [];
+    const reviewSourceUrl = body.review_source_url ? String(body.review_source_url).trim().slice(0, 1000) : null;
+    const opportunityAnalysis = body.opportunity_analysis ? String(body.opportunity_analysis).trim().slice(0, 1500) : null;
+    const recommendedModules = Array.isArray(body.recommended_modules) ? body.recommended_modules.slice(0, 8) : [];
+    const personalizedSubject = body.personalized_subject ? String(body.personalized_subject).trim().slice(0, 300) : null;
+    const personalizedBody = body.personalized_body ? String(body.personalized_body).trim().slice(0, 4000) : null;
+    const personalizationConfidence = String(body.personalization_confidence || (personalizedSubject && personalizedBody ? "High" : "Pending")).slice(0, 40);
+    const hasReviewInsights = Boolean(reviewNegativeCount > 0 || reviewThemes.length > 0 || reviewSummary);
+    const hasPersonalizedEmail = Boolean(personalizedSubject && personalizedBody);
+
     await sql.query(
       `UPDATE enrichment_items
        SET job_status = $1,
@@ -272,9 +316,25 @@ export async function POST(req: Request) {
            has_email = $30,
            has_website = $31,
            extraction_status = $32,
+           review_total_examined = $33,
+           review_negative_count = $34,
+           review_themes = $35::jsonb,
+           review_problems = $36::jsonb,
+           review_summary = $37,
+           review_confidence = $38,
+           review_status = $39,
+           review_evidence = $40::jsonb,
+           review_source_url = $41,
+           opportunity_analysis = $42,
+           recommended_modules = $43::jsonb,
+           personalized_subject = $44,
+           personalized_body = $45,
+           personalization_confidence = $46,
+           has_review_insights = $47,
+           has_personalized_email = $48,
            extracted_at = NOW(),
            updated_at = NOW()
-       WHERE id = $33 AND batch_id = $34 AND owner_user_id = $35`,
+       WHERE id = $49 AND batch_id = $50 AND owner_user_id = $51`,
       [
         jobStatus,
         lastError,
@@ -308,6 +368,22 @@ export async function POST(req: Request) {
         hasEmail,
         hasWebsite,
         extractionStatus,
+        reviewTotalExamined,
+        reviewNegativeCount,
+        JSON.stringify(reviewThemes),
+        JSON.stringify(reviewProblems),
+        reviewSummary,
+        reviewConfidence,
+        reviewStatus,
+        JSON.stringify(reviewEvidence),
+        reviewSourceUrl,
+        opportunityAnalysis,
+        JSON.stringify(recommendedModules),
+        personalizedSubject,
+        personalizedBody,
+        personalizationConfidence,
+        hasReviewInsights,
+        hasPersonalizedEmail,
         itemId,
         batchId,
         ownerId,

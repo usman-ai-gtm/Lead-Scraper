@@ -42,7 +42,7 @@ export function ConvertPreviewModal({
   onClose,
   onConverted,
 }: ConvertPreviewModalProps) {
-  const [plan, setPlan] = useState<"BASIC" | "LIFETIME" | "CUSTOM">("BASIC");
+  const [plan, setPlan] = useState<"BASIC" | "ANNUAL" | "CUSTOM">("BASIC");
   const [customPriceUsd, setCustomPriceUsd] = useState<string>("25");
   const [agreedCurrency, setAgreedCurrency] = useState<string>("USD");
   const [durationValue, setDurationValue] = useState<number>(30);
@@ -60,7 +60,7 @@ export function ConvertPreviewModal({
     return resolveGoogleSignInDisplay(client);
   }, [client]);
 
-  const handlePlanTab = (nextPlan: "BASIC" | "LIFETIME" | "CUSTOM") => {
+  const handlePlanTab = (nextPlan: "BASIC" | "ANNUAL" | "CUSTOM") => {
     setPlan(nextPlan);
     setErrorMsg(null);
     if (nextPlan === "BASIC") {
@@ -70,9 +70,10 @@ export function ConvertPreviewModal({
       setExplicitExpiryLocal("");
       setDailyEmailLimit(BASIC_DAILY_EMAIL_LIMIT);
       setFeatures({ ...BASIC_FEATURES });
-    } else if (nextPlan === "LIFETIME") {
+    } else if (nextPlan === "ANNUAL") {
       setCustomPriceUsd("100");
-      setDurationUnit("lifetime");
+      setDurationValue(1);
+      setDurationUnit("years");
       setExplicitExpiryLocal("");
       setDailyEmailLimit(LIFETIME_GMAIL_DAILY_SAFE_CAP);
       setFeatures({ ...ALL_FEATURES_ENABLED });
@@ -99,7 +100,7 @@ export function ConvertPreviewModal({
   };
 
   const computedExpiryIso = useMemo(() => {
-    if (plan === "LIFETIME" || (plan === "CUSTOM" && durationUnit === "lifetime")) return null;
+    if (durationUnit === "lifetime") return null;
     if (explicitExpiryLocal) {
       const d = new Date(explicitExpiryLocal);
       if (!Number.isNaN(d.getTime())) return d.toISOString();
@@ -149,9 +150,9 @@ export function ConvertPreviewModal({
         plan,
         agreed_currency: agreedCurrency,
         custom_price_usd: numericPrice,
-        duration_value: plan === "LIFETIME" || durationUnit === "lifetime" ? null : durationValue,
-        duration_unit: plan === "LIFETIME" ? "lifetime" : plan === "BASIC" ? "days" : durationUnit,
-        expires_at: explicitExpiryLocal && plan !== "LIFETIME" ? new Date(explicitExpiryLocal).toISOString() : null,
+        duration_value: plan === "ANNUAL" ? 1 : durationUnit === "lifetime" ? null : durationValue,
+        duration_unit: plan === "ANNUAL" ? "years" : plan === "BASIC" ? "days" : durationUnit,
+        expires_at: explicitExpiryLocal ? new Date(explicitExpiryLocal).toISOString() : null,
         daily_email_limit: features.cold_email ? dailyEmailLimit : 0,
         google_maps_enabled: Boolean(features.google_maps),
         features,
@@ -236,14 +237,14 @@ export function ConvertPreviewModal({
           <form onSubmit={handleReviewContinue} className="space-y-4 text-xs">
             {/* Plan Selection */}
             <div className="grid grid-cols-3 gap-2.5">
-              {(["BASIC", "LIFETIME", "CUSTOM"] as const).map((tier) => (
+              {(["BASIC", "ANNUAL", "CUSTOM"] as const).map((tier) => (
                 <button
                   key={tier}
                   type="button"
                   onClick={() => handlePlanTab(tier)}
                   className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
                     plan === tier
-                      ? tier === "LIFETIME"
+                      ? tier === "ANNUAL"
                         ? "border-amber-400 bg-amber-500/15 text-white"
                         : tier === "CUSTOM"
                         ? "border-purple-400 bg-purple-500/15 text-white"
@@ -252,13 +253,13 @@ export function ConvertPreviewModal({
                   }`}
                 >
                   <div className="font-black text-xs">
-                    {tier === "BASIC" ? "Basic ($25)" : tier === "LIFETIME" ? "Lifetime ($100)" : "Custom Plan"}
+                    {tier === "BASIC" ? "Basic ($25)" : tier === "ANNUAL" ? "Annual ($100/Yr)" : "Custom Plan"}
                   </div>
                   <div className="text-[10px] text-slate-400 mt-0.5">
                     {tier === "BASIC"
                       ? "30 Days • Web Leads"
-                      : tier === "LIFETIME"
-                      ? "No Expiry • Full Maps"
+                      : tier === "ANNUAL"
+                      ? "1 Year • Full Maps"
                       : "Set price, expiry & tools"}
                   </div>
                 </button>
@@ -312,8 +313,7 @@ export function ConvertPreviewModal({
               </div>
             </div>
 
-            {plan !== "LIFETIME" && (
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3 rounded-xl bg-white/[0.02] border border-white/10">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3 rounded-xl bg-white/[0.02] border border-white/10">
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-300 mb-1">
                     Duration Value
@@ -332,8 +332,8 @@ export function ConvertPreviewModal({
                     Duration Unit
                   </label>
                   <select
-                    value={plan === "BASIC" ? "days" : durationUnit}
-                    disabled={plan === "BASIC" || Boolean(explicitExpiryLocal)}
+                    value={plan === "BASIC" ? "days" : plan === "ANNUAL" ? "years" : durationUnit}
+                    disabled={plan === "BASIC" || plan === "ANNUAL" || Boolean(explicitExpiryLocal)}
                     onChange={(e) => setDurationUnit(e.target.value as DurationUnit)}
                     className="w-full rounded-xl border border-white/10 bg-[#121824] px-3 py-2 text-white font-mono disabled:opacity-50"
                   >
@@ -357,7 +357,6 @@ export function ConvertPreviewModal({
                   />
                 </div>
               </div>
-            )}
 
             {/* Permitted Features */}
             <div className="space-y-2">
@@ -443,7 +442,7 @@ export function ConvertPreviewModal({
                 <div className="p-2.5 rounded-lg bg-black/40 border border-white/10">
                   <span className="text-slate-400 block font-sans">Expiry / Duration (PKT)</span>
                   <strong className="text-amber-200">
-                    {plan === "LIFETIME" || durationUnit === "lifetime"
+                    {durationUnit === "lifetime"
                       ? "Permanent — Lifetime (No Expiry)"
                       : formatPktTimestamp(computedExpiryIso) || formatDurationLabel(durationValue, durationUnit)}
                   </strong>

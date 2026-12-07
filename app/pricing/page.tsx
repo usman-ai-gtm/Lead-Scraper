@@ -50,7 +50,7 @@ export default function PricingPage() {
             </h1>
 
             <p className="text-sm sm:text-base text-slate-400 max-w-2xl mx-auto">
-              Start with Basic ($25 / 30 days, Google Maps excluded), unlock permanent Lifetime Access ($100 one-time, Google Maps included), or customize hourly, daily, weekly, or monthly access in your currency.
+              Start with Basic ($25 / 30 days, Google Maps excluded), unlock Annual Pro ($100 / year, Google Maps included), or customize hourly, daily, weekly, or monthly access in your currency.
             </p>
           </div>
 
@@ -118,7 +118,7 @@ export default function PricingPage() {
               </li>
               <li className="p-3.5 rounded-xl bg-white/[0.02] border border-white/[0.05]">
                 <strong className="text-white block mb-1">2. Pick Plan &amp; Currency</strong>
-                Choose Basic ($25), Lifetime ($100), or Custom Hourly ($1/hr, 50 leads/hr), Daily, Weekly, or Monthly access.
+                Choose Basic ($25 / 30 days), Annual Pro ($100 / year), or Custom Hourly ($1/hr, 50 leads/hr), Daily, Weekly, or Monthly access.
               </li>
               <li className="p-3.5 rounded-xl bg-white/[0.02] border border-white/[0.05]">
                 <strong className="text-white block mb-1">3. Copy Exact Transfer Details</strong>

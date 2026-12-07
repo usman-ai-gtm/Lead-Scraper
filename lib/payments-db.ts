@@ -3,6 +3,7 @@ import {
   BASIC_FEATURES,
   ALL_FEATURES_ENABLED,
   BASIC_DAILY_EMAIL_LIMIT,
+  ANNUAL_GMAIL_DAILY_SAFE_CAP,
   LIFETIME_GMAIL_DAILY_SAFE_CAP,
   MAX_GMAIL_DAILY_SAFE_CAP,
   DurationUnit,
@@ -594,7 +595,7 @@ export async function reviewPaymentSubmission(
   admin: { id: number; email: string; username?: string },
   options?: {
     admin_notes?: string;
-    target_plan?: "BASIC" | "LIFETIME" | "CUSTOM";
+    target_plan?: "BASIC" | "ANNUAL" | "LIFETIME" | "CUSTOM";
     duration_value?: number | null;
     duration_unit?: DurationUnit;
     features?: any;
@@ -695,7 +696,7 @@ export async function reviewPaymentSubmission(
       ? Number(Number(options.agreed_price_usd).toFixed(2))
       : Number(sub.agreed_price_usd);
 
-  if (reqPlan === "LIFETIME") {
+  if (reqPlan === "ANNUAL" || reqPlan === "LIFETIME") {
     const allFeaturesStr = JSON.stringify(ALL_FEATURES_ENABLED);
     await sql.query(
       `UPDATE users
@@ -703,11 +704,11 @@ export async function reviewPaymentSubmission(
            active = 1,
            is_active = 1,
            account_type = CASE WHEN account_type = 'FREE_PREVIEW' OR account_type = 'CLIENT' THEN 'PAID_CLIENT' ELSE account_type END,
-           plan = 'LIFETIME',
-           plan_type = 'LIFETIME',
+           plan = 'ANNUAL',
+           plan_type = 'ANNUAL',
            plan_label = $1,
-           custom_duration_value = NULL,
-           custom_duration_unit = 'lifetime',
+           custom_duration_value = 1,
+           custom_duration_unit = 'years',
            custom_price_usd = $2,
            suggested_price_usd = 100,
            max_leads_quota = $7,
@@ -716,18 +717,18 @@ export async function reviewPaymentSubmission(
            features_json = $4::jsonb,
            subscription_status = 'ACTIVE',
            subscription_start = NOW(),
-           subscription_expires_at = NULL,
+           subscription_expires_at = NOW() + INTERVAL '365 days',
            subscription_notes = COALESCE($5, subscription_notes),
            updated_at = NOW()::text
        WHERE id = $6`,
       [
-        `Lifetime Plan ($${finalPrice} Verified)`,
+        `Annual Pro ($${finalPrice} / Year Verified)`,
         finalPrice,
-        LIFETIME_GMAIL_DAILY_SAFE_CAP,
+        ANNUAL_GMAIL_DAILY_SAFE_CAP,
         allFeaturesStr,
         adminNotes || `Approved payment proof #${submissionId}`,
         client.id,
-        FIXED_PLAN_SPECS.LIFETIME.leadAllowance,
+        FIXED_PLAN_SPECS.ANNUAL.leadAllowance,
       ]
     );
   } else if (reqPlan === "CUSTOM") {

@@ -32,11 +32,13 @@ function GoogleMapsLeadComponent() {
     isOwner ||
       user?.google_maps_enabled ||
       user?.features?.google_maps ||
+      planUpper === "ANNUAL" ||
       planUpper === "LIFETIME" ||
       planUpper === "OWNER_LIFETIME"
   );
   const canMultiCountryMaps = Boolean(
     isOwner ||
+      planUpper === "ANNUAL" ||
       planUpper === "LIFETIME" ||
       planUpper === "OWNER_LIFETIME" ||
       (user?.features ? user.features.multi_country_maps : hasMapsAccess)
@@ -321,12 +323,12 @@ function GoogleMapsLeadComponent() {
                 Google Maps Lead Generator Is Locked on Your Current Plan
               </h3>
               <p className="text-xs text-slate-300 mt-0.5">
-                Your account is currently on <strong>{user?.plan_label || "Basic Plan"}</strong> without Google Maps access. Upgrade to the <strong>$100 Lifetime Plan</strong> or request a <strong>Custom Plan with Google Maps</strong> via WhatsApp.
+                Your account is currently on <strong>{user?.plan_label || "Basic Plan"}</strong> without Google Maps access. Upgrade to the <strong>$100 / Year Annual Pro Plan</strong> or request a <strong>Custom Plan with Google Maps</strong> via WhatsApp.
               </p>
             </div>
           </div>
           <a
-            href="https://wa.me/923174383702?text=Hi%20Usman%2C%20I%20want%20to%20unlock%20Google%20Maps%20Lead%20Generator%20($100%20Lifetime%20or%20Custom%20Plan)"
+            href="https://wa.me/923174383702?text=Hi%20Usman%2C%20I%20want%20to%20unlock%20Google%20Maps%20Lead%20Generator%20($100%20Annual%20Pro%20or%20Custom%20Plan)"
             target="_blank"
             rel="noopener noreferrer"
             className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-amber-400 to-yellow-500 hover:from-amber-300 hover:to-yellow-400 text-black font-bold text-xs shadow-md shrink-0 transition-all flex items-center gap-2"

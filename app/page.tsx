@@ -372,14 +372,14 @@ export default function HomePage() {
             <div className="rounded-2xl border border-amber-400/35 bg-gradient-to-b from-[#131926] to-[#0c1018] p-6 flex flex-col justify-between">
               <div>
                 <div className="flex items-center justify-between mb-3">
-                  <span className="text-xs font-bold uppercase tracking-wider text-amber-300">Lifetime Access</span>
+                  <span className="text-xs font-bold uppercase tracking-wider text-amber-300">Annual Pro</span>
                   <Crown className="h-4 w-4 text-amber-300" />
                 </div>
-                <div className="text-3xl font-black text-white mb-1">$100 <span className="text-sm font-medium text-slate-400">USD one-time</span></div>
-                <p className="text-xs text-slate-300 mb-4">Google Maps Search • AI Lead Briefs &amp; Personalized Emails • Up to 500 emails/day</p>
+                <div className="text-3xl font-black text-white mb-1">$100 <span className="text-sm font-medium text-slate-400">USD / year</span></div>
+                <p className="text-xs text-slate-300 mb-4">12 Months Access • Google Maps Search • AI Lead Briefs &amp; Personalized Emails • Up to 500 emails/day</p>
               </div>
-              <Link href="/app/subscription?plan=LIFETIME" className="w-full text-center py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-xs font-bold text-slate-950 transition-colors">
-                Select Lifetime Access
+              <Link href="/app/subscription?plan=ANNUAL" className="w-full text-center py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-xs font-bold text-slate-950 transition-colors">
+                Select Annual Pro
               </Link>
             </div>
 

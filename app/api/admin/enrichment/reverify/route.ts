@@ -10,6 +10,9 @@ import {
   parseStructuredAddress,
   researchOfficialWebsite,
 } from "@/lib/enrichment-website-researcher";
+import {
+  generatePersonalizedColdEmail,
+} from "@/lib/enrichment-intelligence";
 
 export const dynamic = "force-dynamic";
 
@@ -39,6 +42,76 @@ export async function POST(req: Request) {
   );
   if (!bRows || bRows.length === 0) {
     return NextResponse.json({ detail: "Batch not found" }, { status: 404 });
+  }
+
+  const action = String(body.action || "").trim();
+
+  // Save edited personalized email draft for one record
+  if (action === "save_email_draft") {
+    const itemId = Number(body.item_id || 0);
+    if (!itemId) return NextResponse.json({ detail: "item_id required" }, { status: 400 });
+    const subject = String(body.personalized_subject || "").trim().slice(0, 300);
+    const emailBody = String(body.personalized_body || "").trim().slice(0, 4000);
+    const upd = await sql.query(
+      `UPDATE enrichment_items
+       SET personalized_subject = NULLIF($1, ''),
+           personalized_body = NULLIF($2, ''),
+           has_personalized_email = (NULLIF($1, '') IS NOT NULL AND NULLIF($2, '') IS NOT NULL),
+           personalization_confidence = CASE WHEN NULLIF($1, '') IS NOT NULL AND NULLIF($2, '') IS NOT NULL THEN 'High' ELSE personalization_confidence END,
+           updated_at = NOW()
+       WHERE id = $3 AND batch_id = $4 AND owner_user_id = $5
+       RETURNING *`,
+      [subject, emailBody, itemId, batchId, ownerId]
+    );
+    return NextResponse.json({ updated: true, item: upd[0] || null });
+  }
+
+  // Generate personalized cold emails in bulk for already-enriched items missing email copy (up to 150/call)
+  if (action === "generate_emails") {
+    const specificItemId = body.item_id ? Number(body.item_id) : null;
+    const rowsToGen = specificItemId
+      ? await sql.query(
+          "SELECT * FROM enrichment_items WHERE id = $1 AND batch_id = $2 AND owner_user_id = $3 LIMIT 1",
+          [specificItemId, batchId, ownerId]
+        )
+      : await sql.query(
+          `SELECT * FROM enrichment_items
+           WHERE batch_id = $1 AND owner_user_id = $2
+             AND (job_status = 'COMPLETED' OR business_name IS NOT NULL OR has_email = TRUE)
+             AND (has_personalized_email = FALSE OR personalized_subject IS NULL)
+           ORDER BY id ASC LIMIT 150`,
+          [batchId, ownerId]
+        );
+
+    const updated: any[] = [];
+    for (const row of rowsToGen) {
+      const emailGen = generatePersonalizedColdEmail(row);
+      const upd = await sql.query(
+        `UPDATE enrichment_items
+         SET personalized_subject = $1,
+             personalized_body = $2,
+             personalization_confidence = $3,
+             has_personalized_email = TRUE,
+             updated_at = NOW()
+         WHERE id = $4 AND batch_id = $5
+         RETURNING *`,
+        [
+          emailGen.personalized_subject,
+          emailGen.personalized_body,
+          emailGen.personalization_confidence,
+          row.id,
+          batchId,
+        ]
+      );
+      if (upd[0]) updated.push(upd[0]);
+    }
+    const stats = await recomputeEnrichmentBatchStats(sql, batchId);
+    return NextResponse.json({
+      generated_count: updated.length,
+      updated_items: updated,
+      batch: stats.batch,
+      filter_counts: stats.filterCounts,
+    });
   }
 
   const specificItemId = body.item_id ? Number(body.item_id) : null;
@@ -99,6 +172,14 @@ export async function POST(req: Request) {
 
     const jobStatus = item.maps_stage_status === "DONE" || specificItemId ? "COMPLETED" : item.job_status;
 
+    const emailDraft = generatePersonalizedColdEmail({
+      ...item,
+      business_name: finalBusinessName,
+      city: parsedWebAddr?.city || item.city,
+      country: parsedWebAddr?.country || item.country,
+      website_domain: cleanDomain(item.website) || item.website_domain,
+    });
+
     const rowRes = await sql.query(
       `UPDATE enrichment_items
        SET website_stage_status = $1,
@@ -126,6 +207,10 @@ export async function POST(req: Request) {
            extraction_status = $21,
            last_error = $22,
            job_status = $23,
+           personalized_subject = COALESCE(personalized_subject, $26),
+           personalized_body = COALESCE(personalized_body, $27),
+           personalization_confidence = CASE WHEN personalized_subject IS NULL THEN $28 ELSE personalization_confidence END,
+           has_personalized_email = TRUE,
            extracted_at = NOW(),
            updated_at = NOW()
        WHERE id = $24 AND batch_id = $25
@@ -156,6 +241,9 @@ export async function POST(req: Request) {
         jobStatus,
         item.id,
         batchId,
+        emailDraft.personalized_subject,
+        emailDraft.personalized_body,
+        emailDraft.personalization_confidence,
       ]
     );
     if (rowRes[0]) updatedItems.push(rowRes[0]);

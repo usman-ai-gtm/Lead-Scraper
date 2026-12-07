@@ -210,13 +210,13 @@ export default function DashboardPage() {
               </p>
               <div className="flex items-center gap-4 pt-1 text-[11px] text-slate-400">
                 <span>• <strong className="text-white">Basic:</strong> $25 / Month (30 Days)</span>
-                <span>• <strong className="text-amber-400">Lifetime:</strong> $100 One-Time (Permanent Access + Google Maps)</span>
+                <span>• <strong className="text-amber-400">Annual Pro:</strong> $100 / Year (12 Months + Google Maps)</span>
               </div>
             </div>
 
             <a
               href={`https://wa.me/923174383702?text=${encodeURIComponent(
-                `Hello Usman, I would like to activate my subscription ($25/mo Basic or $100 Lifetime). My account is: ${(user as any)?.username || user?.email || ""}`
+                `Hello Usman, I would like to activate my subscription ($25/mo Basic or $100/yr Annual Pro). My account is: ${(user as any)?.username || user?.email || ""}`
               )}`}
               target="_blank"
               rel="noopener noreferrer"
@@ -392,7 +392,7 @@ export default function DashboardPage() {
             {
               step: "1. Subscription Plan",
               done: !isLocked,
-              detail: !isLocked ? `${(user as any)?.plan_label || "Active Subscription"}` : "Select Basic, Lifetime, or Custom plan",
+              detail: !isLocked ? `${(user as any)?.plan_label || "Active Subscription"}` : "Select Basic, Annual Pro, or Custom plan",
               href: "/app/subscription",
               cta: !isLocked ? "View Plan" : "Activate Plan",
             },

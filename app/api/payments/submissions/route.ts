@@ -122,11 +122,11 @@ export async function POST(req: Request) {
     }
 
     const requestedPlanRaw = String(formData.get("requested_plan") || "BASIC").toUpperCase();
-    const requestedPlan = ["BASIC", "LIFETIME", "CUSTOM"].includes(requestedPlanRaw)
-      ? requestedPlanRaw
+    const requestedPlan = ["BASIC", "ANNUAL", "LIFETIME", "CUSTOM"].includes(requestedPlanRaw)
+      ? (requestedPlanRaw === "LIFETIME" ? "ANNUAL" : requestedPlanRaw)
       : "INVALID";
     if (requestedPlan === "INVALID") {
-      return NextResponse.json({ detail: "Invalid plan selected. Choose BASIC, LIFETIME, or CUSTOM." }, { status: 400 });
+      return NextResponse.json({ detail: "Invalid plan selected. Choose BASIC, ANNUAL, or CUSTOM." }, { status: 400 });
     }
 
     const customDurationValueRaw = formData.get("custom_duration_value");

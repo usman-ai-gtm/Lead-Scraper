@@ -62,7 +62,7 @@ export async function verifyStrictEnrichmentOwner(
 
   const sql = getEnrichmentSql()!;
   const rows = await sql.query(
-    `SELECT id, email, full_name, role, account_type, status, plan
+    `SELECT id, email, full_name, role, account_type, status, plan, workspace_id
      FROM users WHERE id = $1 LIMIT 1`,
     [userId]
   );
@@ -169,7 +169,9 @@ export async function getEnrichmentFilterCounts(sql: any, batchId: string) {
        COUNT(*) FILTER (WHERE has_email = TRUE AND has_phone = TRUE AND has_website = TRUE)::int AS with_all_three,
        COUNT(*) FILTER (WHERE has_email = TRUE AND has_website = TRUE)::int AS with_email_and_website,
        COUNT(*) FILTER (WHERE has_phone = TRUE AND has_website = TRUE)::int AS with_phone_and_website,
-       COUNT(*) FILTER (WHERE has_email = FALSE AND has_phone = FALSE AND has_website = FALSE)::int AS with_no_contact
+       COUNT(*) FILTER (WHERE has_email = FALSE AND has_phone = FALSE AND has_website = FALSE)::int AS with_no_contact,
+       COUNT(*) FILTER (WHERE has_review_insights = TRUE)::int AS with_reviews,
+       COUNT(*) FILTER (WHERE has_personalized_email = TRUE)::int AS with_personalized_emails
      FROM enrichment_items
      WHERE batch_id = $1`,
     [batchId]

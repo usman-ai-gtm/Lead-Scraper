@@ -11,6 +11,7 @@ import {
   ENRICHMENT_EXPORT_HEADERS,
   mapEnrichmentItemToRowArray,
 } from "@/lib/enrichment-xlsx";
+import { buildEnrichmentPdfUint8Array } from "@/lib/enrichment-pdf";
 import { escapeCsvCell } from "@/lib/export-formatter";
 
 export const dynamic = "force-dynamic";
@@ -135,7 +136,11 @@ export async function GET(req: Request) {
               phone, normalized_phone, website, contact_page_url, address, city,
               state_region, country, business_category, google_maps_url, original_keyword,
               email_source_url, phone_source_url, extraction_status, job_status,
-              extracted_at, updated_at, has_phone, has_email, has_website
+              extracted_at, updated_at, has_phone, has_email, has_website,
+              review_total_examined, review_negative_count, review_themes, review_problems,
+              review_summary, review_confidence, review_status, review_evidence, review_source_url,
+              opportunity_analysis, recommended_modules, personalized_subject, personalized_body,
+              personalization_confidence, has_review_insights, has_personalized_email
        FROM enrichment_items
        WHERE ${whereClause.sql}
        ORDER BY id ASC
@@ -149,6 +154,60 @@ export async function GET(req: Request) {
       count: rows.length,
       next_cursor: nextCursor,
       rows,
+    });
+  }
+
+  const safeSlug = filterMeta.filenameSlug;
+
+  // PDF Export supports chunked parts for ultra-large batches without browser/serverless OOM
+  if (format === "pdf") {
+    const partSize = Math.max(50, Math.min(2000, Number(url.searchParams.get("part_size") || 1200)));
+    const part = Math.max(1, Number(url.searchParams.get("part") || 1));
+    const offset = (part - 1) * partSize;
+    const whereClause = buildEnrichmentWhereSql({
+      batchId,
+      filterKey,
+      searchQuery,
+      statusFilter,
+    });
+    const cntRows = await sql.query(
+      `SELECT COUNT(*)::int AS cnt FROM enrichment_items WHERE ${whereClause.sql}`,
+      whereClause.values
+    );
+    const totalMatching = Number(cntRows[0]?.cnt || 0);
+    const totalParts = Math.max(1, Math.ceil(totalMatching / partSize));
+    const limitIdx = whereClause.values.length + 1;
+    const offsetIdx = whereClause.values.length + 2;
+
+    const pdfRows = await sql.query(
+      `SELECT id, business_name, source_business_name, email, email_verification_status,
+              phone, normalized_phone, website, contact_page_url, address, city,
+              state_region, country, business_category, google_maps_url, original_keyword,
+              review_summary, review_confidence, review_status, review_source_url,
+              opportunity_analysis, personalized_subject, personalized_body
+       FROM enrichment_items
+       WHERE ${whereClause.sql}
+       ORDER BY id ASC
+       LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
+      [...whereClause.values, partSize, offset]
+    );
+
+    const pdfBytes = buildEnrichmentPdfUint8Array(pdfRows, {
+      batchId,
+      batchName: batch.name,
+      originalFilename: batch.original_filename,
+      filterKey,
+      partNumber: part,
+      totalParts,
+      totalMatching,
+    });
+    const partTag = totalParts > 1 ? `_part${part}of${totalParts}` : "";
+    return new NextResponse(chunkUint8Stream(pdfBytes), {
+      status: 200,
+      headers: {
+        "Content-Type": "application/pdf",
+        "Content-Disposition": `attachment; filename="business_enrichment_${safeSlug}_${batchId}${partTag}.pdf"`,
+      },
     });
   }
 
@@ -169,7 +228,9 @@ export async function GET(req: Request) {
               phone, normalized_phone, website, contact_page_url, address, city,
               state_region, country, business_category, google_maps_url, original_keyword,
               email_source_url, phone_source_url, extraction_status, job_status,
-              extracted_at, updated_at, has_phone, has_email, has_website
+              extracted_at, updated_at, has_phone, has_email, has_website,
+              review_summary, review_confidence, review_status, review_source_url,
+              opportunity_analysis, personalized_subject, personalized_body
        FROM enrichment_items
        WHERE ${whereClause.sql}
        ORDER BY id ASC
@@ -182,7 +243,6 @@ export async function GET(req: Request) {
     if (chunk.length < 2500) break;
   }
 
-  const safeSlug = filterMeta.filenameSlug;
   if (format === "csv") {
     const lines = [
       ENRICHMENT_EXPORT_HEADERS.map(escapeCsvCell).join(","),

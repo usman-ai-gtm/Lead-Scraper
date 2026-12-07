@@ -922,7 +922,7 @@ export default function SavedLeadsPage() {
                       }
                     }}
                     className="px-2.5 py-1 text-[11px] font-bold text-amber-300 hover:text-white bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/30 rounded flex items-center gap-1 cursor-pointer"
-                    title="AI Lead Research Agent (Lifetime Exclusive)"
+                    title="AI Lead Research Agent (Annual Pro)"
                   >
                     <Sparkles className="h-3 w-3 text-amber-400" />
                     <span>AI Research</span>
@@ -1278,7 +1278,7 @@ export default function SavedLeadsPage() {
                                   setIsResearchModalOpen(true);
                                 }}
                                 className="p-1.5 rounded-lg text-amber-400 hover:text-amber-300 hover:bg-amber-500/10 transition-colors cursor-pointer"
-                                title="AI Lead Research Agent (Lifetime Exclusive)"
+                                title="AI Lead Research Agent (Annual Pro)"
                               >
                                 <Sparkles className="h-3.5 w-3.5" />
                               </button>

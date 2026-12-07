@@ -47,7 +47,7 @@ export default function TermsPage() {
                   <strong className="text-white">Basic Plan ($25 / 30 Days):</strong> Grants access to Find Leads, Saved Leads, Search History, Business Profile, XLSX/PDF/CSV/JSON exports, AI Assistant, and up to 10 cold emails per UTC day for 30 consecutive days (Google Maps excluded). Accounts lock automatically upon expiry until renewed.
                 </li>
                 <li>
-                  <strong className="text-white">Lifetime Access Plan ($100 One-time):</strong> Grants permanent access to all platform modules including Google Maps Lead Search, Personalized Lead Emailing, and AI Lead Research (subject to fair Gmail daily safety caps of up to 500 emails/UTC day).
+                  <strong className="text-white">Annual Pro Plan ($100 / Year):</strong> Grants 12 months (365 days) of access to all platform modules including Google Maps Lead Search, Personalized Lead Emailing, and AI Lead Research (subject to fair Gmail daily safety caps of up to 500 emails/UTC day). Auto-expires after 1 year until renewed.
                 </li>
                 <li>
                   <strong className="text-white">Custom Subscription Plans:</strong> Configurable pay-as-you-need duration tiers anchored strictly in USD: Hourly ($1/hour, 50 leads per hour), Daily ($15/day, 250 leads/day), Weekly ($50/week, 1,000 leads/week), and Monthly ($75/month, 5,000 leads/month). Local currency equivalents displayed via live market feeds are estimates; the Owner confirms actual received funds during manual verification.

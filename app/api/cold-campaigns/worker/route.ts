@@ -8,6 +8,7 @@ import {
   isRecipientSuppressed,
 } from "@/lib/neon-db";
 import { resolveWorkspaceGmailOAuthCredentials } from "@/lib/platform-settings-db";
+import { composeColdEmailHtml } from "@/lib/cold-email-composer";
 
 export const dynamic = "force-dynamic";
 
@@ -73,7 +74,20 @@ export async function GET(req: Request) {
   let processed = 0;
   const results: any[] = [];
 
+  const todayUtc = new Date().toISOString().slice(0, 10);
   for (const camp of dueCampaigns) {
+    // Respect daily UTC limit on campaign cleanly
+    const sentTodayCamp = camp.sent_today_date === todayUtc ? Number(camp.sent_today_count || 0) : 0;
+    const dailyCapCamp = Math.max(1, Number(camp.daily_limit || 10));
+    if (sentTodayCamp >= dailyCapCamp) {
+      await sql.query(
+        `UPDATE cold_campaigns SET next_send_at = NOW() + INTERVAL '6 hours', updated_at = NOW() WHERE id = $1`,
+        [camp.id]
+      );
+      results.push({ campaign_id: camp.id, status: "DAILY_CAP_REACHED_WAITING_TOMORROW" });
+      continue;
+    }
+
     const claimed = await sql.query(
       `UPDATE cold_campaign_recipients
        SET status = 'Sending', updated_at = NOW()
@@ -128,7 +142,7 @@ export async function GET(req: Request) {
 
     let accessToken = activeAccount.tokens.access_token;
 
-    // Append sanitized signature if selected
+    // Append sanitized signature cleanly ONCE at the end
     let signatureHtml = "";
     const sigId = rec.signature_id || camp.signature_id;
     if (sigId) {
@@ -138,7 +152,7 @@ export async function GET(req: Request) {
       );
       if (sigs?.[0]?.html_body) signatureHtml = sigs[0].html_body;
     }
-    const bodyHtml = `${String(rec.message).replace(/\n/g, "<br/>")}${signatureHtml}`;
+    const bodyHtml = composeColdEmailHtml(rec.message, signatureHtml);
 
     try {
       let gmailRes = await sendViaGmail(
@@ -209,10 +223,12 @@ export async function GET(req: Request) {
         await sql.query(
           `UPDATE cold_campaigns
            SET sent_count = sent_count + 1,
+               sent_today_count = CASE WHEN sent_today_date = $3 THEN sent_today_count + 1 ELSE 1 END,
+               sent_today_date = $3,
                next_send_at = NOW() + ($1 || ' minutes')::interval,
                updated_at = NOW()
            WHERE id = $2`,
-          [String(delayMins), camp.id]
+          [String(delayMins), camp.id, todayUtc]
         );
         results.push({ campaign_id: camp.id, recipient_id: rec.id, status: "Submitted", next_delay_min: delayMins });
       } else {

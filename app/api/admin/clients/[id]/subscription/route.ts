@@ -5,6 +5,7 @@ import {
   BASIC_FEATURES,
   ALL_FEATURES_ENABLED,
   BASIC_DAILY_EMAIL_LIMIT,
+  ANNUAL_GMAIL_DAILY_SAFE_CAP,
   LIFETIME_GMAIL_DAILY_SAFE_CAP,
   MAX_GMAIL_DAILY_SAFE_CAP,
   DurationUnit,
@@ -91,7 +92,7 @@ export async function POST(req: Request, { params }: RouteParams) {
     // Normalize CHANGE_SUBSCRIPTION onto authoritative tier actions
     if (action === "CHANGE_SUBSCRIPTION") {
       const targetPlan = String(body.plan || "BASIC").toUpperCase();
-      if (targetPlan === "LIFETIME") action = "ACTIVATE_LIFETIME";
+      if (targetPlan === "ANNUAL" || targetPlan === "LIFETIME") action = "ACTIVATE_ANNUAL";
       else if (targetPlan === "CUSTOM") action = "ACTIVATE_CUSTOM";
       else action = "ACTIVATE_BASIC";
     }
@@ -127,6 +128,7 @@ export async function POST(req: Request, { params }: RouteParams) {
         break;
       }
 
+      case "ACTIVATE_ANNUAL":
       case "ACTIVATE_LIFETIME": {
         const allFeaturesStr = JSON.stringify(ALL_FEATURES_ENABLED);
         await sql.query(
@@ -135,11 +137,11 @@ export async function POST(req: Request, { params }: RouteParams) {
                active = 1,
                is_active = 1,
                account_type = CASE WHEN COALESCE(account_type, '') IN ('', 'FREE_PREVIEW', 'CLIENT') THEN 'PAID_CLIENT' ELSE account_type END,
-               plan = 'LIFETIME',
-               plan_type = 'LIFETIME',
-               plan_label = 'Lifetime Plan ($100 One-Time)',
-               custom_duration_value = NULL,
-               custom_duration_unit = 'lifetime',
+               plan = 'ANNUAL',
+               plan_type = 'ANNUAL',
+               plan_label = 'Annual Pro ($100 / Year)',
+               custom_duration_value = 1,
+               custom_duration_unit = 'years',
                custom_price_usd = 100,
                suggested_price_usd = 100,
                max_leads_quota = $5,
@@ -148,11 +150,11 @@ export async function POST(req: Request, { params }: RouteParams) {
                features_json = $2::jsonb,
                subscription_status = 'ACTIVE',
                subscription_start = NOW(),
-               subscription_expires_at = NULL,
+               subscription_expires_at = NOW() + INTERVAL '365 days',
                subscription_notes = COALESCE($3, subscription_notes),
                updated_at = NOW()::text
            WHERE id = $4`,
-          [LIFETIME_GMAIL_DAILY_SAFE_CAP, allFeaturesStr, notes, clientId, FIXED_PLAN_SPECS.LIFETIME.leadAllowance]
+          [ANNUAL_GMAIL_DAILY_SAFE_CAP, allFeaturesStr, notes, clientId, FIXED_PLAN_SPECS.ANNUAL.leadAllowance]
         );
         break;
       }
@@ -329,7 +331,14 @@ export async function POST(req: Request, { params }: RouteParams) {
       case "EXTEND_30":
       case "RENEW": {
         const targetFeaturesStr = JSON.stringify(currentEnt.features);
-        const keepPlanType = currentEnt.planType === "CUSTOM" ? "CUSTOM" : currentEnt.planType === "LIFETIME" ? "LIFETIME" : "BASIC";
+        const keepPlanType =
+          currentEnt.planType === "CUSTOM"
+            ? "CUSTOM"
+            : currentEnt.planType === "ANNUAL"
+            ? "ANNUAL"
+            : currentEnt.planType === "LIFETIME"
+            ? "LIFETIME"
+            : "BASIC";
         const mapsKeep = keepPlanType === "BASIC" ? false : currentEnt.googleMapsEnabled;
         await sql.query(
           `UPDATE users
@@ -346,6 +355,9 @@ export async function POST(req: Request, { params }: RouteParams) {
                subscription_start = COALESCE(subscription_start, NOW()),
                subscription_expires_at = CASE
                  WHEN $1 = 'LIFETIME' THEN NULL
+                 WHEN $1 = 'ANNUAL' AND subscription_expires_at IS NOT NULL AND subscription_expires_at > NOW()
+                   THEN subscription_expires_at + INTERVAL '365 days'
+                 WHEN $1 = 'ANNUAL' THEN NOW() + INTERVAL '365 days'
                  WHEN subscription_expires_at IS NOT NULL AND subscription_expires_at > NOW()
                    THEN subscription_expires_at + INTERVAL '30 days'
                  ELSE NOW() + INTERVAL '30 days'
@@ -461,7 +473,7 @@ export async function POST(req: Request, { params }: RouteParams) {
         return NextResponse.json(
           {
             detail:
-              "Invalid action. Supported: ACTIVATE_BASIC, ACTIVATE_LIFETIME, ACTIVATE_CUSTOM, EXTEND_CUSTOM, EXTEND_30, RENEW, SET_EXPIRY, CHANGE_SUBSCRIPTION, LOCK, UNLOCK, ACTIVATE, SUSPEND, REVOKE, DEACTIVATE",
+              "Invalid action. Supported: ACTIVATE_BASIC, ACTIVATE_ANNUAL, ACTIVATE_LIFETIME, ACTIVATE_CUSTOM, EXTEND_CUSTOM, EXTEND_30, RENEW, SET_EXPIRY, CHANGE_SUBSCRIPTION, LOCK, UNLOCK, ACTIVATE, SUSPEND, REVOKE, DEACTIVATE",
           },
           { status: 400 }
         );

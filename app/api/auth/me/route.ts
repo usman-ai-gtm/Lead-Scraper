@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { unstable_noStore as noStore } from "next/cache";
 import { verifyJwtToken, isAuthorizedOwner } from "@/lib/serverless-auth";
 import { getNeonSql, isNeonConfigured, computeAuthoritativeUserStatus, getWorkspaceLeadQuotaState } from "@/lib/neon-db";
-import { resolveUserEntitlements } from "@/lib/entitlements";
+import { resolveUserEntitlements, TRIAL_48H_FEATURES } from "@/lib/entitlements";
+import { getClientFree48hStatus } from "@/lib/free-48h";
 
 export const dynamic = "force-dynamic";
 export const fetchCache = "force-no-store";
@@ -66,12 +67,40 @@ export async function GET(request: Request) {
                 );
               }
               const authoritative = computeAuthoritativeUserStatus(u);
+              const trial48h =
+                !isOwner &&
+                (ent.planType === "FREE_PREVIEW" ||
+                  String(u.account_type || "").toUpperCase() === "FREE_PREVIEW")
+                  ? await getClientFree48hStatus(Number(u.id)).catch(() => null)
+                  : null;
+
+              const isTrialActive = Boolean(trial48h?.isActive);
+              const isTrialExpired = Boolean(trial48h?.isExpired);
+              const effectiveEnt = isTrialActive
+                ? resolveUserEntitlements({
+                    ...u,
+                    status: "ACTIVE",
+                    plan: "FREE_PREVIEW",
+                    plan_type: "FREE_PREVIEW",
+                    subscription_expires_at: trial48h!.expiresAt,
+                  })
+                : isTrialExpired
+                ? resolveUserEntitlements({ ...u, status: "EXPIRED" })
+                : ent;
+
               const quotaState = isOwner
                 ? { maxLeadsQuota: null, leadsUsedInPeriod: 0, remainingLeadsQuota: null }
                 : await getWorkspaceLeadQuotaState(Number(u.workspace_id) || 1, u);
 
               const effectiveRole = isOwner ? "SUPER_ADMIN" : (u.role || "CLIENT");
               const effectiveAccountType = isOwner ? "MASTER_OWNER" : (u.account_type || "CLIENT");
+              const effectiveStatusStr = isOwner
+                ? "ACTIVE"
+                : isTrialActive
+                ? "ACTIVE"
+                : isTrialExpired
+                ? "EXPIRED"
+                : authoritative.status;
 
               const response = NextResponse.json({
                 id: u.id,
@@ -82,30 +111,43 @@ export async function GET(request: Request) {
                 role: effectiveRole,
                 account_type: effectiveAccountType,
                 workspace_id: u.workspace_id,
-                status: isOwner ? "ACTIVE" : authoritative.status,
-                plan: isOwner ? "OWNER_LIFETIME" : authoritative.plan,
-                plan_type: ent.planType,
-                plan_label: ent.planLabel,
-                google_maps_enabled: ent.googleMapsEnabled,
-                daily_email_limit: ent.dailyEmailLimit,
-                features: ent.features,
-                custom_duration_value: ent.customDurationValue,
-                custom_duration_unit: ent.customDurationUnit,
-                custom_price_usd: ent.customPriceUsd,
-                suggested_price_usd: ent.suggestedPriceUsd,
-                max_leads_quota: quotaState.maxLeadsQuota,
-                leads_used_in_period: quotaState.leadsUsedInPeriod,
-                remaining_leads_quota: quotaState.remainingLeadsQuota,
-                is_active: isOwner ? true : authoritative.status === "ACTIVE",
-                is_locked: isOwner ? false : authoritative.isLocked,
-                isLocked: isOwner ? false : authoritative.isLocked,
-                is_expired: isOwner ? false : authoritative.isExpired,
+                status: effectiveStatusStr,
+                plan: isOwner ? "OWNER_LIFETIME" : effectiveEnt.planType,
+                plan_type: effectiveEnt.planType,
+                plan_label: effectiveEnt.planLabel,
+                google_maps_enabled: isOwner ? true : isTrialActive ? true : effectiveEnt.googleMapsEnabled,
+                daily_email_limit: effectiveEnt.dailyEmailLimit,
+                features: isOwner ? effectiveEnt.features : isTrialActive ? { ...TRIAL_48H_FEATURES } : effectiveEnt.features,
+                custom_duration_value: effectiveEnt.customDurationValue,
+                custom_duration_unit: effectiveEnt.customDurationUnit,
+                custom_price_usd: effectiveEnt.customPriceUsd,
+                suggested_price_usd: effectiveEnt.suggestedPriceUsd,
+                max_leads_quota: trial48h?.hasEntitlement ? 30 : quotaState.maxLeadsQuota,
+                leads_used_in_period: trial48h?.hasEntitlement ? trial48h.totalUsed : quotaState.leadsUsedInPeriod,
+                remaining_leads_quota: trial48h?.hasEntitlement ? trial48h.totalRemaining : quotaState.remainingLeadsQuota,
+                trial_48h: trial48h,
+                is_active: isOwner ? true : effectiveStatusStr === "ACTIVE",
+                is_locked: isOwner ? false : effectiveStatusStr !== "ACTIVE",
+                isLocked: isOwner ? false : effectiveStatusStr !== "ACTIVE",
+                is_expired: isOwner ? false : (isTrialExpired || authoritative.isExpired),
                 must_change_password: isOwner ? false : Boolean(u.must_change_password),
                 session_version: dbSv,
                 subscription_start: u.subscription_start,
-                subscription_expires_at: ent.subscriptionExpiresAt,
-                remaining_days: isOwner ? "Permanent (Master Owner)" : authoritative.daysRemaining,
-                remaining_detailed: isOwner ? "Permanent Access — No Expiry" : authoritative.remainingDetailed,
+                subscription_expires_at: trial48h?.expiresAt || effectiveEnt.subscriptionExpiresAt,
+                remaining_days: isOwner
+                  ? "Permanent (Master Owner)"
+                  : isTrialActive
+                  ? `48h Trial (Day ${trial48h?.windowNumber})`
+                  : isTrialExpired
+                  ? 0
+                  : authoritative.daysRemaining,
+                remaining_detailed: isOwner
+                  ? "Permanent Access — No Expiry"
+                  : isTrialActive
+                  ? `48-Hour Trial Active (Day ${trial48h?.windowNumber} · ${trial48h?.totalRemaining}/30 leads remaining)`
+                  : isTrialExpired
+                  ? "48-Hour Trial Expired — Upgrade Required"
+                  : authoritative.remainingDetailed,
               });
 
               response.headers.set("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");

@@ -7,10 +7,19 @@ export type OAuthAudienceStatus =
   | "IN_PRODUCTION_UNVERIFIED"
   | "VERIFIED_PRODUCTION";
 
+export const DEFAULT_LOCAL_WORKER_DIR = "F:\\LUXURY DASHBOARD\\LUXURY DASHBOARD\\local-maps-agent";
+
+export function sanitizeLocalWorkerDir(raw: unknown): string {
+  const s = String(raw || "").trim().replace(/["'`;$&|<>]/g, "");
+  if (!s) return DEFAULT_LOCAL_WORKER_DIR;
+  return s.slice(0, 400);
+}
+
 export interface OwnerPlatformSettingsView {
   whatsappNumber: string | null;
   whatsappConfigured: boolean;
   supportEmail: string | null;
+  localWorkerDir: string;
   oauthMode: "SHARED" | "SHARED_PLUS_CUSTOMER_CUSTOM";
   oauthAudienceStatus: OAuthAudienceStatus;
   oauthProjectId: string;
@@ -37,10 +46,14 @@ export async function ensurePlatformAndGmailSupportSchema() {
       oauth_project_id TEXT DEFAULT 'usman-ai-gtm-516005',
       custom_shared_client_id TEXT,
       custom_shared_client_secret_enc TEXT,
+      local_worker_dir TEXT DEFAULT 'F:\\LUXURY DASHBOARD\\LUXURY DASHBOARD\\local-maps-agent',
       updated_by TEXT,
       updated_at TIMESTAMPTZ DEFAULT NOW()
     )
   `);
+  await sql.query(
+    `ALTER TABLE owner_platform_settings ADD COLUMN IF NOT EXISTS local_worker_dir TEXT DEFAULT 'F:\\LUXURY DASHBOARD\\LUXURY DASHBOARD\\local-maps-agent'`
+  ).catch(() => {});
 
   await sql.query(`
     CREATE TABLE IF NOT EXISTS customer_oauth_configs (
@@ -122,6 +135,7 @@ export async function getOwnerPlatformSettings(): Promise<OwnerPlatformSettingsV
       whatsappNumber: envWhatsapp,
       whatsappConfigured: Boolean(envWhatsapp),
       supportEmail: envSupportEmail,
+      localWorkerDir: DEFAULT_LOCAL_WORKER_DIR,
       oauthMode: "SHARED_PLUS_CUSTOMER_CUSTOM",
       oauthAudienceStatus: "IN_PRODUCTION_UNVERIFIED",
       oauthProjectId: "usman-ai-gtm-516005",
@@ -164,6 +178,7 @@ export async function getOwnerPlatformSettings(): Promise<OwnerPlatformSettingsV
     whatsappNumber: dbWhatsapp || null,
     whatsappConfigured: Boolean(dbWhatsapp),
     supportEmail: dbSupportEmail,
+    localWorkerDir: sanitizeLocalWorkerDir(row?.local_worker_dir || DEFAULT_LOCAL_WORKER_DIR),
     oauthMode,
     oauthAudienceStatus,
     oauthProjectId: String(row?.oauth_project_id || "usman-ai-gtm-516005").trim() || "usman-ai-gtm-516005",
@@ -186,6 +201,7 @@ export async function updateOwnerPlatformSettings(
     custom_shared_client_id?: string | null;
     custom_shared_client_secret?: string | null;
     clear_custom_shared_oauth?: boolean;
+    local_worker_dir?: string | null;
   },
   actorEmail: string
 ): Promise<OwnerPlatformSettingsView> {
@@ -251,6 +267,11 @@ export async function updateOwnerPlatformSettings(
     }
   }
 
+  const nextWorkerDir =
+    input.local_worker_dir !== undefined
+      ? sanitizeLocalWorkerDir(input.local_worker_dir)
+      : sanitizeLocalWorkerDir(cur.local_worker_dir || DEFAULT_LOCAL_WORKER_DIR);
+
   await sql.query(
     `UPDATE owner_platform_settings
      SET whatsapp_number = $1,
@@ -260,10 +281,11 @@ export async function updateOwnerPlatformSettings(
          oauth_project_id = $5,
          custom_shared_client_id = $6,
          custom_shared_client_secret_enc = $7,
-         updated_by = $8,
+         local_worker_dir = $8,
+         updated_by = $9,
          updated_at = NOW()
      WHERE id = 1`,
-    [nextWa, nextEmail, nextMode, nextAud, nextProjectId, nextClientId, nextSecretEnc, actorEmail]
+    [nextWa, nextEmail, nextMode, nextAud, nextProjectId, nextClientId, nextSecretEnc, nextWorkerDir, actorEmail]
   );
 
   return getOwnerPlatformSettings();

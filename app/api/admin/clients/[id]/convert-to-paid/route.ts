@@ -37,8 +37,12 @@ export async function POST(req: Request, { params }: RouteParams) {
 
     const body = await req.json().catch(() => ({}));
     const rawPlan = String(body.plan || "BASIC").toUpperCase();
-    const plan: "BASIC" | "LIFETIME" | "CUSTOM" =
-      rawPlan === "LIFETIME" ? "LIFETIME" : rawPlan === "CUSTOM" ? "CUSTOM" : "BASIC";
+    const plan: "BASIC" | "ANNUAL" | "LIFETIME" | "CUSTOM" =
+      rawPlan === "ANNUAL" || rawPlan === "LIFETIME"
+        ? "ANNUAL"
+        : rawPlan === "CUSTOM"
+        ? "CUSTOM"
+        : "BASIC";
 
     const customPriceUsd =
       body.custom_price_usd !== undefined && body.custom_price_usd !== null && String(body.custom_price_usd).trim() !== ""

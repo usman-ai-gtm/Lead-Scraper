@@ -42,6 +42,7 @@ export async function POST(req: Request) {
         custom_shared_client_id: body.custom_shared_client_id,
         custom_shared_client_secret: body.custom_shared_client_secret,
         clear_custom_shared_oauth: Boolean(body.clear_custom_shared_oauth),
+        local_worker_dir: body.local_worker_dir,
       },
       actorEmail
     );

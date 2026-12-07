@@ -1,4 +1,4 @@
-export type PlanType = "BASIC" | "LIFETIME" | "CUSTOM" | "OWNER_LIFETIME" | "FREE_PREVIEW";
+export type PlanType = "BASIC" | "ANNUAL" | "LIFETIME" | "CUSTOM" | "OWNER_LIFETIME" | "FREE_PREVIEW";
 
 export type DurationUnit = "hours" | "days" | "weeks" | "months" | "years" | "lifetime";
 
@@ -139,8 +139,23 @@ export const NO_FEATURES_ENABLED: FeatureMap = {
 };
 
 export const BASIC_DAILY_EMAIL_LIMIT = 10;
+export const ANNUAL_GMAIL_DAILY_SAFE_CAP = 500;
 export const LIFETIME_GMAIL_DAILY_SAFE_CAP = 500;
 export const MAX_GMAIL_DAILY_SAFE_CAP = 500;
+
+export const TRIAL_48H_FEATURES: FeatureMap = {
+  find_leads: true,
+  multi_country_search: false,
+  saved_leads: true,
+  search_history: true,
+  exports: true,
+  cold_email: false,
+  google_maps: true,
+  multi_country_maps: false,
+  business_profile: true,
+  ai_assistant: false,
+  ai_research: false,
+};
 
 export function normalizeFeatures(
   raw: any,
@@ -417,7 +432,10 @@ export function resolveUserEntitlements(user: any): ResolvedEntitlements {
   let planType: PlanType = "BASIC";
   if (planTypeUpper === "CUSTOM" || planRawUpper === "CUSTOM") {
     planType = "CUSTOM";
+  } else if (planTypeUpper === "ANNUAL" || planRawUpper === "ANNUAL" || planRawUpper === "ANNUAL_100") {
+    planType = "ANNUAL";
   } else if (planTypeUpper === "LIFETIME" || planRawUpper === "LIFETIME") {
+    // Preserved strictly for existing grandfathered legacy Lifetime contracts
     planType = "LIFETIME";
   } else if (planTypeUpper === "BASIC" || planRawUpper === "BASIC") {
     planType = "BASIC";
@@ -444,11 +462,18 @@ export function resolveUserEntitlements(user: any): ResolvedEntitlements {
 
   const isRevoked = statusUpper === "REVOKED" || statusUpper === "SUSPENDED";
   const isLockedStatus = statusUpper === "LOCKED" || statusUpper === "PENDING" || statusUpper === "PENDING_APPROVAL";
+  const isActiveFreeTrial =
+    planType === "FREE_PREVIEW" &&
+    statusUpper === "ACTIVE" &&
+    Boolean(expiresAtIso) &&
+    !Number.isNaN(expiresMs) &&
+    expiresMs > nowMs;
+
   const isExpiredByTime =
     !isLifetime &&
-    planType !== "FREE_PREVIEW" &&
     !isLockedStatus &&
     !isRevoked &&
+    statusUpper !== "PREVIEW_ONLY" &&
     Boolean(expiresAtIso) &&
     !Number.isNaN(expiresMs) &&
     expiresMs <= nowMs;
@@ -458,6 +483,10 @@ export function resolveUserEntitlements(user: any): ResolvedEntitlements {
     ? statusUpper
     : isExpired
     ? "EXPIRED"
+    : planType === "FREE_PREVIEW" && !isActiveFreeTrial
+    ? statusUpper === "PREVIEW_ONLY"
+      ? "PREVIEW_ONLY"
+      : "LOCKED"
     : isLockedStatus || statusUpper !== "ACTIVE"
     ? statusUpper === "ACTIVE"
       ? "LOCKED"
@@ -471,11 +500,16 @@ export function resolveUserEntitlements(user: any): ResolvedEntitlements {
   let dailyEmailLimit = 0;
   let planLabel = user?.plan_label || "";
 
-  if (planType === "LIFETIME") {
+  if (planType === "ANNUAL") {
+    features = { ...ALL_FEATURES_ENABLED };
+    googleMapsEnabled = true;
+    dailyEmailLimit = Math.max(1, Math.min(MAX_GMAIL_DAILY_SAFE_CAP, Number(user?.daily_email_limit) || ANNUAL_GMAIL_DAILY_SAFE_CAP));
+    planLabel = planLabel || "Annual Pro Plan ($100 / Year)";
+  } else if (planType === "LIFETIME") {
     features = { ...ALL_FEATURES_ENABLED };
     googleMapsEnabled = true;
     dailyEmailLimit = Math.max(1, Math.min(MAX_GMAIL_DAILY_SAFE_CAP, Number(user?.daily_email_limit) || LIFETIME_GMAIL_DAILY_SAFE_CAP));
-    planLabel = planLabel || "Lifetime Plan ($100 One-Time)";
+    planLabel = planLabel || "Legacy Lifetime Plan";
   } else if (planType === "BASIC") {
     features = { ...BASIC_FEATURES };
     googleMapsEnabled = false;
@@ -496,10 +530,10 @@ export function resolveUserEntitlements(user: any): ResolvedEntitlements {
     const durText = formatDurationLabel(user?.custom_duration_value, rawUnit || "days");
     planLabel = planLabel || `Custom Plan (${durText})`;
   } else {
-    features = { ...NO_FEATURES_ENABLED };
-    googleMapsEnabled = false;
+    features = isActiveFreeTrial ? { ...TRIAL_48H_FEATURES } : { ...NO_FEATURES_ENABLED };
+    googleMapsEnabled = isActiveFreeTrial;
     dailyEmailLimit = 0;
-    planLabel = "Free Preview (Locked)";
+    planLabel = isActiveFreeTrial ? "48-Hour Free Trial (30 Leads Max)" : "Free Preview (Locked)";
   }
 
   return {

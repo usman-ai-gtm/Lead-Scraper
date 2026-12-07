@@ -3,19 +3,22 @@ import { getCurrentUserFromRequest } from "@/lib/serverless-auth";
 import { getNeonSql, isNeonConfigured } from "@/lib/neon-db";
 import { isMasterOwnerUser } from "@/lib/private-features";
 import { encryptProviderSecret, maskApiKey, resolveProviderKey } from "@/lib/provider-credentials";
-import { SPECIAL_PLAN_DISPLAY_NAME } from "@/lib/free-48h";
+import { SPECIAL_PLAN_DISPLAY_NAME, getClientFree48hStatus } from "@/lib/free-48h";
+import { verifyStrictEnrichmentOwner } from "@/lib/enrichment-auth";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request) {
-  const user = getCurrentUserFromRequest(req);
-  if (!user) return NextResponse.json({ detail: "Authentication required" }, { status: 401 });
-  if (!isMasterOwnerUser(user)) {
-    return NextResponse.json({ detail: "Master Owner access required" }, { status: 403 });
-  }
+  const auth = await verifyStrictEnrichmentOwner(req);
+  if (!auth.ok) return NextResponse.json({ detail: auth.detail }, { status: auth.status });
   if (!isNeonConfigured()) return NextResponse.json({ detail: "DB not configured" }, { status: 500 });
 
   const sql = getNeonSql()!;
+  // Refresh expiration auto-locks cleanly
+  const activeRows = await sql.query("SELECT DISTINCT user_id FROM free_48h_entitlements WHERE is_active = true AND expires_at <= NOW()");
+  for (const row of activeRows) {
+    await getClientFree48hStatus(Number(row.user_id)).catch(() => {});
+  }
   const [entitlements, clients, logs, geminiRows] = await Promise.all([
     sql.query(
       `SELECT e.*, u.email, u.full_name, u.company
@@ -53,11 +56,9 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
-  const user = getCurrentUserFromRequest(req);
-  if (!user) return NextResponse.json({ detail: "Authentication required" }, { status: 401 });
-  if (!isMasterOwnerUser(user)) {
-    return NextResponse.json({ detail: "Master Owner access required" }, { status: 403 });
-  }
+  const auth = await verifyStrictEnrichmentOwner(req);
+  if (!auth.ok) return NextResponse.json({ detail: auth.detail }, { status: auth.status });
+  const user = auth.ownerUser;
   if (!isNeonConfigured()) return NextResponse.json({ detail: "DB not configured" }, { status: 500 });
 
   let body: any = {};
@@ -102,11 +103,14 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: true, models });
   }
 
-  // 2. Enable 48-hour plan for a selected client
+  // 2. Enable 48-hour trial for a selected client (automatically unlocks account for 48 hours)
   if (body.action === "enable_client") {
     const clientUserId = Number(body.client_user_id);
     if (!clientUserId) return NextResponse.json({ detail: "client_user_id required" }, { status: 400 });
-    const uRows = await sql.query("SELECT id, workspace_id FROM users WHERE id = $1 LIMIT 1", [clientUserId]);
+    const uRows = await sql.query(
+      "SELECT id, workspace_id, account_type, plan FROM users WHERE id = $1 AND UPPER(COALESCE(role,'')) NOT IN ('ADMIN','SUPER_ADMIN') LIMIT 1",
+      [clientUserId]
+    );
     if (!uRows || uRows.length === 0) return NextResponse.json({ detail: "Client not found" }, { status: 404 });
 
     // Deactivate any previous active 48h entitlement for this user
@@ -117,31 +121,67 @@ export async function POST(req: Request) {
 
     const inserted = await sql.query(
       `INSERT INTO free_48h_entitlements
-       (user_id, workspace_id, is_active, activated_by_user_id, activated_at, expires_at)
-       VALUES ($1, $2, true, $3, NOW(), NOW() + INTERVAL '48 hours')
+       (user_id, workspace_id, is_active, activated_by_user_id, activated_at, expires_at,
+        day1_maps_used, day1_find_used, day2_maps_used, day2_find_used, auto_locked_on_expiry)
+       VALUES ($1, $2, true, $3, NOW(), NOW() + INTERVAL '48 hours', 0, 0, 0, 0, false)
        RETURNING *`,
       [clientUserId, uRows[0].workspace_id || 1, ownerId]
     );
-    return NextResponse.json({ entitlement: inserted[0] }, { status: 201 });
+
+    // Automatically unlock approved trial user in DB cleanly for 48 hours
+    await sql.query(
+      `UPDATE users
+       SET status = 'ACTIVE',
+           active = 1,
+           is_active = 1,
+           account_type = 'FREE_PREVIEW',
+           plan = 'FREE_PREVIEW',
+           plan_type = 'FREE_PREVIEW',
+           plan_label = $2,
+           google_maps_enabled = TRUE,
+           subscription_status = 'ACTIVE',
+           subscription_start = NOW(),
+           subscription_expires_at = NOW() + INTERVAL '48 hours',
+           updated_at = NOW()::text
+       WHERE id = $1`,
+      [clientUserId, SPECIAL_PLAN_DISPLAY_NAME]
+    );
+
+    return NextResponse.json({ entitlement: inserted[0], unlocked: true }, { status: 201 });
   }
 
-  // 3. Disable / Revoke
+  // 3. Disable / Revoke & Lock Trial Account
   if (body.action === "disable_entitlement") {
     const entId = Number(body.entitlement_id);
-    await sql.query(
-      "UPDATE free_48h_entitlements SET is_active = false, revoked_at = NOW(), updated_at = NOW() WHERE id = $1",
+    const revRows = await sql.query(
+      "UPDATE free_48h_entitlements SET is_active = false, revoked_at = NOW(), auto_locked_on_expiry = true, updated_at = NOW() WHERE id = $1 RETURNING user_id",
       [entId]
     );
+    const targetUid = revRows?.[0]?.user_id;
+    if (targetUid) {
+      await sql.query(
+        `UPDATE users SET status = 'EXPIRED', subscription_status = 'EXPIRED', google_maps_enabled = FALSE, updated_at = NOW()::text
+         WHERE id = $1 AND UPPER(COALESCE(account_type, '')) = 'FREE_PREVIEW'`,
+        [targetUid]
+      );
+    }
     return NextResponse.json({ disabled: true });
   }
 
-  // 4. Extend +24h
+  // 4. Extend +24h & Re-Unlock Trial
   if (body.action === "extend_entitlement") {
     const entId = Number(body.entitlement_id);
-    await sql.query(
-      "UPDATE free_48h_entitlements SET expires_at = expires_at + INTERVAL '24 hours', updated_at = NOW() WHERE id = $1",
+    const extRows = await sql.query(
+      "UPDATE free_48h_entitlements SET expires_at = GREATEST(expires_at, NOW()) + INTERVAL '24 hours', is_active = true, auto_locked_on_expiry = false, updated_at = NOW() WHERE id = $1 RETURNING user_id, expires_at",
       [entId]
     );
+    if (extRows?.[0]?.user_id) {
+      await sql.query(
+        `UPDATE users SET status = 'ACTIVE', subscription_status = 'ACTIVE', subscription_expires_at = $2, google_maps_enabled = TRUE, updated_at = NOW()::text
+         WHERE id = $1 AND UPPER(COALESCE(account_type, '')) = 'FREE_PREVIEW'`,
+        [extRows[0].user_id, extRows[0].expires_at]
+      );
+    }
     return NextResponse.json({ extended: true });
   }
 

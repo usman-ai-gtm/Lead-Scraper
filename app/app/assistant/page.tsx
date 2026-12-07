@@ -351,7 +351,7 @@ function AssistantContent() {
                   How can I help you scale your business today?
                 </h3>
                 <p className="text-xs text-slate-400 max-w-md mx-auto leading-relaxed">
-                  I can analyze your business model, recommend tailored B2B lead generation tactics, explain the $25 Basic vs $100 Lifetime plans, and assist in English, Urdu (اردو), Roman Urdu, Turkish, French, Spanish, and Arabic.
+                  I can analyze your business model, recommend tailored B2B lead generation tactics, explain the $25 Basic vs $100/Year Annual Pro plans, and assist in English, Urdu (اردو), Roman Urdu, Turkish, French, Spanish, and Arabic.
                 </p>
               </div>
 

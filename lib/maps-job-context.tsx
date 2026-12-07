@@ -109,6 +109,7 @@ export function MapsJobProvider({ children }: { children: React.ReactNode }) {
       (isOwner ||
         user?.google_maps_enabled ||
         user?.features?.google_maps ||
+        planUpper === "ANNUAL" ||
         planUpper === "LIFETIME" ||
         planUpper === "OWNER_LIFETIME")
   );

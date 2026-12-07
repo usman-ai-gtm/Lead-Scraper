@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getCurrentUserFromRequest, verifyClientActiveSubscription } from "@/lib/serverless-auth";
 import {
   isNeonConfigured,
+  getNeonSql,
   saveNeonSearchRecordAndLeads,
   getNeonWorkspaceLeadSignatures,
   getWorkspaceLeadQuotaState,
@@ -13,6 +14,7 @@ import {
   getNeonActiveSearchJob,
   logAccountAudit,
 } from "@/lib/neon-db";
+import { consumeFree48hFeatureQuota, getClientFree48hStatus } from "@/lib/free-48h";
 import {
   MapsJobPayload,
   resolveSerperKey,
@@ -187,7 +189,21 @@ export async function POST(req: Request) {
       }
 
       let requestedQuantity = Math.min(Math.max(Number(body.requested_quantity) || 50, 1), 2000);
-      if (isNeonConfigured()) {
+      if (subCheck.trialStatus?.isActive) {
+        const remMaps = subCheck.trialStatus.remainingMapsInCurrentDay;
+        if (remMaps <= 0) {
+          const dayNum = subCheck.trialStatus.windowNumber || 1;
+          return NextResponse.json(
+            {
+              status: "error",
+              code: "TRIAL_DAILY_QUOTA_EXCEEDED",
+              message: `48-Hour Trial Day ${dayNum} Google Maps Leads limit reached (${dayNum === 1 ? "5/5" : "10/10"} used).`,
+            },
+            { status: 403 }
+          );
+        }
+        requestedQuantity = Math.min(requestedQuantity, remMaps);
+      } else if (isNeonConfigured()) {
         const quota = await getWorkspaceLeadQuotaState(workspaceId, subCheck.userRecord);
         if (quota.remainingLeadsQuota !== null) {
           if (quota.remainingLeadsQuota <= 0) {
@@ -305,7 +321,24 @@ export async function POST(req: Request) {
       const seenPhones = new Set<string>([...Array.from(wsSignatures.phones), ...(payload.seen_phones || [])]);
 
       let effectiveRequestedQty = payload.requested_quantity || jobRow.target_count || 50;
-      if (isNeonConfigured()) {
+      const activeTrial = subCheck.trialStatus?.isActive ? await getClientFree48hStatus(userId) : null;
+      if (activeTrial?.isActive) {
+        const remMaps = activeTrial.remainingMapsInCurrentDay;
+        if (remMaps <= 0) {
+          await completeActiveSearchJob(
+            jobId,
+            "COMPLETED",
+            payload.eligible_count || 0,
+            payload.search_record_id,
+            undefined,
+            payload,
+            `Stopped at 48-Hour Trial Day ${activeTrial.windowNumber} Google Maps allowance limit.`
+          );
+          const cappedRow = await getActiveSearchJobById(jobId, workspaceId);
+          return NextResponse.json({ status: "success", job: serializeJob(cappedRow) });
+        }
+        effectiveRequestedQty = Math.min(effectiveRequestedQty, (payload.eligible_count || 0) + remMaps);
+      } else if (isNeonConfigured()) {
         const quota = await getWorkspaceLeadQuotaState(workspaceId, subCheck.userRecord);
         if (quota.remainingLeadsQuota !== null) {
           if (quota.remainingLeadsQuota <= 0) {
@@ -369,6 +402,22 @@ export async function POST(req: Request) {
             },
             stepRes.newLeads
           );
+          if (activeTrial?.isActive && activeTrial.entitlementId && activeTrial.windowNumber) {
+            await consumeFree48hFeatureQuota(
+              activeTrial.entitlementId,
+              activeTrial.windowNumber,
+              "google_maps",
+              stepRes.newLeads.length
+            );
+            const sqlT = getNeonSql();
+            if (sqlT) {
+              await sqlT.query(
+                `INSERT INTO free_48h_usage_logs (entitlement_id, user_id, workspace_id, window_number, source_feature, leads_generated, keyword, provider_used)
+                 VALUES ($1,$2,$3,$4,'google_maps',$5,$6,'google_maps_job')`,
+                [activeTrial.entitlementId, userId, workspaceId, activeTrial.windowNumber, stepRes.newLeads.length, jobRow.keyword]
+              ).catch(() => {});
+            }
+          }
         } catch (dbErr) {
           console.error("[Maps Job Step] Persist error:", dbErr);
         }

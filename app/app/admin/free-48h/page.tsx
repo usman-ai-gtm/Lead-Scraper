@@ -67,10 +67,10 @@ export default function Free48hAdminPage() {
       <div>
         <h1 className="text-2xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
           <Sparkles className="h-6 w-6 text-amber-500" />
-          48 Hours Per Day 10 Lead — Owner Management
+          48-Hour Free Trial Management (30 Leads Total)
         </h1>
         <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-          Configure Gemini Lead Research Provider and grant 48-hour (10 leads/24h, max 20) entitlements to selected clients.
+          Unlocks selected accounts cleanly for 48 hours with separate Day 1 (5 Maps + 5 Find = 10) and Day 2 (10 Maps + 10 Find = 20) quotas, auto-locking automatically upon expiry.
         </p>
       </div>
 
@@ -154,21 +154,37 @@ export default function Free48hAdminPage() {
                 <th className="py-2 pr-3">Client</th>
                 <th className="py-2 pr-3">Activated</th>
                 <th className="py-2 pr-3">Expires</th>
-                <th className="py-2 pr-3">Window 1</th>
-                <th className="py-2 pr-3">Window 2</th>
+                <th className="py-2 pr-3">Day 1 (Maps / Find)</th>
+                <th className="py-2 pr-3">Day 2 (Maps / Find)</th>
+                <th className="py-2 pr-3">Total Used</th>
                 <th className="py-2 pr-3">Status</th>
                 <th className="py-2 pr-3">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-              {entitlements.map((e) => (
+              {entitlements.map((e) => {
+                const expired = new Date(e.expires_at).getTime() <= Date.now();
+                const d1M = Number(e.day1_maps_used || 0);
+                const d1F = Number(e.day1_find_used || 0);
+                const d2M = Number(e.day2_maps_used || 0);
+                const d2F = Number(e.day2_find_used || 0);
+                return (
                 <tr key={e.id}>
                   <td className="py-2 pr-3">{e.full_name || e.email || `User #${e.user_id}`}</td>
                   <td className="py-2 pr-3">{new Date(e.activated_at).toLocaleString()}</td>
                   <td className="py-2 pr-3">{new Date(e.expires_at).toLocaleString()}</td>
-                  <td className="py-2 pr-3">{e.window1_used}/10</td>
-                  <td className="py-2 pr-3">{e.window2_used}/10</td>
-                  <td className="py-2 pr-3">{e.is_active ? "Active" : "Inactive"}</td>
+                  <td className="py-2 pr-3 font-mono">Maps {d1M}/5 · Find {d1F}/5</td>
+                  <td className="py-2 pr-3 font-mono">Maps {d2M}/10 · Find {d2F}/10</td>
+                  <td className="py-2 pr-3 font-bold">{d1M + d1F + d2M + d2F}/30</td>
+                  <td className="py-2 pr-3">
+                    {expired ? (
+                      <span className="text-rose-400 font-semibold">Expired (Locked)</span>
+                    ) : e.is_active ? (
+                      <span className="text-emerald-400 font-semibold">Active</span>
+                    ) : (
+                      <span className="text-slate-400">Disabled</span>
+                    )}
+                  </td>
                   <td className="py-2 pr-3 flex gap-2">
                     <button
                       onClick={() => void postAction({ action: "extend_entitlement", entitlement_id: e.id })}
@@ -186,7 +202,8 @@ export default function Free48hAdminPage() {
                     )}
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>

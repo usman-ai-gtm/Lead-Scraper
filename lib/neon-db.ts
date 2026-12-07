@@ -8,6 +8,7 @@ import {
   BASIC_FEATURES,
   ALL_FEATURES_ENABLED,
   BASIC_DAILY_EMAIL_LIMIT,
+  ANNUAL_GMAIL_DAILY_SAFE_CAP,
   LIFETIME_GMAIL_DAILY_SAFE_CAP,
   MAX_GMAIL_DAILY_SAFE_CAP,
   DurationUnit,
@@ -1368,7 +1369,7 @@ export function computeAuthoritativeUserStatus(user: {
 }): {
   status: "ACTIVE" | "LOCKED" | "SUSPENDED" | "REVOKED" | "EXPIRED" | "PREVIEW_ONLY";
   isLocked: boolean;
-  plan: "BASIC" | "LIFETIME" | "CUSTOM" | "FREE_PREVIEW";
+  plan: "BASIC" | "ANNUAL" | "LIFETIME" | "CUSTOM" | "FREE_PREVIEW";
   plan_type: string;
   plan_label: string;
   google_maps_enabled: boolean;
@@ -1399,18 +1400,20 @@ export function computeAuthoritativeUserStatus(user: {
   }
 
   const statusUpper = String(user.status || "LOCKED").toUpperCase();
-  const mappedPlan: "BASIC" | "LIFETIME" | "CUSTOM" | "FREE_PREVIEW" =
+  const mappedPlan: "BASIC" | "ANNUAL" | "LIFETIME" | "CUSTOM" | "FREE_PREVIEW" =
     ent.planType === "CUSTOM"
       ? "CUSTOM"
+      : ent.planType === "ANNUAL"
+      ? "ANNUAL"
       : ent.planType === "LIFETIME"
       ? "LIFETIME"
       : ent.planType === "FREE_PREVIEW"
       ? "FREE_PREVIEW"
       : "BASIC";
 
-  if (ent.planType === "FREE_PREVIEW" || statusUpper === "PREVIEW_ONLY") {
+  if (ent.planType === "FREE_PREVIEW" && (statusUpper === "PREVIEW_ONLY" || ent.isLocked)) {
     return {
-      status: "PREVIEW_ONLY",
+      status: ent.isExpired ? "EXPIRED" : "PREVIEW_ONLY",
       isLocked: true,
       plan: "FREE_PREVIEW",
       plan_type: "FREE_PREVIEW",
@@ -1418,9 +1421,9 @@ export function computeAuthoritativeUserStatus(user: {
       google_maps_enabled: false,
       daily_email_limit: 0,
       features: ent.features,
-      isExpired: false,
-      daysRemaining: "Free Preview",
-      remainingDetailed: "Free Preview Mode",
+      isExpired: ent.isExpired,
+      daysRemaining: ent.isExpired ? 0 : "Free Preview",
+      remainingDetailed: ent.isExpired ? "48-Hour Trial Expired" : "Free Preview Mode",
       remainingMs: 0,
     };
   }
@@ -1607,8 +1610,10 @@ export async function getNeonClients() {
         computed.plan === "CUSTOM"
           ? computed.plan_label ||
             `CUSTOM (${formatDurationLabel(c.custom_duration_value, c.custom_duration_unit)})`
+          : computed.plan === "ANNUAL"
+          ? "ANNUAL ($100/Yr)"
           : computed.plan === "LIFETIME"
-          ? "LIFETIME ($100)"
+          ? "LIFETIME (Legacy)"
           : computed.plan === "FREE_PREVIEW"
           ? "FREE PREVIEW"
           : "BASIC ($25/30 Days)";
@@ -1647,7 +1652,7 @@ export async function createPaidClientAccount(data: {
   customerName?: string;
   username: string;
   passwordHash: string;
-  plan: "BASIC" | "LIFETIME" | "CUSTOM";
+  plan: "BASIC" | "ANNUAL" | "LIFETIME" | "CUSTOM";
   clientNotes?: string;
   durationValue?: number | null;
   durationUnit?: DurationUnit;
@@ -1723,13 +1728,23 @@ export async function createPaidClientAccount(data: {
   let customPriceUsd: number | null = data.customPriceUsd ?? null;
   let suggestedPriceUsd: number | null = data.suggestedPriceUsd ?? null;
 
-  if (planType === "LIFETIME") {
+  if (planType === "ANNUAL") {
+    durationVal = 1;
+    durationUnit = "years";
+    subscriptionExpiresAt = new Date(nowDate.getTime() + 365 * 86_400_000).toISOString();
+    googleMapsEnabled = true;
+    dailyEmailLimit = ANNUAL_GMAIL_DAILY_SAFE_CAP;
+    featuresObj = { ...ALL_FEATURES_ENABLED };
+    planLabel = planLabel || "Annual Pro ($100 / Year)";
+    customPriceUsd = customPriceUsd ?? 100;
+    suggestedPriceUsd = suggestedPriceUsd ?? 100;
+  } else if (planType === "LIFETIME") {
     durationUnit = "lifetime";
     subscriptionExpiresAt = null;
     googleMapsEnabled = true;
     dailyEmailLimit = LIFETIME_GMAIL_DAILY_SAFE_CAP;
     featuresObj = { ...ALL_FEATURES_ENABLED };
-    planLabel = planLabel || "Lifetime Plan ($100 One-Time)";
+    planLabel = planLabel || "Legacy Lifetime Plan";
     customPriceUsd = customPriceUsd ?? 100;
     suggestedPriceUsd = suggestedPriceUsd ?? 100;
   } else if (planType === "BASIC") {
@@ -2448,7 +2463,7 @@ export async function getNeonClientFullProfile(clientId: number) {
         must_change_password: Boolean(u.must_change_password),
         plan: ent.planType,
         plan_label: ent.planLabel,
-        custom_price_usd: u.custom_price_usd != null ? Number(u.custom_price_usd) : (ent.planType === "LIFETIME" ? 100 : ent.planType === "BASIC" ? 25 : null),
+        custom_price_usd: u.custom_price_usd != null ? Number(u.custom_price_usd) : (ent.planType === "ANNUAL" || ent.planType === "LIFETIME" ? 100 : ent.planType === "BASIC" ? 25 : null),
         suggested_price_usd: u.suggested_price_usd != null ? Number(u.suggested_price_usd) : null,
         custom_duration_value: u.custom_duration_value,
         custom_duration_unit: u.custom_duration_unit,

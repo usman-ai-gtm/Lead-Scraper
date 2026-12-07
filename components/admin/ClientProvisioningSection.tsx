@@ -215,7 +215,7 @@ export function ClientProvisioningSection() {
     username: generateRandomUsername(),
     password: generateStrongPassword(),
     showPassword: true,
-    plan: "BASIC" as "BASIC" | "LIFETIME" | "CUSTOM",
+    plan: "BASIC" as "BASIC" | "ANNUAL" | "CUSTOM",
     agreedCurrency: "USD",
     agreedAmount: "",
     clientNotes: "",
@@ -407,6 +407,7 @@ export function ClientProvisioningSection() {
   const lockedPaid = clients.filter((c) => c.status === "LOCKED" || c.status === "SUSPENDED").length;
   const expiredPaid = clients.filter((c) => c.status === "EXPIRED").length;
   const lifetimePaid = clients.filter((c) => String(c.raw_plan || c.plan_type || "").toUpperCase() === "LIFETIME").length;
+  const annualPaid = clients.filter((c) => String(c.raw_plan || c.plan_type || "").toUpperCase() === "ANNUAL").length;
   const basicPaid = clients.filter((c) => String(c.raw_plan || c.plan_type || "").toUpperCase() === "BASIC").length;
   const customPaid = clients.filter((c) => String(c.raw_plan || c.plan_type || "").toUpperCase() === "CUSTOM").length;
   const totalPreview = previewClients.length;
@@ -793,7 +794,7 @@ export function ClientProvisioningSection() {
       const verified = await verifyClientMutationInDb(clientId, (fresh) => {
         if (action === "LOCK") return fresh.status === "LOCKED";
         if (action === "ACTIVATE_BASIC") return fresh.plan_type === "BASIC" && fresh.google_maps_enabled === false && fresh.status === "ACTIVE";
-        if (action === "ACTIVATE_LIFETIME") return fresh.plan_type === "LIFETIME" && fresh.google_maps_enabled === true && fresh.subscription_expires_at == null && fresh.status === "ACTIVE";
+        if (action === "ACTIVATE_ANNUAL" || action === "ACTIVATE_LIFETIME") return (fresh.plan_type === "ANNUAL" || fresh.plan_type === "LIFETIME") && fresh.google_maps_enabled === true && fresh.status === "ACTIVE";
         if (action === "UNLOCK") return res.restored_access === false ? fresh.status === "EXPIRED" : fresh.status === "ACTIVE";
         return true;
       });
@@ -1027,11 +1028,11 @@ export function ClientProvisioningSection() {
                   </div>
                 </div>
 
-                {/* Option 2: Lifetime */}
+                {/* Option 2: Annual Pro */}
                 <div
-                  onClick={() => setCreateForm({ ...createForm, plan: "LIFETIME" })}
+                  onClick={() => setCreateForm({ ...createForm, plan: "ANNUAL" })}
                   className={`p-3.5 rounded-xl border cursor-pointer transition-all flex items-start gap-3 ${
-                    createForm.plan === "LIFETIME"
+                    createForm.plan === "ANNUAL"
                       ? "border-amber-500 bg-amber-500/10 shadow-glow-sm"
                       : "border-white/10 bg-white/[0.02] hover:bg-white/[0.04]"
                   }`}
@@ -1039,19 +1040,19 @@ export function ClientProvisioningSection() {
                   <input
                     type="radio"
                     name="plan"
-                    checked={createForm.plan === "LIFETIME"}
-                    onChange={() => setCreateForm({ ...createForm, plan: "LIFETIME" })}
+                    checked={createForm.plan === "ANNUAL"}
+                    onChange={() => setCreateForm({ ...createForm, plan: "ANNUAL" })}
                     className="mt-0.5 text-amber-500 focus:ring-amber-400"
                   />
                   <div className="space-y-0.5">
                     <div className="text-xs font-bold text-white flex items-center gap-2 flex-wrap">
-                      <span className="text-amber-300">LIFETIME — $100</span>
+                      <span className="text-amber-300">ANNUAL PRO — $100 / YR</span>
                       <span className="text-[10px] font-mono text-amber-400 bg-amber-500/20 px-1.5 rounded font-bold">
                         Maps Included
                       </span>
                     </div>
                     <p className="text-[11px] text-slate-400">
-                      Permanent access, Google Maps + AI Research unlocked, Gmail cap 500/day.
+                      1-year (12 months) access, Google Maps + AI Research unlocked, Gmail cap 500/day.
                     </p>
                   </div>
                 </div>
@@ -1121,7 +1122,7 @@ export function ClientProvisioningSection() {
                   value={createForm.agreedAmount}
                   onChange={(e) => setCreateForm({ ...createForm, agreedAmount: e.target.value })}
                   placeholder={
-                    createForm.plan === "LIFETIME"
+                    createForm.plan === "ANNUAL"
                       ? "Default: 100 USD"
                       : createForm.plan === "CUSTOM"
                       ? `Default: ${finalCustomPriceUsd} USD`
@@ -1438,9 +1439,9 @@ export function ClientProvisioningSection() {
           <div className="text-[9px] text-blue-500/80">30-day term</div>
         </div>
         <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/20">
-          <div className="text-[10px] uppercase font-semibold text-amber-300">Lifetime ($100)</div>
-          <div className="text-lg font-extrabold text-amber-300 font-mono">{lifetimePaid}</div>
-          <div className="text-[9px] text-amber-400/80">Permanent + Maps</div>
+          <div className="text-[10px] uppercase font-semibold text-amber-300">Annual ($100/Yr)</div>
+          <div className="text-lg font-extrabold text-amber-300 font-mono">{annualPaid}</div>
+          <div className="text-[9px] text-amber-400/80">1-Year Pro + Maps ({lifetimePaid} legacy)</div>
         </div>
         <div className="p-3 rounded-xl bg-purple-500/10 border border-purple-500/20">
           <div className="text-[10px] uppercase font-semibold text-purple-300">Custom Plans</div>
@@ -1526,7 +1527,7 @@ export function ClientProvisioningSection() {
               </p>
             </div>
             <span className="text-[11px] text-slate-400 font-mono">
-              Basic: $25 / 30 Days • Lifetime: $100
+              Basic: $25 / 30 Days • Annual Pro: $100 / Year
             </span>
           </div>
 
@@ -1645,8 +1646,10 @@ export function ClientProvisioningSection() {
                             >
                               {isCustom
                                 ? c.plan_label || "Custom Plan"
+                                : String(c.raw_plan || c.plan_type || "").toUpperCase() === "ANNUAL"
+                                ? "Annual ($100/Yr)"
                                 : isLifetime
-                                ? "Lifetime ($100)"
+                                ? "Lifetime (Legacy)"
                                 : "Basic ($25/30d)"}
                             </span>
                             <div className="flex items-center gap-1 flex-wrap text-[9px] font-mono">
@@ -1752,14 +1755,14 @@ export function ClientProvisioningSection() {
                                 $25 Basic
                               </button>
 
-                              {/* Upgrade to Lifetime ($100) */}
+                              {/* Upgrade to Annual Pro ($100 / Year) */}
                               <button
-                                onClick={() => handleSubscriptionAction(c.id, "ACTIVATE_LIFETIME")}
+                                onClick={() => handleSubscriptionAction(c.id, "ACTIVATE_ANNUAL")}
                                 disabled={actionLoadingId === c.id}
                                 className="px-2 py-1 text-[10px] font-bold text-black bg-gradient-to-r from-amber-400 to-yellow-500 hover:from-amber-300 hover:to-yellow-400 rounded shadow-sm disabled:opacity-40 cursor-pointer"
-                                title="Upgrade to Lifetime Plan ($100 Permanent Access)"
+                                title="Upgrade / Renew Annual Pro Plan ($100 / 1 Year)"
                               >
-                                $100 Lifetime
+                                $100/Yr Pro
                               </button>
 
                               {/* Custom Plan Configurator */}
@@ -2048,7 +2051,7 @@ export function ClientProvisioningSection() {
                             ? "text-amber-300 bg-amber-500/10 border-amber-500/20"
                             : "text-blue-400 bg-blue-500/10 border-blue-500/20"
                         }`}>
-                          {iq.plan === "LIFETIME" ? "$100 Lifetime" : "$25 Basic"}
+                          {iq.plan === "ANNUAL" || iq.plan === "LIFETIME" ? "$100/Yr Pro" : "$25 Basic"}
                         </span>
                       </td>
                       <td className="py-3 px-3 text-slate-400">

@@ -21,6 +21,12 @@ export const ENRICHMENT_EXPORT_HEADERS = [
   "Phone Source URL",
   "Extraction Status",
   "Extraction Date",
+  "Negative Review Summary",
+  "Review Confidence",
+  "Opportunity Analysis",
+  "Personalized Subject",
+  "Personalized Email Body",
+  "Review Source URL",
 ] as const;
 
 function formatUtcOrPktDate(raw?: string | null): string {
@@ -66,6 +72,12 @@ export function mapEnrichmentItemToRowArray(item: any): any[] {
   const phoneSrc = safeUrlCell(item.phone_source_url);
   const extStatus = String(item.extraction_status || item.job_status || "").trim();
   const extDate = formatUtcOrPktDate(item.extracted_at || item.updated_at);
+  const revSummary = String(item.review_summary || "").trim();
+  const revConf = String(item.review_confidence || "Unavailable").trim();
+  const oppAnalysis = String(item.opportunity_analysis || "").trim();
+  const emailSubj = String(item.personalized_subject || "").trim();
+  const emailBody = String(item.personalized_body || "").trim();
+  const revSrc = safeUrlCell(item.review_source_url);
 
   return [
     sanitizeSpreadsheetCell(bName),
@@ -86,6 +98,12 @@ export function mapEnrichmentItemToRowArray(item: any): any[] {
     phoneSrc,
     sanitizeSpreadsheetCell(extStatus),
     sanitizeSpreadsheetCell(extDate),
+    sanitizeSpreadsheetCell(revSummary),
+    sanitizeSpreadsheetCell(revConf),
+    sanitizeSpreadsheetCell(oppAnalysis),
+    sanitizeSpreadsheetCell(emailSubj),
+    sanitizeSpreadsheetCell(emailBody),
+    revSrc,
   ];
 }
 
@@ -124,21 +142,28 @@ export function buildEnrichmentExportWorkbook(
     { wch: 42 }, // Phone Source URL
     { wch: 24 }, // Extraction Status
     { wch: 20 }, // Extraction Date
+    { wch: 44 }, // Negative Review Summary
+    { wch: 16 }, // Review Confidence
+    { wch: 48 }, // Opportunity Analysis
+    { wch: 40 }, // Personalized Subject
+    { wch: 62 }, // Personalized Email Body
+    { wch: 44 }, // Review Source URL
   ];
 
-  // Freeze header row and enable AutoFilter across 18 columns
+  // Freeze header row and enable AutoFilter across 24 columns
   ws["!views"] = [{ state: "frozen", ySplit: 1 }];
-  ws["!autofilter"] = { ref: `A1:R${Math.max(1, aoa.length)}` };
+  ws["!autofilter"] = { ref: `A1:X${Math.max(1, aoa.length)}` };
 
   // Attach genuine Excel clickable hyperlinks on URL columns:
   // F (col 5): Website, G (col 6): Contact Page URL, M (col 12): Google Maps URL,
-  // O (col 14): Email Source URL, P (col 15): Phone Source URL
+  // O (col 14): Email Source URL, P (col 15): Phone Source URL, X (col 23): Review Source URL
   const hyperlinkCols: Array<[number, string]> = [
     [5, "F"],
     [6, "G"],
     [12, "M"],
     [14, "O"],
     [15, "P"],
+    [23, "X"],
   ];
   for (let rowIdx = 1; rowIdx < aoa.length; rowIdx++) {
     const excelRow = rowIdx + 1;

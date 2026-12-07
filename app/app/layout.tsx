@@ -12,7 +12,7 @@ import {
   Shield, Users2, SlidersHorizontal, Activity, LogOut,
   Menu, X, Sparkles, Bell, CheckCircle2, Mail, Send,
   Briefcase, History, CreditCard, Receipt, MessageCircle, AlertCircle, MapPin, RefreshCw, StopCircle,
-  BarChart3, FileSignature, Layers, Lock, Building2
+  BarChart3, FileSignature, Layers, Lock, Building2, Split
 } from "lucide-react";
 
 interface NavItem {
@@ -185,6 +185,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   const ownerResearchNav: NavItem[] = isTrueMasterOwner
     ? [
       { name: "Business Contact Enrichment Studio", href: "/app/admin/business-enrichment", icon: Building2 },
+      { name: "Lead Distribution Studio", href: "/app/admin/lead-distribution", icon: Split },
       { name: "Google Maps Research Studio", href: "/app/admin/maps-research", icon: MapPin },
       { name: "Live Research Studio", href: "/app/owner-research", icon: Lock },
     ]
@@ -529,23 +530,45 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
             </div>
           </header>
 
+          {/* ACTIVE 48-HOUR FREE TRIAL PROGRESS BANNER */}
+          {!isLocked && (user as any)?.trial_48h?.isActive && (
+            <div className="bg-gradient-to-r from-sky-500/15 via-indigo-500/15 to-emerald-500/15 border-b border-sky-500/30 px-4 py-2.5 sm:px-6 flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div className="flex flex-wrap items-center gap-2.5 text-sky-200">
+                <Sparkles className="h-4 w-4 text-sky-400 shrink-0" />
+                <span>
+                  <strong>48-Hour Trial Active (Day {(user as any).trial_48h.windowNumber}/2):</strong>{" "}
+                  Maps {(user as any).trial_48h.windowNumber === 1 ? `${(user as any).trial_48h.day1MapsUsed}/5` : `${(user as any).trial_48h.day2MapsUsed}/10`} ·{" "}
+                  Find Leads {(user as any).trial_48h.windowNumber === 1 ? `${(user as any).trial_48h.day1FindUsed}/5` : `${(user as any).trial_48h.day2FindUsed}/10`} ·{" "}
+                  {(user as any).trial_48h.totalRemaining}/30 leads total remaining · Expires{" "}
+                  {new Date((user as any).trial_48h.expiresAt).toLocaleString()}
+                </span>
+              </div>
+              <Link
+                href="/app/subscription"
+                className="px-3 py-1 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-bold text-[11px] shrink-0"
+              >
+                Upgrade Plan
+              </Link>
+            </div>
+          )}
+
           {/* LOCKED ACCOUNT / PREVIEW MODE BANNER */}
           {isLocked && (
             <div className="bg-gradient-to-r from-amber-500/20 via-orange-500/20 to-amber-500/20 border-b border-amber-500/40 px-4 py-3 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
               <div className="flex items-center gap-2.5 text-amber-200">
                 <span className="text-base">🔒</span>
                 <span>
-                  {((user as any)?.account_type === "FREE_PREVIEW" || user?.status === "PREVIEW_ONLY") ? (
-                    <strong>FREE PREVIEW ACCOUNT — Explore the software before purchasing. Contact the Owner to get your fully activated account.</strong>
-                  ) : user?.status === "EXPIRED" ? (
-                    <strong>Your subscription has expired. Please renew to continue.</strong>
+                  {((user as any)?.account_type === "FREE_PREVIEW" || user?.status === "PREVIEW_ONLY") && !(user as any)?.trial_48h?.isExpired ? (
+                    <strong>FREE PREVIEW ACCOUNT — Explore the software before purchasing. Contact the Owner to unlock your 48-hour trial or full subscription.</strong>
+                  ) : user?.status === "EXPIRED" || (user as any)?.trial_48h?.isExpired ? (
+                    <strong>Your subscription / 48-hour trial has expired. Upgrade or contact the Owner to continue (your history remains preserved).</strong>
                   ) : (
-                    <strong>Your account is currently locked. Please contact the Owner for activation. Plans: $25/month Basic (30 Days) or $100 Lifetime Access.</strong>
+                    <strong>Your account is currently locked. Please contact the Owner for activation. Plans: $25/month Basic (30 Days) or $100/Year Annual Pro.</strong>
                   )}
                 </span>
               </div>
               <a
-                href={`https://wa.me/923174383702?text=Hello%20Usman%2C%20I%20want%20to%20activate%20my%20account%20(%2425%20Basic%20or%20%24100%20Lifetime)%20for%20user:%20${encodeURIComponent((user as any)?.username || user?.email || "")}`}
+                href={`https://wa.me/923174383702?text=Hello%20Usman%2C%20I%20want%20to%20activate%20my%20account%20(%2425%20Basic%20or%20%24100%2FYear%20Annual)%20for%20user:%20${encodeURIComponent((user as any)?.username || user?.email || "")}`}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-md transition-all shrink-0 cursor-pointer"

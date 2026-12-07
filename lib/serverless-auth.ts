@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import { getNeonSql, isNeonConfigured, computeAuthoritativeUserStatus } from "@/lib/neon-db";
-import { resolveUserEntitlements, FeatureKey, ResolvedEntitlements } from "@/lib/entitlements";
+import { resolveUserEntitlements, FeatureKey, ResolvedEntitlements, TRIAL_48H_FEATURES } from "@/lib/entitlements";
+import { getClientFree48hStatus, Free48hStatus } from "@/lib/free-48h";
 
 function getJwtSecret(): string {
   const configured = (process.env.SECRET_KEY || process.env.JWT_SECRET || "").trim();
@@ -919,6 +920,7 @@ export async function verifyClientActiveSubscription(
   message?: string;
   userRecord?: any;
   entitlements?: ResolvedEntitlements;
+  trialStatus?: Free48hStatus;
 }> {
   if (!user) {
     return {
@@ -998,7 +1000,55 @@ export async function verifyClientActiveSubscription(
         }
 
         const authoritative = computeAuthoritativeUserStatus(u);
-        const entitlements = resolveUserEntitlements(u);
+        let entitlements = resolveUserEntitlements(u);
+        let trialStatus: Free48hStatus | undefined;
+
+        const isTrialCandidate =
+          entitlements.planType === "FREE_PREVIEW" ||
+          String(u.account_type || "").toUpperCase() === "FREE_PREVIEW" ||
+          String(u.status || "").toUpperCase() === "PREVIEW_ONLY";
+
+        if (isTrialCandidate) {
+          trialStatus = await getClientFree48hStatus(u.id).catch(() => undefined);
+          if (trialStatus?.isActive) {
+            const trialEnt = resolveUserEntitlements({
+              ...u,
+              status: "ACTIVE",
+              plan: "FREE_PREVIEW",
+              plan_type: "FREE_PREVIEW",
+              subscription_expires_at: trialStatus.expiresAt,
+            });
+            if (requiredFeature) {
+              const allowedInTrial = Boolean(TRIAL_48H_FEATURES[requiredFeature]);
+              if (!allowedInTrial) {
+                return {
+                  allowed: false,
+                  statusCode: 403,
+                  message: `The feature "${requiredFeature.replace(/_/g, " ")}" is not included in your 48-Hour Free Trial (30 leads max across Day 1 & Day 2). Upgrade to Basic ($25/mo) or Annual Pro ($100/year) to unlock it.`,
+                  userRecord: { ...u, status: "ACTIVE", plan: "FREE_PREVIEW" },
+                  entitlements: trialEnt,
+                  trialStatus,
+                };
+              }
+            }
+            return {
+              allowed: true,
+              userRecord: { ...u, status: "ACTIVE", plan: "FREE_PREVIEW", google_maps_enabled: true },
+              entitlements: trialEnt,
+              trialStatus,
+            };
+          }
+          if (trialStatus?.isExpired) {
+            return {
+              allowed: false,
+              statusCode: 403,
+              message: "Your 48-hour Free Trial has expired and your account is now locked. Your saved trial history remains preserved. Contact the Owner (+923174383702) or upgrade to continue.",
+              userRecord: { ...u, status: "EXPIRED", plan: "FREE_PREVIEW" },
+              entitlements: resolveUserEntitlements({ ...u, status: "EXPIRED" }),
+              trialStatus,
+            };
+          }
+        }
 
         if (authoritative.isLocked) {
           if (
@@ -1009,7 +1059,7 @@ export async function verifyClientActiveSubscription(
             return {
               allowed: false,
               statusCode: 403,
-              message: "FREE PREVIEW ACCOUNT — Explore the software before purchasing. Contact the Owner to get your fully activated account.",
+              message: "FREE PREVIEW ACCOUNT — Explore the software before purchasing. Ask the Owner for a 48-Hour Free Trial or activate your account.",
               userRecord: { ...u, status: "PREVIEW_ONLY", plan: "FREE_PREVIEW" },
               entitlements,
             };
@@ -1052,7 +1102,7 @@ export async function verifyClientActiveSubscription(
               allowed: false,
               statusCode: 403,
               message: isGoogleMapsReq
-                ? `Google Maps Lead Generator is not included in your current ${entitlements.planLabel}. Upgrade to Lifetime ($100) or ask the Owner to enable Google Maps on a Custom Plan.`
+                ? `Google Maps Lead Generator is not included in your current ${entitlements.planLabel}. Upgrade to the Annual Pro Plan ($100 / Year) or ask the Owner to enable Google Maps on a Custom Plan.`
                 : `The feature "${requiredFeature.replace(/_/g, " ")}" is not enabled on your current ${entitlements.planLabel}.`,
               userRecord: { ...u, status: authoritative.status, plan: authoritative.plan },
               entitlements,

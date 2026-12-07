@@ -48,7 +48,7 @@ export async function POST(req: Request) {
       );
     }
 
-    const validPlan = plan === "LIFETIME" ? "LIFETIME" : "BASIC";
+    const validPlan = plan === "ANNUAL" || plan === "LIFETIME" ? "ANNUAL" : "BASIC";
 
     const result = await sql`
       INSERT INTO subscription_inquiries (customer_name, contact_info, email, plan, message, status, created_at, updated_at)

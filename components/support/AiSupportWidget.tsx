@@ -22,7 +22,7 @@ export function AiSupportWidget() {
     {
       id: "welcome",
       sender: "assistant",
-      text: "👋 Hi! I am the **USMAN AI Growth Assistant**.\n\nAsk me anything about discovering B2B leads, connecting Gmail, or activating your subscription ($25 Basic or $100 Lifetime)!",
+      text: "👋 Hi! I am the **USMAN AI Growth Assistant**.\n\nAsk me anything about discovering B2B leads, connecting Gmail, or activating your subscription ($25 Basic or $100/Yr Annual Pro)!",
       time: "Just now",
       actions: [
         { label: "Pricing ($25 vs $100)", url: "/pricing" },
@@ -35,7 +35,7 @@ export function AiSupportWidget() {
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   const starterChips = [
-    "💰 Basic ($25) vs Lifetime ($100)",
+    "💰 Basic ($25) vs Annual Pro ($100/Yr)",
     "🔒 How to activate account?",
     "✉️ Connecting Gmail OAuth",
     "🔍 How search works",
@@ -56,7 +56,7 @@ export function AiSupportWidget() {
       {
         id: "welcome",
         sender: "assistant",
-        text: "👋 Hi! I am the **USMAN AI Growth Assistant**.\n\nAsk me anything about discovering B2B leads, Google Maps scraping, connecting Gmail, or activating your subscription ($25 Basic or $100 Lifetime)!",
+        text: "👋 Hi! I am the **USMAN AI Growth Assistant**.\n\nAsk me anything about discovering B2B leads, Google Maps scraping, connecting Gmail, or activating your subscription ($25 Basic or $100/Yr Annual Pro)!",
         time: "Just now",
         actions: [
           { label: "Pricing ($25 vs $100)", url: "/pricing" },

@@ -29,10 +29,10 @@ GENUINE PLATFORM INFORMATION:
    A B2B lead generation and 1-to-1 cold outreach SaaS built for sales teams, agencies, and founders.
    Core features include:
    - High-Speed B2B Lead Search Engine: Discovers public commercial emails, phone numbers, and domains across supported global markets with DNS MX & syntax checking.
-   - Google Maps Business Lead Generator (Lifetime & Maps-enabled plans): Discovers local business listings, crawls websites for public emails, and supports flexible filtering (Email Only, Phone Only, Both, Either).
+   - Google Maps Business Lead Generator (Annual Pro $100/Yr & Maps-enabled plans): Discovers local business listings, crawls websites for public emails, and supports flexible filtering (Email Only, Phone Only, Both, Either).
    - Direct Gmail Integration: Authenticated via Google OAuth 2.0 (minimal gmail.send scope) to send 1-to-1 cold outreach directly from your Gmail account.
    - Intelligent Email Assistant: Creates natural, concise, profile-aware B2B outreach drafts.
-   - AI Lead Research Agent (Lifetime & AI Research enabled plans): Generates practical company summaries and tailored outreach proposals.
+   - AI Lead Research Agent (Annual Pro $100/Yr & AI Research enabled plans): Generates practical company summaries and tailored outreach proposals.
    - Multi-Format Exports: Download workspace leads in XLSX, Executive PDF, CSV, and JSON.
 
 2. PRICING & SUBSCRIPTION PLANS (TRUTHFUL LIMITS):
@@ -41,8 +41,8 @@ GENUINE PLATFORM INFORMATION:
      • Personal Gmail outreach integration: up to 10 cold emails per UTC day.
      • Standard AI email generator & XLSX/PDF/CSV/JSON exports.
      • 30 days active access. Auto-locks at exact expiry until renewed.
-   - Lifetime Plan: $100 One-Time (Permanent Access)
-     • Permanent access — zero monthly renewal fees!
+   - Annual Pro Plan: $100 / Year (12 Months)
+     • Full 1-year (12-month) access with manual renewal upon expiry.
      • EXCLUSIVE: Google Maps Business Lead Generator.
      • EXCLUSIVE: AI Lead Research Agent.
      • Up to 500 cold emails per UTC day across connected Gmail accounts (Google fair-use cap).
@@ -51,9 +51,9 @@ GENUINE PLATFORM INFORMATION:
 
 3. HOW TO PURCHASE & ACTIVATE ACCOUNT:
    - Step 1: Sign in with Google on https://lead-scraper-mxs5.vercel.app/login.
-   - Step 2: New accounts start in LOCKED status for safety.
+   - Step 2: New accounts start in LOCKED / Preview status for safety (48-hour Free Trial unlocks after approval).
    - Step 3: Message the Founder directly on WhatsApp at +923174383702 (https://wa.me/923174383702).
-   - Step 4: Pay via Bank Transfer / EasyPaisa / JazzCash / Crypto / Card ($25 for Basic or $100 for Lifetime).
+   - Step 4: Pay via Bank Transfer / EasyPaisa / JazzCash / Crypto / Card ($25 for Basic or $100/Year for Annual Pro).
    - Step 5: The Founder instantly activates the account and all features unlock immediately!
 
 4. CONTACT & WHATSAPP SUPPORT:
@@ -88,7 +88,7 @@ function getFallbackReply(message: string): { reply: string; suggested_actions: 
 
   if (lang === "urdu") {
     return {
-      reply: `**عثمان اے آئی جی ٹی ایم (USMAN AI GTM) میں خوش آمدید!**\n\n• **بیسک پلان ($25 / 30 دن)**: ویب لیڈ سرچ، روزانہ 10 کولڈ ای میلز (جی میل OAuth)، اور XLSX/PDF/CSV/JSON ایکسپورٹس۔\n• **لائف ٹائم پلان ($100 ایک بار)**: مستقل رسائی، گوگل میپس بزنس لیڈ جنریٹر، اے آئی لیڈ ریسرچ ایجنٹ، اور روزانہ 500 تک کولڈ ای میلز۔\n\nاکاؤنٹ ایکٹیویٹ کروانے کے لیے واٹس ایپ پر رابطہ کریں: **+923174383702**`,
+      reply: `**عثمان اے آئی جی ٹی ایم (USMAN AI GTM) میں خوش آمدید!**\n\n• **بیسک پلان ($25 / 30 دن)**: ویب لیڈ سرچ، روزانہ 10 کولڈ ای میلز (جی میل OAuth)، اور XLSX/PDF/CSV/JSON ایکسپورٹس۔\n• **اینوئل پرو پلان ($100 / سال)**: مکمل ایک سال (12 ماہ) رسائی، گوگل میپس بزنس لیڈ جنریٹر، اے آئی لیڈ ریسرچ ایجنٹ، اور روزانہ 500 تک کولڈ ای میلز۔\n\nاکاؤنٹ ایکٹیویٹ کروانے کے لیے واٹس ایپ پر رابطہ کریں: **+923174383702**`,
       suggested_actions: [
         { label: "واٹس ایپ پر رابطہ کریں (+923174383702)", url: "https://wa.me/923174383702?text=%D8%B9%D8%AB%D9%85%D8%A7%D9%86%20%D8%A8%DA%BE%D8%A7%D8%A6%DB%8C%20%D8%A7%DA%A9%D8%A7%D8%A4%D9%86%D8%B7%20%D8%A7%DB%8C%DA%A9%D9%B9%DB%8C%D9%88%DB%8C%D9%B9%20%DA%A9%D8%B1%D9%88%D8%A7%D9%86%D8%A7%20%DB%81%DB%8C" },
         { label: "پلانز دیکھیں", url: "/pricing" },
@@ -98,7 +98,7 @@ function getFallbackReply(message: string): { reply: string; suggested_actions: 
 
   if (lang === "roman_urdu") {
     return {
-      reply: `**USMAN AI GTM Plans & Activation:**\n\n• **Basic Plan ($25 / 30 Din)**: Web lead search, DNS MX email checking, XLSX/PDF/CSV/JSON exports aur Gmail OAuth integration (daily 10 cold emails cap).\n• **Lifetime Plan ($100 One-Time)**: Permanent access, Google Maps Lead Generator, AI Research Agent, daily up to 500 cold emails aur zero monthly fees!\n\nAccount activate karwane k liye WhatsApp per Founder se rabta karein: **+923174383702**`,
+      reply: `**USMAN AI GTM Plans & Activation:**\n\n• **Basic Plan ($25 / 30 Din)**: Web lead search, DNS MX email checking, XLSX/PDF/CSV/JSON exports aur Gmail OAuth integration (daily 10 cold emails cap).\n• **Annual Pro Plan ($100 / Saal)**: 12 months access, Google Maps Lead Generator, AI Research Agent, aur daily up to 500 cold emails!\n\nAccount activate karwane k liye WhatsApp per Founder se rabta karein: **+923174383702**`,
       suggested_actions: [
         { label: "WhatsApp per Rabta Karein (+923174383702)", url: "https://wa.me/923174383702?text=Hi%20Usman%2C%20account%20activate%20krwana%20hai" },
         { label: "Pricing Page", url: "/pricing" },
@@ -108,7 +108,7 @@ function getFallbackReply(message: string): { reply: string; suggested_actions: 
 
   if (lower.includes("price") || lower.includes("cost") || lower.includes("plan") || lower.includes("rate") || lower.includes("how much")) {
     return {
-      reply: `**USMAN AI GTM Pricing & Capabilities:**\n\n• **Basic Plan ($25 / 30 Days)**:\n  - Multi-country web lead search (excludes Google Maps).\n  - Direct Gmail OAuth outreach (up to 10 cold emails per UTC day).\n  - Standard personalized email generator & XLSX/PDF/CSV/JSON exports.\n  - Auto-locks at exact 30-day expiry until renewed.\n\n• **Lifetime Plan ($100 One-Time — Recommended)**:\n  - Permanent access with zero monthly renewals.\n  - **Exclusive Google Maps Business Lead Generator** (local places + website contact discovery).\n  - **Exclusive AI Lead Research Agent** (company briefs & outreach proposals).\n  - Up to 500 Gmail outreach emails per UTC day + Multi-Gmail rotation.\n  - Priority Founder WhatsApp support.\n\nTo activate your account, submit payment proof inside Usage & Subscription or contact the Owner on WhatsApp (+923174383702).`,
+      reply: `**USMAN AI GTM Pricing & Capabilities:**\n\n• **Basic Plan ($25 / 30 Days)**:\n  - Multi-country web lead search (excludes Google Maps).\n  - Direct Gmail OAuth outreach (up to 10 cold emails per UTC day).\n  - Standard personalized email generator & XLSX/PDF/CSV/JSON exports.\n  - Auto-locks at exact 30-day expiry until renewed.\n\n• **Annual Pro Plan ($100 / Year — Recommended)**:\n  - Full 1-year (12 months) access across all capabilities.\n  - **Exclusive Google Maps Business Lead Generator** (local places + website contact discovery).\n  - **Exclusive AI Lead Research Agent** (company briefs & outreach proposals).\n  - Up to 500 Gmail outreach emails per UTC day + Multi-Gmail rotation.\n  - Priority Founder WhatsApp support.\n\nTo activate your account, submit payment proof inside Usage & Subscription or contact the Owner on WhatsApp (+923174383702).`,
       suggested_actions: [
         { label: "Activate via WhatsApp (+923174383702)", url: "https://wa.me/923174383702?text=Hi%20Usman%2C%20I%20want%20to%20activate%20my%20subscription" },
         { label: "View Pricing Plans", url: "/pricing" },
@@ -118,7 +118,7 @@ function getFallbackReply(message: string): { reply: string; suggested_actions: 
 
   if (lower.includes("activate") || lower.includes("lock") || lower.includes("unlock") || lower.includes("buy")) {
     return {
-      reply: `**How to Activate Your Account:**\n\n1. Sign in with Google on USMAN AI GTM (accounts start in **LOCKED** status).\n2. Message the Founder directly on WhatsApp at **+923174383702**.\n3. Mention your registered email and chosen plan ($25 Basic 30-Day or $100 Lifetime).\n4. After payment verification, your account is immediately unlocked with full search and outreach access!`,
+      reply: `**How to Activate Your Account:**\n\n1. Sign in with Google on USMAN AI GTM (accounts start in **LOCKED** / preview status).\n2. Message the Founder directly on WhatsApp at **+923174383702**.\n3. Mention your registered email and chosen plan ($25 Basic 30-Day or $100 Annual Pro 1-Year).\n4. After payment verification, your account is immediately unlocked with full search and outreach access!`,
       suggested_actions: [
         { label: "Message Founder on WhatsApp (+923174383702)", url: "https://wa.me/923174383702?text=Hello%20Usman%2C%20I%20want%20to%20activate%20my%20account" },
         { label: "Go to Login", url: "/login" },
@@ -127,7 +127,7 @@ function getFallbackReply(message: string): { reply: string; suggested_actions: 
   }
 
   return {
-    reply: `Welcome to **USMAN AI GTM**! I am your AI Sales & Support Assistant.\n\nI can help you with:\n• **B2B Web Lead Search**: Discover public commercial emails & phones with DNS MX checks.\n• **Google Maps Lead Generator**: Local Places discovery (Lifetime & Maps-enabled plans).\n• **Gmail OAuth Outreach**: 1-to-1 outreach from your Gmail (10/day on Basic, up to 500/day on Lifetime).\n• **Account Activation**: Manual activation & payment verification via WhatsApp (**+923174383702**).\n\nWhat would you like to know?`,
+    reply: `Welcome to **USMAN AI GTM**! I am your AI Sales & Support Assistant.\n\nI can help you with:\n• **B2B Web Lead Search**: Discover public commercial emails & phones with DNS MX checks.\n• **Google Maps Lead Generator**: Local Places discovery (Annual Pro & Maps-enabled plans).\n• **Gmail OAuth Outreach**: 1-to-1 outreach from your Gmail (10/day on Basic, up to 500/day on Annual Pro).\n• **Account Activation**: Manual activation & payment verification via WhatsApp (**+923174383702**).\n\nWhat would you like to know?`,
     suggested_actions: [
       { label: "Contact Owner on WhatsApp (+923174383702)", url: "https://wa.me/923174383702" },
       { label: "View Plans & Pricing", url: "/pricing" },

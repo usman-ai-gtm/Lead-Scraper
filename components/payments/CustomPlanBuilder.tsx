@@ -40,7 +40,7 @@ export interface FxRateItem {
 
 export interface PlanSelectionValue {
   plan: FixedOrCustomPlan;
-  durationUnit: BuilderDurationUnit | "lifetime";
+  durationUnit: BuilderDurationUnit | "years" | "lifetime";
   durationValue: number | null;
   includeGoogleMaps: boolean;
   priceUsd: number;
@@ -139,17 +139,17 @@ export function CustomPlanBuilder({
     let leadAllowance = FIXED_PLAN_SPECS.BASIC.leadAllowance;
     let dailyEmailLimit = FIXED_PLAN_SPECS.BASIC.dailyEmailLimit;
     let planLabel = "Basic Plan ($25 / 30 Days)";
-    let durUnitOut: BuilderDurationUnit | "lifetime" = "days";
+    let durUnitOut: BuilderDurationUnit | "years" | "lifetime" = "days";
     let durValOut: number | null = 30;
     let mapsOut = false;
 
-    if (planOverride === "LIFETIME") {
-      priceUsd = FIXED_PLAN_SPECS.LIFETIME.priceUsd;
-      leadAllowance = FIXED_PLAN_SPECS.LIFETIME.leadAllowance;
-      dailyEmailLimit = FIXED_PLAN_SPECS.LIFETIME.dailyEmailLimit;
-      planLabel = "Lifetime Access ($100 One-Time)";
-      durUnitOut = "lifetime";
-      durValOut = null;
+    if (planOverride === "ANNUAL" || planOverride === "LIFETIME") {
+      priceUsd = FIXED_PLAN_SPECS.ANNUAL.priceUsd;
+      leadAllowance = FIXED_PLAN_SPECS.ANNUAL.leadAllowance;
+      dailyEmailLimit = FIXED_PLAN_SPECS.ANNUAL.dailyEmailLimit;
+      planLabel = "Annual Pro ($100 / Year)";
+      durUnitOut = "years";
+      durValOut = 1;
       mapsOut = true;
     } else if (planOverride === "CUSTOM") {
       const rule = CUSTOM_UNIT_PRICING[durationUnit];
@@ -459,10 +459,10 @@ export function CustomPlanBuilder({
           </button>
         </div>
 
-        {/* FIXED 2: LIFETIME $100 */}
+        {/* FIXED 2: ANNUAL PRO $100 / YEAR */}
         <div
           className={`rounded-2xl border p-5 flex flex-col justify-between transition-all ${
-            selectedPlan === "LIFETIME"
+            selectedPlan === "ANNUAL" || selectedPlan === "LIFETIME"
               ? "border-amber-400 bg-[#1a1508] shadow-lg shadow-amber-900/20"
               : "border-amber-500/30 bg-gradient-to-b from-[#151208] to-[#0c1017] hover:border-amber-400/60"
           }`}
@@ -471,24 +471,24 @@ export function CustomPlanBuilder({
             <div className="flex items-center justify-between mb-2">
               <span className="text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 inline-flex items-center gap-1">
                 <Crown className="h-3 w-3" />
-                <span>One-Time • No Expiry</span>
+                <span>1 Year (12 Months) • Pro</span>
               </span>
-              {activePlanType === "LIFETIME" && (
+              {(activePlanType === "ANNUAL" || activePlanType === "LIFETIME") && (
                 <span className="text-[10px] font-black text-emerald-300 bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 rounded-full">
                   YOUR ACTIVE PLAN
                 </span>
               )}
             </div>
             <div className="flex items-baseline justify-between mb-1">
-              <h3 className="text-lg font-extrabold text-amber-200">Lifetime Access</h3>
+              <h3 className="text-lg font-extrabold text-amber-200">Annual Pro</h3>
               <div className="text-right">
-                <div className="text-2xl font-black text-amber-300">$100 USD</div>
+                <div className="text-2xl font-black text-amber-300">$100 USD <span className="text-xs font-semibold text-amber-200/80">/ Year</span></div>
                 {selection.currency !== "USD" && selection.fxAvailable && (
-                  <div className="text-[11px] font-mono text-emerald-300">≈ {formatTargetAmount(100)}</div>
+                  <div className="text-[11px] font-mono text-emerald-300">≈ {formatTargetAmount(100)} / yr</div>
                 )}
               </div>
             </div>
-            <p className="text-[11px] text-slate-400 mb-3">One-time payment • Subject to acceptable-use &amp; security policy</p>
+            <p className="text-[11px] text-slate-400 mb-3">12-month annual subscription • Manual renewal upon expiration</p>
 
             <ul className="space-y-1.5 text-xs text-slate-200 mb-4">
               <li className="flex items-center gap-2">
@@ -512,14 +512,14 @@ export function CustomPlanBuilder({
 
           <button
             type="button"
-            onClick={() => handleCommitPlan("LIFETIME")}
+            onClick={() => handleCommitPlan("ANNUAL")}
             className={`w-full py-2.5 rounded-xl font-black text-xs cursor-pointer transition-all ${
-              selectedPlan === "LIFETIME"
+              selectedPlan === "ANNUAL" || selectedPlan === "LIFETIME"
                 ? "bg-gradient-to-r from-amber-400 to-yellow-500 text-black shadow-md"
                 : "bg-amber-500/20 hover:bg-amber-500/35 text-amber-200 border border-amber-500/40"
             }`}
           >
-            {selectedPlan === "LIFETIME" ? "Choose Lifetime ($100 USD) ✓" : "Choose Lifetime ($100 USD)"}
+            {selectedPlan === "ANNUAL" || selectedPlan === "LIFETIME" ? "Choose Annual Pro ($100/Yr) ✓" : "Choose Annual Pro ($100/Yr)"}
           </button>
         </div>
 
@@ -694,6 +694,8 @@ export function CustomPlanBuilder({
             <div className="font-bold text-blue-300">
               {selection.durationUnit === "lifetime"
                 ? "Lifetime (No Expiry)"
+                : selection.durationUnit === "years"
+                ? `${selection.durationValue || 1} Year (12 Months)`
                 : `${selection.durationValue} ${selection.durationUnit}`}
             </div>
           </div>

@@ -288,7 +288,7 @@ export default function OwnerClientDetailsPage() {
                     ["Google Maps Entitlement", acc.google_maps_enabled ? "INCLUDED" : "EXCLUDED"],
                     ["Daily Cold Email Limit", `${acc.daily_email_limit} / UTC day`],
                     ["Subscription Start", fmtDate(acc.subscription_start)],
-                    ["Exact Expiry (PKT)", acc.subscription_expires_at ? fmtDate(acc.subscription_expires_at) : "Never / Lifetime"],
+                    ["Exact Expiry (PKT)", acc.subscription_expires_at ? fmtDate(acc.subscription_expires_at) : (String(acc.plan || "").toUpperCase().includes("LIFETIME") ? "Legacy Lifetime (No Expiry)" : "Not Set")],
                     ["Remaining Time", acc.remaining_detailed],
                   ].map(([k, v]) => (
                     <div key={String(k)} className="py-2 flex justify-between gap-4">
