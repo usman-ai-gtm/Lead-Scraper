@@ -102,6 +102,31 @@ export async function GET(request: Request) {
                 ? "EXPIRED"
                 : authoritative.status;
 
+              const { resolveAuthoritativeV3Access } = await import("@/lib/v3-entitlements");
+              const v3Access = await resolveAuthoritativeV3Access({ ...u, _skipSessionVersionCheck: true }).catch(() => null);
+              const isV3Paid = Boolean(
+                !isOwner &&
+                  v3Access &&
+                  ["STARTER", "PROFESSIONAL", "BUSINESS", "AGENCY"].includes(v3Access.planKey)
+              );
+
+              const v3MergedFeatures = v3Access?.features
+                ? {
+                    ...effectiveEnt.features,
+                    ...v3Access.features,
+                  }
+                : isOwner
+                ? effectiveEnt.features
+                : isTrialActive
+                ? { ...TRIAL_48H_FEATURES }
+                : effectiveEnt.features;
+
+              const effectiveStatusFinal = isOwner
+                ? "ACTIVE"
+                : isV3Paid
+                ? v3Access!.status
+                : effectiveStatusStr;
+
               const response = NextResponse.json({
                 id: u.id,
                 username: u.username,
@@ -111,35 +136,63 @@ export async function GET(request: Request) {
                 role: effectiveRole,
                 account_type: effectiveAccountType,
                 workspace_id: u.workspace_id,
-                status: effectiveStatusStr,
-                plan: isOwner ? "OWNER_LIFETIME" : effectiveEnt.planType,
-                plan_type: effectiveEnt.planType,
-                plan_label: effectiveEnt.planLabel,
-                google_maps_enabled: isOwner ? true : isTrialActive ? true : effectiveEnt.googleMapsEnabled,
-                daily_email_limit: effectiveEnt.dailyEmailLimit,
-                features: isOwner ? effectiveEnt.features : isTrialActive ? { ...TRIAL_48H_FEATURES } : effectiveEnt.features,
+                status: effectiveStatusFinal,
+                plan: isOwner ? "OWNER_LIFETIME" : isV3Paid ? v3Access!.planKey : effectiveEnt.planType,
+                plan_type: isOwner ? "OWNER_LIFETIME" : isV3Paid ? v3Access!.planKey : effectiveEnt.planType,
+                plan_label: isV3Paid ? v3Access!.planName : v3Access?.isLegacy ? v3Access.planName : effectiveEnt.planLabel,
+                is_legacy: Boolean(v3Access?.isLegacy),
+                legacy_plan_code: v3Access?.legacyPlanCode || null,
+                billing_currency: v3Access?.billingCurrency || "USD",
+                quotas: v3Access?.quotas || null,
+                overrides_applied: v3Access?.overridesApplied || [],
+                release_flags: v3Access?.releaseFlags || { google_maps_research_studio_enabled: false },
+                google_maps_enabled: isOwner
+                  ? true
+                  : isTrialActive
+                  ? true
+                  : isV3Paid
+                  ? Boolean(v3Access!.features.google_maps)
+                  : effectiveEnt.googleMapsEnabled,
+                daily_email_limit: isV3Paid
+                  ? v3Access!.quotas?.daily_emails?.limit ?? 50
+                  : effectiveEnt.dailyEmailLimit,
+                features: v3MergedFeatures,
                 custom_duration_value: effectiveEnt.customDurationValue,
                 custom_duration_unit: effectiveEnt.customDurationUnit,
                 custom_price_usd: effectiveEnt.customPriceUsd,
                 suggested_price_usd: effectiveEnt.suggestedPriceUsd,
-                max_leads_quota: trial48h?.hasEntitlement ? 30 : quotaState.maxLeadsQuota,
-                leads_used_in_period: trial48h?.hasEntitlement ? trial48h.totalUsed : quotaState.leadsUsedInPeriod,
-                remaining_leads_quota: trial48h?.hasEntitlement ? trial48h.totalRemaining : quotaState.remainingLeadsQuota,
+                max_leads_quota: trial48h?.hasEntitlement
+                  ? 30
+                  : isV3Paid
+                  ? (v3Access!.quotas?.monthly_leads?.limit < 0 ? null : v3Access!.quotas?.monthly_leads?.limit)
+                  : quotaState.maxLeadsQuota,
+                leads_used_in_period: trial48h?.hasEntitlement
+                  ? trial48h.totalUsed
+                  : isV3Paid
+                  ? v3Access!.quotas?.monthly_leads?.used ?? quotaState.leadsUsedInPeriod
+                  : quotaState.leadsUsedInPeriod,
+                remaining_leads_quota: trial48h?.hasEntitlement
+                  ? trial48h.totalRemaining
+                  : isV3Paid
+                  ? v3Access!.quotas?.monthly_leads?.remaining ?? quotaState.remainingLeadsQuota
+                  : quotaState.remainingLeadsQuota,
                 trial_48h: trial48h,
-                is_active: isOwner ? true : effectiveStatusStr === "ACTIVE",
-                is_locked: isOwner ? false : effectiveStatusStr !== "ACTIVE",
-                isLocked: isOwner ? false : effectiveStatusStr !== "ACTIVE",
-                is_expired: isOwner ? false : (isTrialExpired || authoritative.isExpired),
+                is_active: isOwner ? true : effectiveStatusFinal === "ACTIVE",
+                is_locked: isOwner ? false : effectiveStatusFinal !== "ACTIVE",
+                isLocked: isOwner ? false : effectiveStatusFinal !== "ACTIVE",
+                is_expired: isOwner ? false : (isV3Paid ? v3Access!.isExpired : isTrialExpired || authoritative.isExpired),
                 must_change_password: isOwner ? false : Boolean(u.must_change_password),
                 session_version: dbSv,
                 subscription_start: u.subscription_start,
-                subscription_expires_at: trial48h?.expiresAt || effectiveEnt.subscriptionExpiresAt,
+                subscription_expires_at: isV3Paid ? v3Access!.expiresAt : trial48h?.expiresAt || effectiveEnt.subscriptionExpiresAt,
                 remaining_days: isOwner
                   ? "Permanent (Master Owner)"
                   : isTrialActive
                   ? `48h Trial (Day ${trial48h?.windowNumber})`
                   : isTrialExpired
                   ? 0
+                  : v3Access?.expiresAt
+                  ? Math.max(0, Math.ceil((new Date(v3Access.expiresAt).getTime() - Date.now()) / 86400_000))
                   : authoritative.daysRemaining,
                 remaining_detailed: isOwner
                   ? "Permanent Access — No Expiry"
@@ -147,6 +200,8 @@ export async function GET(request: Request) {
                   ? `48-Hour Trial Active (Day ${trial48h?.windowNumber} · ${trial48h?.totalRemaining}/30 leads remaining)`
                   : isTrialExpired
                   ? "48-Hour Trial Expired — Upgrade Required"
+                  : isV3Paid
+                  ? `${v3Access!.planName} (${v3Access!.status})`
                   : authoritative.remainingDetailed,
               });
 

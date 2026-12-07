@@ -1000,8 +1000,89 @@ export async function verifyClientActiveSubscription(
         }
 
         const authoritative = computeAuthoritativeUserStatus(u);
+        const { resolveAuthoritativeV3Access } = await import("@/lib/v3-entitlements");
+        const v3Access = await resolveAuthoritativeV3Access({ ...u, _skipSessionVersionCheck: true }).catch(() => null);
+
         let entitlements = resolveUserEntitlements(u);
-        let trialStatus: Free48hStatus | undefined;
+        let trialStatus: Free48hStatus | undefined = v3Access?.trialStatus;
+
+        if (v3Access && ["STARTER", "PROFESSIONAL", "BUSINESS", "AGENCY"].includes(v3Access.planKey)) {
+          const v3Feats = v3Access.features || {};
+          entitlements = {
+            ...entitlements,
+            planType: v3Access.planKey as any,
+            planLabel: v3Access.planName,
+            isOwner: false,
+            isLifetime: false,
+            isBasic: false,
+            isCustom: false,
+            isLocked: v3Access.isLocked,
+            isExpired: v3Access.isExpired,
+            effectiveStatus: v3Access.status,
+            googleMapsEnabled: Boolean(v3Feats.google_maps),
+            dailyEmailLimit: v3Access.quotas?.daily_emails?.limit ?? 50,
+            features: {
+              find_leads: Boolean(v3Feats.find_leads || v3Feats.lead_scraper),
+              multi_country_search: Boolean(v3Feats.multi_country_search),
+              saved_leads: Boolean(v3Feats.saved_leads),
+              search_history: Boolean(v3Feats.search_history),
+              exports: Boolean(v3Feats.exports || v3Feats.basic_exports),
+              cold_email: Boolean(v3Feats.cold_email || v3Feats.email_campaigns),
+              google_maps: Boolean(v3Feats.google_maps),
+              multi_country_maps: Boolean(v3Feats.multi_country_maps),
+              business_profile: Boolean(v3Feats.business_profile),
+              ai_assistant: Boolean(v3Feats.ai_assistant),
+              ai_research: Boolean(v3Feats.ai_research),
+            },
+            subscriptionExpiresAt: v3Access.expiresAt,
+          };
+
+          if (v3Access.isLocked) {
+            return {
+              allowed: false,
+              statusCode: 403,
+              message: v3Access.lockReason || "Subscription locked or expired.",
+              userRecord: { ...u, status: v3Access.status, plan: v3Access.planKey },
+              entitlements,
+            };
+          }
+
+          if (requiredFeature) {
+            const hasV3 = Boolean(v3Feats[requiredFeature]);
+            if (!hasV3) {
+              return {
+                allowed: false,
+                statusCode: 403,
+                message: `Feature '${requiredFeature.replace(/_/g, " ")}' is not included in your ${v3Access.planName}. Upgrade to unlock it.`,
+                userRecord: { ...u, status: v3Access.status, plan: v3Access.planKey },
+                entitlements,
+              };
+            }
+          }
+
+          sql
+            .query(
+              "UPDATE users SET last_activity_at = NOW() WHERE id = $1 AND (last_activity_at IS NULL OR last_activity_at < NOW() - INTERVAL '60 seconds')",
+              [u.id]
+            )
+            .catch(() => {});
+
+          return {
+            allowed: true,
+            userRecord: { ...u, status: v3Access.status, plan: v3Access.planKey, v3_access: v3Access },
+            entitlements,
+          };
+        }
+
+        // Preserve Legacy and 48h Trial flows and also honor any Master Owner feature_overrides on legacy accounts!
+        if (v3Access && v3Access.overridesApplied.length > 0 && !v3Access.isLocked) {
+          for (const ov of v3Access.overridesApplied) {
+            if (ov.feature_key in entitlements.features) {
+              (entitlements.features as any)[ov.feature_key] = Boolean(ov.is_allowed);
+            }
+            if (ov.feature_key === "google_maps") entitlements.googleMapsEnabled = Boolean(ov.is_allowed);
+          }
+        }
 
         const isTrialCandidate =
           entitlements.planType === "FREE_PREVIEW" ||

@@ -1369,7 +1369,7 @@ export function computeAuthoritativeUserStatus(user: {
 }): {
   status: "ACTIVE" | "LOCKED" | "SUSPENDED" | "REVOKED" | "EXPIRED" | "PREVIEW_ONLY";
   isLocked: boolean;
-  plan: "BASIC" | "ANNUAL" | "LIFETIME" | "CUSTOM" | "FREE_PREVIEW";
+  plan: string;
   plan_type: string;
   plan_label: string;
   google_maps_enabled: boolean;
@@ -1400,16 +1400,10 @@ export function computeAuthoritativeUserStatus(user: {
   }
 
   const statusUpper = String(user.status || "LOCKED").toUpperCase();
-  const mappedPlan: "BASIC" | "ANNUAL" | "LIFETIME" | "CUSTOM" | "FREE_PREVIEW" =
-    ent.planType === "CUSTOM"
-      ? "CUSTOM"
-      : ent.planType === "ANNUAL"
-      ? "ANNUAL"
-      : ent.planType === "LIFETIME"
-      ? "LIFETIME"
-      : ent.planType === "FREE_PREVIEW"
-      ? "FREE_PREVIEW"
-      : "BASIC";
+  const rawTypeUpper = String(ent.planType || "BASIC").toUpperCase();
+  const mappedPlan = ["STARTER", "PROFESSIONAL", "BUSINESS", "AGENCY", "CUSTOM", "ANNUAL", "LIFETIME", "FREE_PREVIEW"].includes(rawTypeUpper)
+    ? rawTypeUpper
+    : "BASIC";
 
   if (ent.planType === "FREE_PREVIEW" && (statusUpper === "PREVIEW_ONLY" || ent.isLocked)) {
     return {
@@ -1594,29 +1588,39 @@ export async function getNeonClients() {
         u.converted_by_admin_id,
         COALESCE(u.must_change_password, FALSE) as must_change_password,
         COALESCE(u.session_version, 1) as session_version,
+        COALESCE(cs.plan_key, '') AS v3_plan_key,
+        COALESCE(cs.is_legacy, FALSE) AS is_legacy,
+        cs.legacy_plan_code,
+        COALESCE(cs.billing_currency, 'USD') AS billing_currency,
+        cs.expires_at AS v3_expires_at,
         COALESCE(w.name, u.full_name || '''s Workspace') as workspace_name,
         COALESCE((SELECT COUNT(*) FROM leads l WHERE l.workspace_id = u.workspace_id), 0) as total_leads,
         COALESCE((SELECT COUNT(*) FROM search_records sr WHERE sr.workspace_id = u.workspace_id), 0) as total_searches,
         COALESCE((SELECT COUNT(*) FROM email_accounts ea WHERE ea.workspace_id = u.workspace_id AND ea.is_active = 1 AND COALESCE(ea.health_status, 'CONNECTED') = 'CONNECTED'), 0) as connected_accounts
       FROM users u
       LEFT JOIN workspaces w ON u.workspace_id = w.id
+      LEFT JOIN customer_subscriptions cs ON cs.user_id = u.id
       WHERE u.role != 'ADMIN' AND u.role != 'SUPER_ADMIN' AND (u.account_type IS NULL OR u.account_type != 'MASTER_OWNER') AND (u.username IS NULL OR LOWER(u.username) != 'master_owner_usman')
       ORDER BY u.id DESC
     `);
 
     return clients.map((c: any) => {
       const computed = computeAuthoritativeUserStatus(c);
+      const effectiveKey = String(c.v3_plan_key || computed.plan || "").toUpperCase();
       const displayPlan =
-        computed.plan === "CUSTOM"
-          ? computed.plan_label ||
-            `CUSTOM (${formatDurationLabel(c.custom_duration_value, c.custom_duration_unit)})`
-          : computed.plan === "ANNUAL"
-          ? "ANNUAL ($100/Yr)"
-          : computed.plan === "LIFETIME"
-          ? "LIFETIME (Legacy)"
+        effectiveKey === "STARTER"
+          ? `STARTER (${c.billing_currency || "USD"})`
+          : effectiveKey === "PROFESSIONAL"
+          ? `PROFESSIONAL (${c.billing_currency || "USD"})`
+          : effectiveKey === "BUSINESS"
+          ? `BUSINESS (${c.billing_currency || "USD"})`
+          : effectiveKey === "AGENCY"
+          ? `AGENCY (${c.billing_currency || "USD"})`
+          : c.is_legacy || ["BASIC", "LIFETIME", "CUSTOM", "ANNUAL"].includes(computed.plan)
+          ? `${computed.plan} (LEGACY / RETIRED)`
           : computed.plan === "FREE_PREVIEW"
-          ? "FREE PREVIEW"
-          : "BASIC ($25/30 Days)";
+          ? "FREE PREVIEW / 48H"
+          : computed.plan_label || computed.plan;
 
       return {
         ...c,

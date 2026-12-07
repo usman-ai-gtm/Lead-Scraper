@@ -316,7 +316,7 @@ function AssistantContent() {
                 </span>
               </div>
               <p className="text-[11px] text-slate-400">
-                Consultative strategy, plan comparison ($25 vs $100), and lead generation workflows.
+                Consultative GTM strategy, plan comparison (Starter / Professional / Business / Agency), and automation workflows.
               </p>
             </div>
           </div>
@@ -351,7 +351,7 @@ function AssistantContent() {
                   How can I help you scale your business today?
                 </h3>
                 <p className="text-xs text-slate-400 max-w-md mx-auto leading-relaxed">
-                  I can analyze your business model, recommend tailored B2B lead generation tactics, explain the $25 Basic vs $100/Year Annual Pro plans, and assist in English, Urdu (اردو), Roman Urdu, Turkish, French, Spanish, and Arabic.
+                  I can analyze your business model, recommend B2B lead &amp; workflow automation tactics, compare Starter, Professional, Business, and Agency plans, and assist in English, Urdu (اردو), Roman Urdu, Turkish, French, Spanish, and Arabic.
                 </p>
               </div>
 

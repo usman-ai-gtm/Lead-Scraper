@@ -208,23 +208,21 @@ export default function DashboardPage() {
                   ? "FREE PREVIEW ACCOUNT — Explore the software before purchasing. Contact the Owner to get your fully activated account."
                   : "Your account is currently locked or expired. Please contact the Owner for activation or renewal."}
               </p>
-              <div className="flex items-center gap-4 pt-1 text-[11px] text-slate-400">
-                <span>• <strong className="text-white">Basic:</strong> $25 / Month (30 Days)</span>
-                <span>• <strong className="text-amber-400">Annual Pro:</strong> $100 / Year (12 Months + Google Maps)</span>
+              <div className="flex flex-wrap items-center gap-4 pt-1 text-[11px] text-slate-400">
+                <span>• <strong className="text-sky-400">Starter:</strong> $9 / PKR 1,499</span>
+                <span>• <strong className="text-amber-400">Professional:</strong> $19 / PKR 3,999</span>
+                <span>• <strong className="text-purple-300">Business:</strong> $49 / PKR 8,999</span>
+                <span>• <strong className="text-emerald-300">Agency:</strong> $99+ / PKR 19,999+</span>
               </div>
             </div>
 
-            <a
-              href={`https://wa.me/923174383702?text=${encodeURIComponent(
-                `Hello Usman, I would like to activate my subscription ($25/mo Basic or $100/yr Annual Pro). My account is: ${(user as any)?.username || user?.email || ""}`
-              )}`}
-              target="_blank"
-              rel="noopener noreferrer"
+            <Link
+              href="/app/subscription"
               className="inline-flex shrink-0 items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-lg shadow-emerald-600/20 transition-all cursor-pointer"
             >
               <MessageCircle className="h-4 w-4" />
-              <span>Contact Owner on WhatsApp (+923174383702)</span>
-            </a>
+              <span>Choose Plan &amp; Activate</span>
+            </Link>
           </div>
         </div>
       )}
@@ -392,7 +390,7 @@ export default function DashboardPage() {
             {
               step: "1. Subscription Plan",
               done: !isLocked,
-              detail: !isLocked ? `${(user as any)?.plan_label || "Active Subscription"}` : "Select Basic, Annual Pro, or Custom plan",
+              detail: !isLocked ? `${(user as any)?.plan_label || "Active Subscription"}` : "Select Starter, Professional, Business, or Agency",
               href: "/app/subscription",
               cta: !isLocked ? "View Plan" : "Activate Plan",
             },

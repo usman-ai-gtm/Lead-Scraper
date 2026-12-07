@@ -53,6 +53,10 @@ export async function GET(req: Request) {
 
       const stats = {
         total_paid: paidClients.length,
+        active_starter: paidClients.filter((c: any) => String(c.raw_plan || c.plan || "").toUpperCase().includes("STARTER") && c.status === "ACTIVE").length,
+        active_professional: paidClients.filter((c: any) => String(c.raw_plan || c.plan || "").toUpperCase().includes("PROFESSIONAL") && c.status === "ACTIVE").length,
+        active_business: paidClients.filter((c: any) => String(c.raw_plan || c.plan || "").toUpperCase().includes("BUSINESS") && c.status === "ACTIVE").length,
+        active_agency: paidClients.filter((c: any) => String(c.raw_plan || c.plan || "").toUpperCase().includes("AGENCY") && c.status === "ACTIVE").length,
         active_basic: paidClients.filter((c: any) => String(c.raw_plan || c.plan || "").toUpperCase().includes("BASIC") && c.status === "ACTIVE").length,
         active_annual: paidClients.filter((c: any) => String(c.raw_plan || c.plan || "").toUpperCase().includes("ANNUAL") && c.status === "ACTIVE").length,
         active_lifetime: paidClients.filter((c: any) => String(c.raw_plan || c.plan || "").toUpperCase().includes("LIFETIME") && c.status === "ACTIVE").length,
@@ -126,7 +130,105 @@ export async function POST(req: Request) {
       plainPassword = generateSecurePassword();
     }
 
-    const rawPlan = String(body.plan || "BASIC").toUpperCase();
+    const rawPlan = String(body.plan || "STARTER").toUpperCase();
+    const {
+      OFFICIAL_PLAN_ORDER,
+      OFFICIAL_PLAN_PRICES,
+      OFFICIAL_DEFAULT_QUOTAS,
+      getDefaultFeatureSetForPlan,
+    } = await import("@/lib/v3-entitlements");
+
+    if (OFFICIAL_PLAN_ORDER.includes(rawPlan as any)) {
+      if (!isNeonConfigured()) {
+        return NextResponse.json({ detail: "Database unavailable." }, { status: 503 });
+      }
+      const v3Plan = rawPlan as "STARTER" | "PROFESSIONAL" | "BUSINESS" | "AGENCY";
+      const currency = String(body.agreed_currency || body.currency || "USD").toUpperCase() === "PKR" ? "PKR" : "USD";
+      const billingAmount =
+        body.agreed_amount != null && String(body.agreed_amount).trim() !== "" && !Number.isNaN(Number(body.agreed_amount))
+          ? Number(body.agreed_amount)
+          : OFFICIAL_PLAN_PRICES[v3Plan][currency].amount;
+      const durationDays = Math.max(1, Math.min(3650, Number(body.duration_days || 30)));
+      const defaults = OFFICIAL_DEFAULT_QUOTAS[v3Plan];
+      const v3Features = getDefaultFeatureSetForPlan(v3Plan);
+      const displayPrice = OFFICIAL_PLAN_PRICES[v3Plan][currency].display;
+      const v3Label = `${v3Plan.charAt(0) + v3Plan.slice(1).toLowerCase()} (${displayPrice}/mo)`;
+      const passwordHash = hashPassword(plainPassword);
+      const res = await createPaidClientAccount({
+        customerName: customerName || username,
+        username,
+        passwordHash,
+        plan: "CUSTOM",
+        clientNotes: body.client_notes ? String(body.client_notes).trim() : `Assigned ${v3Label}`,
+        durationValue: durationDays,
+        durationUnit: "days",
+        features: v3Features as any,
+        googleMapsEnabled: true,
+        dailyEmailLimit: defaults.daily_emails,
+        customPriceUsd: currency === "USD" ? billingAmount : OFFICIAL_PLAN_PRICES[v3Plan].USD.amount,
+        suggestedPriceUsd: OFFICIAL_PLAN_PRICES[v3Plan].USD.amount,
+        planLabel: v3Label,
+      });
+
+      const { getNeonSql } = await import("@/lib/neon-db");
+      const sql = getNeonSql();
+      if (sql && res?.client?.id) {
+        const expIso = new Date(Date.now() + durationDays * 86400_000).toISOString();
+        await sql.query(
+          `UPDATE users SET plan = $2::varchar, plan_type = $3::text, plan_label = $4::text, max_leads_quota = $5, daily_email_limit = $6, features_json = $7::jsonb WHERE id = $1`,
+          [res.client.id, v3Plan, v3Plan, v3Label, defaults.monthly_leads, defaults.daily_emails, JSON.stringify(v3Features)]
+        );
+        await sql.query(
+          `INSERT INTO customer_subscriptions (user_id, workspace_id, plan_key, billing_currency, billing_amount, billing_interval, status, is_legacy, activated_at, expires_at, activated_by_user_id, notes)
+           VALUES ($1, $2, $3, $4, $5, 'monthly', 'ACTIVE', FALSE, NOW(), $6::timestamptz, $7, $8)
+           ON CONFLICT (user_id) DO UPDATE SET plan_key = EXCLUDED.plan_key, billing_currency = EXCLUDED.billing_currency, billing_amount = EXCLUDED.billing_amount, expires_at = EXCLUDED.expires_at, is_legacy = FALSE, status = 'ACTIVE'`,
+          [res.client.id, res.client.workspace.id, v3Plan, currency, billingAmount, expIso, Number(user.id || user.sub || 2), `Created with ${v3Plan} (${currency})`]
+        );
+      }
+
+      const ownerSettings = await getOwnerPlatformSettings().catch(() => null);
+      return NextResponse.json({
+        status: "success",
+        message: `Paid ${v3Plan} (${currency}) account created cleanly for '${username}'.`,
+        client: {
+          id: res.client.id,
+          username: res.client.username,
+          customer_name: res.client.full_name,
+          full_name: res.client.full_name,
+          email: res.client.email,
+          role: "CLIENT",
+          account_type: "PAID_CLIENT",
+          status: "ACTIVE",
+          plan: v3Label,
+          raw_plan: v3Plan,
+          plan_type: v3Plan,
+          plan_label: v3Label,
+          google_maps_enabled: true,
+          daily_email_limit: defaults.daily_emails,
+          features: v3Features,
+          workspace_id: res.client.workspace.id,
+          workspace_name: res.workspace.name,
+        },
+        credentials: {
+          customer_id: res.client.id,
+          username,
+          password: plainPassword,
+          customer_name: customerName || "",
+          plan: v3Label,
+          duration: `${durationDays} Days`,
+          start_date: res.client.subscription_start,
+          expires_at: new Date(Date.now() + durationDays * 86400_000).toISOString(),
+          is_lifetime: false,
+          agreed_amount: billingAmount,
+          agreed_currency: currency,
+          support_whatsapp: ownerSettings?.whatsappNumber || null,
+          support_email: ownerSettings?.supportEmail || null,
+          login_url: "https://lead-scraper-mxs5.vercel.app/login",
+        },
+        temporary_password: plainPassword,
+      });
+    }
+
     const plan: "BASIC" | "ANNUAL" | "LIFETIME" | "CUSTOM" =
       rawPlan === "ANNUAL" || rawPlan === "LIFETIME"
         ? "ANNUAL"

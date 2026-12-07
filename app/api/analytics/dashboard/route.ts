@@ -6,12 +6,13 @@ export const dynamic = "force-dynamic";
 
 export async function GET(req: Request) {
   const user = getCurrentUserFromRequest(req);
-  const subCheck = await verifyClientActiveSubscription(user);
-  if (!subCheck.allowed) {
-    return NextResponse.json({ detail: subCheck.message }, { status: subCheck.statusCode || 403 });
+  const { requireV3Feature } = await import("@/lib/v3-entitlements");
+  const gate = await requireV3Feature(req, "basic_analytics", { routePath: "/api/analytics/dashboard" });
+  if (!gate.allowed) {
+    return NextResponse.json({ detail: gate.detail }, { status: gate.statusCode || 403 });
   }
 
-  const workspaceId = Number(subCheck.userRecord?.workspace_id || user?.workspace_id || 1);
+  const workspaceId = gate.access.workspaceId;
   const url = new URL(req.url);
   const daysParam = url.searchParams.get("days") || "all";
   const daysNum = daysParam === "all" ? null : Math.max(1, parseInt(daysParam, 10) || 30);

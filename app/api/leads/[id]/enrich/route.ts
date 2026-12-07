@@ -14,10 +14,11 @@ export async function POST(
     return NextResponse.json({ detail: "Authentication required." }, { status: 401 });
   }
 
-  const subCheck = await verifyClientActiveSubscription(currentUser);
+  const { requireV3Feature } = await import("@/lib/v3-entitlements");
+  const subCheck = await requireV3Feature(req, "contact_enrichment", { routePath: "/api/leads/[id]/enrich" });
   if (!subCheck.allowed) {
     return NextResponse.json(
-      { detail: subCheck.message, error: subCheck.message },
+      { detail: subCheck.detail, error: subCheck.detail },
       { status: subCheck.statusCode || 403 }
     );
   }

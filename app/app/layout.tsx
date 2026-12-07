@@ -12,7 +12,7 @@ import {
   Shield, Users2, SlidersHorizontal, Activity, LogOut,
   Menu, X, Sparkles, Bell, CheckCircle2, Mail, Send,
   Briefcase, History, CreditCard, Receipt, MessageCircle, AlertCircle, MapPin, RefreshCw, StopCircle,
-  BarChart3, FileSignature, Layers, Lock, Building2, Split
+  BarChart3, FileSignature, Layers, Lock, Building2, Split, GitBranch, Bot, Plug, MailCheck, MessageSquareWarning, Crown
 } from "lucide-react";
 
 interface NavItem {
@@ -172,10 +172,16 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     { name: "Saved Leads", href: "/app/saved-leads", icon: Database },
     { name: "Search History", href: "/app/history", icon: History },
     { name: "CRM Pipeline", href: "/app/crm", icon: Layers },
+    { name: "Visual Workflows", href: "/app/workflows", icon: GitBranch },
+    { name: "AI Agent Builder", href: "/app/agents", icon: Bot },
+    { name: "Review Intelligence", href: "/app/review-intelligence", icon: MessageSquareWarning },
     { name: "Email Accounts", href: "/app/accounts", icon: Mail },
+    { name: "Gmail Health", href: "/app/gmail-health", icon: MailCheck },
     { name: "Cold Email", href: "/app/outreach", icon: Send },
     { name: "Campaign Studio", href: "/app/cold-campaigns", icon: Mail },
     { name: "Signature Studio", href: "/app/signatures", icon: FileSignature },
+    { name: "Integrations & API", href: "/app/integrations", icon: Plug },
+    { name: "Agency Workspaces", href: "/app/workspaces", icon: Building2 },
     { name: "Analytics", href: "/app/analytics", icon: BarChart3 },
     { name: "AI Assistant", href: "/app/assistant", icon: MessageCircle },
     { name: "Usage & Subscription", href: "/app/subscription", icon: CreditCard },
@@ -197,6 +203,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     { name: "API Configuration", href: "/app/admin/providers", icon: SlidersHorizontal },
     ...(isTrueMasterOwner
       ? [
+        { name: "Plans & Legacy Migration", href: "/app/admin/plans", icon: Crown },
         { name: "Private Features", href: "/app/admin/private-features", icon: Shield },
         { name: "48h Free Leads", href: "/app/admin/free-48h", icon: Sparkles },
       ]
@@ -563,12 +570,12 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
                   ) : user?.status === "EXPIRED" || (user as any)?.trial_48h?.isExpired ? (
                     <strong>Your subscription / 48-hour trial has expired. Upgrade or contact the Owner to continue (your history remains preserved).</strong>
                   ) : (
-                    <strong>Your account is currently locked. Please contact the Owner for activation. Plans: $25/month Basic (30 Days) or $100/Year Annual Pro.</strong>
+                    <strong>Your account is currently locked. Visit Usage &amp; Subscription or contact the Owner to activate Starter, Professional, Business, or Agency.</strong>
                   )}
                 </span>
               </div>
               <a
-                href={`https://wa.me/923174383702?text=Hello%20Usman%2C%20I%20want%20to%20activate%20my%20account%20(%2425%20Basic%20or%20%24100%2FYear%20Annual)%20for%20user:%20${encodeURIComponent((user as any)?.username || user?.email || "")}`}
+                href={`https://wa.me/923174383702?text=Hello%20Usman%2C%20I%20want%20to%20activate%20my%20subscription%20for%20user:%20${encodeURIComponent((user as any)?.username || user?.email || "")}`}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-md transition-all shrink-0 cursor-pointer"

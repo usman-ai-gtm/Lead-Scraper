@@ -121,36 +121,40 @@ export async function POST(req: Request) {
       );
     }
 
-    const requestedPlanRaw = String(formData.get("requested_plan") || "BASIC").toUpperCase();
-    const requestedPlan = ["BASIC", "ANNUAL", "LIFETIME", "CUSTOM"].includes(requestedPlanRaw)
-      ? (requestedPlanRaw === "LIFETIME" ? "ANNUAL" : requestedPlanRaw)
-      : "INVALID";
-    if (requestedPlan === "INVALID") {
-      return NextResponse.json({ detail: "Invalid plan selected. Choose BASIC, ANNUAL, or CUSTOM." }, { status: 400 });
+    const requestedPlanRaw = String(formData.get("requested_plan") || "STARTER").toUpperCase();
+    const {
+      OFFICIAL_PLAN_ORDER,
+      OFFICIAL_PLAN_PRICES,
+      OFFICIAL_DEFAULT_QUOTAS,
+      getDefaultFeatureSetForPlan,
+      getPlanCatalog,
+    } = await import("@/lib/v3-entitlements");
+
+    if (!OFFICIAL_PLAN_ORDER.includes(requestedPlanRaw as any)) {
+      return NextResponse.json(
+        { detail: "Please choose one of the official active plans: STARTER, PROFESSIONAL, BUSINESS, or AGENCY." },
+        { status: 400 }
+      );
     }
 
-    const customDurationValueRaw = formData.get("custom_duration_value");
-    const customDurationUnitRaw = formData.get("custom_duration_unit");
-    const includeGoogleMaps = String(formData.get("include_google_maps") ?? "true").toLowerCase() !== "false";
+    const planKey = requestedPlanRaw as "STARTER" | "PROFESSIONAL" | "BUSINESS" | "AGENCY";
+    const requestedCurrencyRaw = String(formData.get("currency") || "USD").trim().toUpperCase();
+    const billingCurrency = requestedCurrencyRaw === "PKR" ? "PKR" : "USD";
 
-    // Strict server-side pricing & lead allowance calculation (never trusts client price)
-    const orderSpec = calculateAuthoritativeOrderSpec({
-      requestedPlan,
-      durationUnit: customDurationUnitRaw,
-      durationValue: customDurationValueRaw,
-      includeGoogleMaps,
-    });
-    if (!orderSpec.ok) {
-      return NextResponse.json({ detail: orderSpec.error || "Invalid custom plan configuration." }, { status: 400 });
-    }
-
-    const requestedCurrency = String(formData.get("currency") || "USD").trim().toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 10) || "USD";
-    const targetCurrency =
-      SUPPORTED_CURRENCY_CODES.includes(requestedCurrency) || /^[A-Z]{3}$/.test(requestedCurrency)
-        ? requestedCurrency
-        : "USD";
-    const fx = await convertUsdAmount(orderSpec.priceUsd, targetCurrency);
-    const effectiveCurrency = fx.fallbackToUsd ? "USD" : fx.targetCurrency;
+    // Look up authoritative PKR / USD plan price directly from DB (or seeded official fallback)
+    const catalog = await getPlanCatalog({ includeLegacy: false });
+    const dbPlan = catalog.plans.find((p: any) => p.plan_key === planKey);
+    const dbPriceEntry = dbPlan?.prices?.[billingCurrency];
+    const quotedAmount = dbPriceEntry ? Number(dbPriceEntry.amount) : OFFICIAL_PLAN_PRICES[planKey][billingCurrency].amount;
+    const displayPrice = dbPriceEntry ? String(dbPriceEntry.display_price) : OFFICIAL_PLAN_PRICES[planKey][billingCurrency].display;
+    const planLabel = `${dbPlan?.name || planKey} (${displayPrice}/mo · ${billingCurrency})`;
+    const priceUsdEquivalent =
+      billingCurrency === "USD"
+        ? quotedAmount
+        : Number(dbPlan?.prices?.USD?.amount || OFFICIAL_PLAN_PRICES[planKey].USD.amount);
+    const defaultLeadQuota = dbPlan?.quotas?.monthly_leads?.limit ?? OFFICIAL_DEFAULT_QUOTAS[planKey].monthly_leads;
+    const planFeatures = dbPlan?.features || getDefaultFeatureSetForPlan(planKey);
+    const effectiveCurrency = billingCurrency;
 
     const methodIdRaw = formData.get("payment_method_id");
     const paymentMethodId = methodIdRaw && !Number.isNaN(Number(methodIdRaw)) ? Number(methodIdRaw) : null;
@@ -186,26 +190,37 @@ export async function POST(req: Request) {
       workspaceId: resolved.workspaceId,
       username: authUsername || authEmail || `client_${resolved.userId}`,
       email: authEmail,
-      requestedPlan: orderSpec.requestedPlan,
-      planLabel: orderSpec.planLabel,
-      agreedPriceUsd: orderSpec.priceUsd,
+      requestedPlan: planKey,
+      planLabel,
+      agreedPriceUsd: priceUsdEquivalent,
       currency: effectiveCurrency,
-      exchangeRate: fx.rate,
-      convertedAmount: fx.convertedAmount,
-      leadAllowance: orderSpec.leadAllowance,
+      exchangeRate: 1,
+      convertedAmount: quotedAmount,
+      leadAllowance: defaultLeadQuota,
       idempotencyKey: idempotencyKeyRaw || null,
       paymentMethodId,
       paymentMethodName,
       paymentReference,
       customerNote,
-      customDurationValue: orderSpec.durationValue,
-      customDurationUnit: orderSpec.durationUnit,
-      customFeaturesJson: orderSpec.features,
+      customDurationValue: 30,
+      customDurationUnit: "days",
+      customFeaturesJson: planFeatures,
       safeFilename,
       verifiedMime,
       size,
       buffer: rawBuf,
     });
+
+    // Store explicit v3 columns cleanly
+    const sqlSub = getNeonSql();
+    if (sqlSub && submission?.id) {
+      await sqlSub
+        .query(
+          `UPDATE payment_submissions SET requested_plan_key = $2, billing_currency = $3, quoted_amount = $4 WHERE id = $1`,
+          [submission.id, planKey, billingCurrency, quotedAmount]
+        )
+        .catch(() => {});
+    }
 
     return NextResponse.json({
       status: "success",

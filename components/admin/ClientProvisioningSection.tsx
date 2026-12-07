@@ -209,20 +209,20 @@ export function ClientProvisioningSection() {
   const [inquiries, setInquiries] = useState<any[]>([]);
   const [inquiriesLoading, setInquiriesLoading] = useState(false);
 
-  // Top CREATE CLIENT ACCOUNT Form State
+  // Top CREATE CLIENT ACCOUNT Form State (Official v3 Tiers Only)
   const [createForm, setCreateForm] = useState({
     customerName: "",
     username: generateRandomUsername(),
     password: generateStrongPassword(),
     showPassword: true,
-    plan: "BASIC" as "BASIC" | "ANNUAL" | "CUSTOM",
+    plan: "PROFESSIONAL" as "STARTER" | "PROFESSIONAL" | "BUSINESS" | "AGENCY" | "CUSTOM",
     agreedCurrency: "USD",
     agreedAmount: "",
     clientNotes: "",
-    durationValue: 7,
+    durationValue: 30,
     durationUnit: "days" as DurationUnit,
     features: { ...BASIC_FEATURES } as FeatureMap,
-    dailyEmailLimit: 25,
+    dailyEmailLimit: 200,
     customPriceOverride: "",
     planLabel: "",
   });
@@ -553,11 +553,11 @@ export function ClientProvisioningSection() {
         username: generateRandomUsername(),
         password: generateStrongPassword(),
         showPassword: true,
-        plan: "BASIC",
+        plan: "PROFESSIONAL",
         agreedCurrency: "USD",
         agreedAmount: "",
         clientNotes: "",
-        durationValue: 7,
+        durationValue: 30,
         durationUnit: "days",
         features: { ...BASIC_FEATURES },
         dailyEmailLimit: 25,
@@ -995,96 +995,43 @@ export function ClientProvisioningSection() {
               </div>
             </div>
 
-            {/* Subscription Type Selector (Basic $25 / Lifetime $100 / Custom Plan) */}
+            {/* Official v3 Plan Selector (Starter / Professional / Business / Agency) */}
             <div>
               <label className="block text-xs font-semibold text-slate-300 mb-2">
-                Subscription Plan * <span className="text-slate-500 font-normal">(Fixed presets or build a fully Custom Plan)</span>
+                Subscription Plan * <span className="text-slate-500 font-normal">(Official v3 Tiers in USD &amp; PKR)</span>
               </label>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                {/* Option 1: Basic */}
-                <div
-                  onClick={() => setCreateForm({ ...createForm, plan: "BASIC" })}
-                  className={`p-3.5 rounded-xl border cursor-pointer transition-all flex items-start gap-3 ${
-                    createForm.plan === "BASIC"
-                      ? "border-blue-500 bg-blue-500/10 shadow-glow-sm"
-                      : "border-white/10 bg-white/[0.02] hover:bg-white/[0.04]"
-                  }`}
-                >
-                  <input
-                    type="radio"
-                    name="plan"
-                    checked={createForm.plan === "BASIC"}
-                    onChange={() => setCreateForm({ ...createForm, plan: "BASIC" })}
-                    className="mt-0.5 text-blue-600 focus:ring-blue-500"
-                  />
-                  <div className="space-y-0.5">
-                    <div className="text-xs font-bold text-white flex items-center gap-2 flex-wrap">
-                      <span>BASIC — 30 DAYS — $25</span>
-                      <span className="text-[10px] font-mono text-blue-400 bg-blue-500/20 px-1.5 rounded">Standard</span>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                {[
+                  { key: "STARTER" as const, title: "STARTER — $9 / PKR 1,499", badge: "2 Workflows", sub: "Lead gen, Maps, Basic CRM, Exports, Gmail connect, 500 workflow runs/mo." },
+                  { key: "PROFESSIONAL" as const, title: "PROFESSIONAL — $19 / PKR 3,999", badge: "Popular", sub: "10 workflows, Campaigns, Sequences, Enrichment, Deliverability, 10k runs/mo." },
+                  { key: "BUSINESS" as const, title: "BUSINESS — $49 / PKR 8,999", badge: "AI + API", sub: "50 workflows, AI Agents, Sandboxed JS/Script, Review Intel, Distribution & API." },
+                  { key: "AGENCY" as const, title: "AGENCY — $99+ / PKR 19,999+", badge: "Multi-Client", sub: "Multi-client workspaces, team governance & customizable client quotas." },
+                ].map((opt) => (
+                  <div
+                    key={opt.key}
+                    onClick={() => setCreateForm({ ...createForm, plan: opt.key })}
+                    className={`p-3.5 rounded-xl border cursor-pointer transition-all flex items-start gap-2.5 ${
+                      createForm.plan === opt.key
+                        ? "border-blue-500 bg-blue-500/10 shadow-glow-sm"
+                        : "border-white/10 bg-white/[0.02] hover:bg-white/[0.04]"
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="plan"
+                      checked={createForm.plan === opt.key}
+                      onChange={() => setCreateForm({ ...createForm, plan: opt.key })}
+                      className="mt-0.5 text-blue-600 focus:ring-blue-500"
+                    />
+                    <div className="space-y-0.5">
+                      <div className="text-xs font-bold text-white flex items-center gap-1.5 flex-wrap">
+                        <span>{opt.title}</span>
+                        <span className="text-[9px] font-mono text-blue-300 bg-blue-500/20 px-1.5 rounded">{opt.badge}</span>
+                      </div>
+                      <p className="text-[11px] text-slate-400">{opt.sub}</p>
                     </div>
-                    <p className="text-[11px] text-slate-400">
-                      30 days access, 10 cold emails/day, Google Maps excluded. Auto-locks upon expiry.
-                    </p>
                   </div>
-                </div>
-
-                {/* Option 2: Annual Pro */}
-                <div
-                  onClick={() => setCreateForm({ ...createForm, plan: "ANNUAL" })}
-                  className={`p-3.5 rounded-xl border cursor-pointer transition-all flex items-start gap-3 ${
-                    createForm.plan === "ANNUAL"
-                      ? "border-amber-500 bg-amber-500/10 shadow-glow-sm"
-                      : "border-white/10 bg-white/[0.02] hover:bg-white/[0.04]"
-                  }`}
-                >
-                  <input
-                    type="radio"
-                    name="plan"
-                    checked={createForm.plan === "ANNUAL"}
-                    onChange={() => setCreateForm({ ...createForm, plan: "ANNUAL" })}
-                    className="mt-0.5 text-amber-500 focus:ring-amber-400"
-                  />
-                  <div className="space-y-0.5">
-                    <div className="text-xs font-bold text-white flex items-center gap-2 flex-wrap">
-                      <span className="text-amber-300">ANNUAL PRO — $100 / YR</span>
-                      <span className="text-[10px] font-mono text-amber-400 bg-amber-500/20 px-1.5 rounded font-bold">
-                        Maps Included
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-slate-400">
-                      1-year (12 months) access, Google Maps + AI Research unlocked, Gmail cap 500/day.
-                    </p>
-                  </div>
-                </div>
-
-                {/* Option 3: Custom Plan */}
-                <div
-                  onClick={() => setCreateForm({ ...createForm, plan: "CUSTOM" })}
-                  className={`p-3.5 rounded-xl border cursor-pointer transition-all flex items-start gap-3 ${
-                    createForm.plan === "CUSTOM"
-                      ? "border-purple-500 bg-purple-500/10 shadow-glow-sm"
-                      : "border-white/10 bg-white/[0.02] hover:bg-white/[0.04]"
-                  }`}
-                >
-                  <input
-                    type="radio"
-                    name="plan"
-                    checked={createForm.plan === "CUSTOM"}
-                    onChange={() => setCreateForm({ ...createForm, plan: "CUSTOM" })}
-                    className="mt-0.5 text-purple-500 focus:ring-purple-400"
-                  />
-                  <div className="space-y-0.5">
-                    <div className="text-xs font-bold text-white flex items-center gap-2 flex-wrap">
-                      <span className="text-purple-300">CUSTOM PLAN</span>
-                      <span className="text-[10px] font-mono text-purple-300 bg-purple-500/20 px-1.5 rounded font-bold">
-                        Flexible
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-slate-400">
-                      Choose exact hours/days/months/lifetime, individual modules, email cap, Maps access &amp; custom price.
-                    </p>
-                  </div>
-                </div>
+                ))}
               </div>
             </div>
 
@@ -1122,11 +1069,13 @@ export function ClientProvisioningSection() {
                   value={createForm.agreedAmount}
                   onChange={(e) => setCreateForm({ ...createForm, agreedAmount: e.target.value })}
                   placeholder={
-                    createForm.plan === "ANNUAL"
-                      ? "Default: 100 USD"
-                      : createForm.plan === "CUSTOM"
-                      ? `Default: ${finalCustomPriceUsd} USD`
-                      : "Default: 25 USD"
+                    createForm.plan === "AGENCY"
+                      ? "Default: $99 / PKR 19,999"
+                      : createForm.plan === "BUSINESS"
+                      ? "Default: $49 / PKR 8,999"
+                      : createForm.plan === "PROFESSIONAL"
+                      ? "Default: $19 / PKR 3,999"
+                      : "Default: $9 / PKR 1,499"
                   }
                   className="w-full rounded-xl border border-white/10 bg-white/[0.04] px-3.5 py-2.5 text-xs font-mono text-white placeholder-slate-500 focus:border-blue-500 focus:outline-none"
                 />

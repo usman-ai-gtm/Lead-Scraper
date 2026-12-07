@@ -36,7 +36,62 @@ export async function POST(req: Request, { params }: RouteParams) {
     }
 
     const body = await req.json().catch(() => ({}));
-    const rawPlan = String(body.plan || "BASIC").toUpperCase();
+    const rawPlan = String(body.plan || "STARTER").toUpperCase();
+    const {
+      OFFICIAL_PLAN_ORDER,
+      OFFICIAL_PLAN_PRICES,
+      OFFICIAL_DEFAULT_QUOTAS,
+      getDefaultFeatureSetForPlan,
+    } = await import("@/lib/v3-entitlements");
+
+    if (OFFICIAL_PLAN_ORDER.includes(rawPlan as any)) {
+      const v3Plan = rawPlan as "STARTER" | "PROFESSIONAL" | "BUSINESS" | "AGENCY";
+      const currency = String(body.agreed_currency || body.currency || "USD").toUpperCase() === "PKR" ? "PKR" : "USD";
+      const billingAmount =
+        body.agreed_amount != null && String(body.agreed_amount).trim() !== "" && !Number.isNaN(Number(body.agreed_amount))
+          ? Number(body.agreed_amount)
+          : OFFICIAL_PLAN_PRICES[v3Plan][currency].amount;
+      const durationDays = Math.max(1, Math.min(3650, Number(body.duration_days || 30)));
+      const defaults = OFFICIAL_DEFAULT_QUOTAS[v3Plan];
+      const v3Features = getDefaultFeatureSetForPlan(v3Plan);
+      const planLabel = `${v3Plan.charAt(0) + v3Plan.slice(1).toLowerCase()} (${OFFICIAL_PLAN_PRICES[v3Plan][currency].display}/mo)`;
+      const convRes = await convertPreviewUserToPaid({
+        clientId,
+        adminId: Number(user.id || 2),
+        adminEmail: String(user.email || user.username || "master_owner_usman"),
+        plan: "CUSTOM",
+        customPriceUsd: currency === "USD" ? billingAmount : OFFICIAL_PLAN_PRICES[v3Plan].USD.amount,
+        agreedCurrency: currency,
+        durationValue: durationDays,
+        durationUnit: "days",
+        dailyEmailLimit: defaults.daily_emails,
+        googleMapsEnabled: true,
+        features: v3Features as any,
+        maxLeadsQuota: defaults.monthly_leads,
+        planLabel,
+        notes: body.notes ? String(body.notes) : `Converted from Free Preview to ${v3Plan} (${currency})`,
+      });
+      if (convRes.ok === false) {
+        return NextResponse.json({ detail: convRes.error }, { status: convRes.statusCode || 400 });
+      }
+      const { getNeonSql } = await import("@/lib/neon-db");
+      const sql = getNeonSql();
+      if (sql && convRes.client?.id) {
+        const expIso = new Date(Date.now() + durationDays * 86400_000).toISOString();
+        await sql.query(
+          `UPDATE users SET plan = $2::varchar, plan_type = $3::text, plan_label = $4::text, features_json = $5::jsonb WHERE id = $1`,
+          [convRes.client.id, v3Plan, v3Plan, planLabel, JSON.stringify(v3Features)]
+        );
+        await sql.query(
+          `INSERT INTO customer_subscriptions (user_id, workspace_id, plan_key, billing_currency, billing_amount, billing_interval, status, is_legacy, activated_at, expires_at, activated_by_user_id, notes)
+           VALUES ($1, $2, $3, $4, $5, 'monthly', 'ACTIVE', FALSE, NOW(), $6::timestamptz, $7, $8)
+           ON CONFLICT (user_id) DO UPDATE SET plan_key = EXCLUDED.plan_key, billing_currency = EXCLUDED.billing_currency, billing_amount = EXCLUDED.billing_amount, expires_at = EXCLUDED.expires_at, is_legacy = FALSE, status = 'ACTIVE'`,
+          [convRes.client.id, convRes.client.workspace_id, v3Plan, currency, billingAmount, expIso, Number(user.id || 2), `Converted to ${v3Plan}`]
+        );
+      }
+      return NextResponse.json({ status: "success", client: { ...convRes.client, plan: v3Plan, plan_type: v3Plan, plan_label: planLabel } });
+    }
+
     const plan: "BASIC" | "ANNUAL" | "LIFETIME" | "CUSTOM" =
       rawPlan === "ANNUAL" || rawPlan === "LIFETIME"
         ? "ANNUAL"

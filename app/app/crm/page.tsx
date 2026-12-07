@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useMemo } from "react";
 import Link from "next/link";
 import { api } from "@/lib/api";
+import { CrmTeamNotesSection } from "@/components/crm/CrmTeamNotesSection";
 import {
   Database, Plus, DollarSign, Calendar, TrendingUp, CheckCircle2,
   Building2, Users, ArrowRight, RefreshCw, Layers, ListFilter, Send,
@@ -837,6 +838,9 @@ export default function CRMPage() {
           </div>
         </div>
       )}
+
+      {/* 5B. ADVANCED TEAM CRM: COLLABORATION NOTES & TASKS (Business+) */}
+      <CrmTeamNotesSection />
 
       {/* 6. CREATE DEAL MODAL */}
       {dealModalOpen && (

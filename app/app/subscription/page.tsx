@@ -31,8 +31,7 @@ import {
   Wallet,
   Globe,
 } from "lucide-react";
-import { CustomPlanBuilder, PlanSelectionValue } from "@/components/payments/CustomPlanBuilder";
-import { BuilderDurationUnit, FixedOrCustomPlan } from "@/lib/custom-plans";
+import { V3PlanSelector, V3PlanSelection } from "@/components/payments/V3PlanSelector";
 import { doesMethodSupportCurrency, findCurrencyMeta } from "@/lib/currencies-iso4217";
 
 interface BankTransferDetails {
@@ -126,18 +125,12 @@ function SubscriptionPageInner() {
   const paymentStepRef = useRef<HTMLDivElement>(null);
   const detailsPanelRef = useRef<HTMLDivElement>(null);
 
-  const qpPlanRaw = String(searchParams.get("plan") || "BASIC").toUpperCase();
-  const initialPlan: FixedOrCustomPlan =
-    qpPlanRaw === "ANNUAL" || qpPlanRaw === "LIFETIME"
-      ? "ANNUAL"
-      : qpPlanRaw === "CUSTOM"
-      ? "CUSTOM"
-      : "BASIC";
-  const qpUnitRaw = String(searchParams.get("unit") || "hours").toLowerCase();
-  const initialUnit: BuilderDurationUnit =
-    qpUnitRaw === "days" || qpUnitRaw === "weeks" || qpUnitRaw === "months" ? qpUnitRaw : "hours";
-  const initialQty = Math.max(1, parseInt(searchParams.get("qty") || "1", 10) || 1);
-  const initialCurrency = String(searchParams.get("currency") || "USD").toUpperCase();
+  const qpPlanRaw = String(searchParams.get("plan") || "PROFESSIONAL").toUpperCase();
+  const initialPlanKey: "STARTER" | "PROFESSIONAL" | "BUSINESS" | "AGENCY" =
+    qpPlanRaw === "STARTER" || qpPlanRaw === "PROFESSIONAL" || qpPlanRaw === "BUSINESS" || qpPlanRaw === "AGENCY"
+      ? qpPlanRaw
+      : "PROFESSIONAL";
+  const initialCurrency: "PKR" | "USD" = String(searchParams.get("currency") || "USD").toUpperCase() === "PKR" ? "PKR" : "USD";
 
   const [loading, setLoading] = useState(true);
   const [nowTick, setNowTick] = useState<number>(Date.now());
@@ -163,21 +156,15 @@ function SubscriptionPageInner() {
   const [submissions, setSubmissions] = useState<PaymentSubmissionItem[]>([]);
   const [copiedField, setCopiedField] = useState<string | null>(null);
 
-  // Selected plan order synced with CustomPlanBuilder
-  const [orderSelection, setOrderSelection] = useState<PlanSelectionValue>({
-    plan: initialPlan,
-    durationUnit: initialPlan === "CUSTOM" ? initialUnit : initialPlan === "ANNUAL" ? "years" : "days",
-    durationValue: initialPlan === "CUSTOM" ? initialQty : initialPlan === "ANNUAL" ? 1 : 30,
-    includeGoogleMaps: initialPlan !== "BASIC",
-    priceUsd: initialPlan === "ANNUAL" ? 100 : initialPlan === "CUSTOM" ? initialQty : 25,
-    leadAllowance: initialPlan === "ANNUAL" ? 50000 : initialPlan === "CUSTOM" ? initialQty * 50 : 2500,
-    dailyEmailLimit: initialPlan === "ANNUAL" ? 500 : 10,
-    planLabel: initialPlan === "ANNUAL" ? "Annual Pro ($100 / Year)" : "Basic Plan ($25 / 30 Days)",
+  // Selected plan order synced with V3PlanSelector
+  const [v3Selection, setV3Selection] = useState<V3PlanSelection>({
+    planKey: initialPlanKey,
+    planName: initialPlanKey.charAt(0) + initialPlanKey.slice(1).toLowerCase(),
     currency: initialCurrency,
-    exchangeRate: 1,
-    convertedAmount: initialPlan === "ANNUAL" ? 100 : 25,
-    fxAvailable: true,
-    fxSource: "Base Pricing Currency",
+    amount: initialCurrency === "PKR" ? (initialPlanKey === "STARTER" ? 1499 : initialPlanKey === "BUSINESS" ? 8999 : initialPlanKey === "AGENCY" ? 19999 : 3999) : (initialPlanKey === "STARTER" ? 9 : initialPlanKey === "BUSINESS" ? 49 : initialPlanKey === "AGENCY" ? 99 : 19),
+    displayPrice: initialCurrency === "PKR" ? "PKR 3,999" : "$19",
+    isStartingFrom: initialPlanKey === "AGENCY",
+    quotas: {},
   });
 
   // Payment method choice ("OTHER" or method id) & proof upload state
@@ -274,20 +261,16 @@ function SubscriptionPageInner() {
   const displayEmail = String(liveProfile?.email || displayUsername);
   const displayCurrentPlan = String(
     liveProfile?.plan_label ||
-      (isCustom
-        ? "Custom Plan"
-        : isAnnual
-        ? "Annual Pro ($100 / Year)"
-        : isLifetime
-        ? "Legacy Lifetime Plan"
+      (isLifetime
+        ? "Legacy Lifetime (Retired)"
         : isActive
-        ? "Basic Plan ($25 / 30 Days)"
+        ? `${planTypeUpper || "Active"} Plan`
         : "Free Preview / Inactive")
   );
   const waDigits = whatsappNumber ? whatsappNumber.replace(/[^0-9]/g, "") : "";
   const WHATSAPP_LINK = waDigits
     ? `https://wa.me/${waDigits}?text=${encodeURIComponent(
-        `Hello Usman, I need help with payment / subscription.\nUsername: ${displayUsername}\nSelected Package: ${orderSelection.planLabel}\nCurrent Plan: ${displayCurrentPlan}`
+        `Hello Usman, I need help with payment / subscription.\nUsername: ${displayUsername}\nSelected Package: ${v3Selection.planName} (${v3Selection.displayPrice}/mo ${v3Selection.currency})\nCurrent Plan: ${displayCurrentPlan}`
       )}`
     : null;
 
@@ -306,9 +289,8 @@ function SubscriptionPageInner() {
     setTimeout(() => setCopiedField(null), 1800);
   };
 
-  // Part 6: Automatic smooth scroll + accessible focus when user clicks Choose Basic / Choose Lifetime / Use This Custom
-  const handlePlanCommitted = (sel: PlanSelectionValue) => {
-    setOrderSelection(sel);
+  const handlePlanCommitted = (sel: V3PlanSelection) => {
+    setV3Selection(sel);
     setHighlightedStep(true);
     setTimeout(() => setHighlightedStep(false), 1800);
     setTimeout(() => {
@@ -356,13 +338,8 @@ function SubscriptionPageInner() {
       const formData = new FormData();
       formData.append("file", proofFile);
       formData.append("username", displayUsername);
-      formData.append("requested_plan", orderSelection.plan);
-      formData.append("currency", orderSelection.currency || "USD");
-      formData.append("include_google_maps", orderSelection.includeGoogleMaps ? "true" : "false");
-      if (orderSelection.plan === "CUSTOM") {
-        formData.append("custom_duration_unit", orderSelection.durationUnit);
-        formData.append("custom_duration_value", String(orderSelection.durationValue || 1));
-      }
+      formData.append("requested_plan", v3Selection.planKey);
+      formData.append("currency", v3Selection.currency);
       formData.append("payment_method_id", String(activeMethod.id));
       formData.append("payment_method_name", activeMethod.name);
       formData.append("idempotency_key", idempotencyKey);
@@ -420,7 +397,16 @@ function SubscriptionPageInner() {
   };
 
   const liveCountdownText = formatCountdown(liveProfile?.subscription_expires_at, isLifetime, nowTick);
-  const selectedCurrencyMeta = findCurrencyMeta(orderSelection.currency);
+  const selectedCurrencyMeta = findCurrencyMeta(v3Selection.currency);
+  const orderSelection = {
+    plan: v3Selection.planKey,
+    planLabel: `${v3Selection.planName} (${v3Selection.displayPrice}/mo)`,
+    currency: v3Selection.currency,
+    priceUsd: v3Selection.currency === "USD" ? v3Selection.amount : 0,
+    convertedAmount: v3Selection.amount,
+    fxAvailable: true,
+    leadAllowance: v3Selection.quotas?.monthly_leads?.limit ?? 2500,
+  };
   // Always display ALL Owner-configured active payment methods regardless of currency selected
   const methodsToRender = methods;
   const selectedMethodObj =
@@ -430,9 +416,7 @@ function SubscriptionPageInner() {
   const activeFeaturesList = Object.entries(liveProfile?.features || {}).filter(([, val]) => Boolean(val));
 
   const formatPayableText = () =>
-    orderSelection.currency === "USD" || !orderSelection.fxAvailable
-      ? `$${orderSelection.priceUsd.toFixed(2)} USD`
-      : `${orderSelection.convertedAmount.toLocaleString()} ${orderSelection.currency} ($${orderSelection.priceUsd} USD)`;
+    `${v3Selection.displayPrice} / month (${v3Selection.currency})`;
 
   const renderSelectedMethodDetails = (m: PaymentMethodItem) => {
     const bd = m.details_json || {};
@@ -737,10 +721,12 @@ function SubscriptionPageInner() {
               <h2 className="text-xl font-black text-white mt-1.5">{displayCurrentPlan}</h2>
               <p className="text-xs text-slate-300 mt-0.5">
                 {isActive
-                  ? "Your subscription is active cleanly from database verification. You do not need to buy another plan unless you want to upgrade or extend."
+                  ? liveProfile?.is_legacy
+                    ? "LEGACY / RETIRED plan active cleanly — 100% of your existing access is preserved. You may upgrade anytime below."
+                    : "Your subscription is verified in Neon PostgreSQL. Track your real monthly quotas or switch tiers below."
                   : isExpired
-                  ? "Your timed subscription has expired. Choose a fixed or custom package below to renew without losing your workspace or saved leads."
-                  : "Free Preview / Trial state. Pick Basic ($25), Annual Pro ($100/Year), or a Custom package below and submit payment proof to activate this account."}
+                  ? "Your timed subscription has expired. Choose Starter, Professional, Business, or Agency below to renew."
+                  : "Free Preview / Trial state. Choose Starter, Professional, Business, or Agency in PKR or USD below and upload payment proof to activate."}
               </p>
             </div>
           </div>
@@ -859,27 +845,69 @@ function SubscriptionPageInner() {
         </div>
       </div>
 
-      {/* SECTION A: UPGRADE / BUY PACKAGE (PART 6 AUTO-SCROLL SOURCE) */}
-      <div className="space-y-3 pt-2 border-t border-white/[0.08]">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div>
-            <h2 className="text-lg font-extrabold text-white">
-              {isActive ? "Optional Upgrade, Renewal, or Custom Package Extension" : "Step 1 — Choose a Plan or Build a Custom Package"}
-            </h2>
-            <p className="text-xs text-slate-400">
-              Click <strong>Choose Basic</strong>, <strong>Choose Annual Pro</strong>, or <strong>Use This Custom</strong> to save your package and jump straight to payment selection below.
-            </p>
+      {/* V3 PLAN QUOTA METERS */}
+      {liveProfile?.quotas && (
+        <div className="rounded-2xl border border-white/10 bg-[#0c1017] p-5 space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300">Live Platform Quota Usage &amp; Caps</h3>
+            {(liveProfile?.overrides_applied?.length || 0) > 0 && (
+              <span className="text-[10px] px-2 py-0.5 rounded bg-purple-500/20 text-purple-300 font-bold">
+                {liveProfile.overrides_applied.length} Temporary Override(s) Active
+              </span>
+            )}
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
+            {Object.entries(liveProfile.quotas as Record<string, any>).map(([qKey, qVal]) => {
+              const lim = Number(qVal?.limit ?? 0);
+              const used = Number(qVal?.used ?? 0);
+              const pct = lim > 0 ? Math.min(100, Math.round((used / lim) * 100)) : 0;
+              return (
+                <div key={qKey} className="rounded-xl border border-white/10 bg-black/35 p-3 space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-semibold text-slate-300 capitalize">{qKey.replace(/_/g, " ")}</span>
+                    <span className="font-mono text-[11px] text-white font-bold">
+                      {used.toLocaleString()} / {lim < 0 ? "Unlimited" : lim.toLocaleString()}
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
+                    <div className="h-full bg-blue-500 transition-all" style={{ width: `${lim < 0 ? 10 : pct}%` }} />
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
+      )}
 
-        <CustomPlanBuilder
-          initialPlan={initialPlan}
-          initialUnit={initialUnit}
-          initialQty={initialQty}
+      {/* SECTION A: UPGRADE / BUY PACKAGE */}
+      <div className="space-y-4 pt-2 border-t border-white/[0.08]">
+        <div>
+          <h2 className="text-lg font-extrabold text-white">
+            {isActive ? "Step 1 — Upgrade or Switch Plan (PKR & USD)" : "Step 1 — Choose Starter, Professional, Business, or Agency"}
+          </h2>
+          <p className="text-xs text-slate-400">
+            Select your market currency (PKR or USD) and click a plan tier, then complete your transfer below.
+          </p>
+        </div>
+
+        <V3PlanSelector
+          initialPlan={initialPlanKey}
           initialCurrency={initialCurrency}
-          activePlanType={isActive ? planTypeUpper : null}
-          onChange={(sel) => setOrderSelection(sel)}
-          onPlanCommitted={handlePlanCommitted}
+          activePlanKey={planTypeUpper}
+          onSelect={(sel) => setV3Selection(sel)}
+          renderCta={() => (
+            <button
+              type="button"
+              onClick={() => {
+                setHighlightedStep(true);
+                setTimeout(() => setHighlightedStep(false), 1800);
+                paymentStepRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+              }}
+              className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold cursor-pointer"
+            >
+              Proceed to Payment Methods ↓
+            </button>
+          )}
         />
       </div>
 
@@ -908,19 +936,9 @@ function SubscriptionPageInner() {
           </div>
 
           <span className="text-[11px] font-mono px-3 py-1 rounded-full bg-white/[0.04] border border-white/10 text-slate-300 self-start">
-            {orderSelection.includeGoogleMaps ? "Google Maps Included" : "Google Maps Not Included"}
+            {orderSelection.currency === "PKR" ? "Pakistan (PKR)" : "International (USD)"}
           </span>
         </div>
-
-        {/* Honest Currency Compatibility & USDT Network Guard */}
-        {orderSelection.currency === "USDT" && (
-          <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/35 text-xs text-amber-100 flex items-start gap-2.5">
-            <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
-            <div>
-              <strong>USDT — TRC20 Network Note:</strong> All Owner-configured payment channels remain selectable below. Only crypto channels marked TRC20 accept USDT settlement directly.
-            </div>
-          </div>
-        )}
 
         {/* All Configured Active Payment Method Cards (always visible regardless of currency selected) */}
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
@@ -1089,24 +1107,18 @@ function SubscriptionPageInner() {
               <strong className="text-blue-300 break-words block leading-snug">{orderSelection.plan}</strong>
             </div>
             <div className="p-3 rounded-xl bg-white/[0.03] border border-white/10 min-w-0">
-              <span className="text-[10px] text-slate-400 font-sans block mb-0.5">Duration</span>
-              <strong className="text-purple-300 break-words block leading-snug">
-                {orderSelection.durationUnit === "lifetime"
-                  ? "Lifetime"
-                  : orderSelection.durationUnit === "years"
-                  ? `${orderSelection.durationValue || 1} Year (12 Months)`
-                  : `${orderSelection.durationValue} ${orderSelection.durationUnit}`}
-              </strong>
+              <span className="text-[10px] text-slate-400 font-sans block mb-0.5">Billing Interval</span>
+              <strong className="text-purple-300 break-words block leading-snug">Monthly (30 Days)</strong>
             </div>
             <div className="p-3 rounded-xl bg-white/[0.03] border border-white/10 min-w-0">
               <span className="text-[10px] text-slate-400 font-sans block mb-0.5">Lead Allowance</span>
-              <strong className="text-white break-words block leading-snug">{orderSelection.leadAllowance.toLocaleString()}</strong>
+              <strong className="text-white break-words block leading-snug">
+                {orderSelection.leadAllowance < 0 ? "Unlimited" : orderSelection.leadAllowance.toLocaleString()}
+              </strong>
             </div>
             <div className="p-3 rounded-xl bg-white/[0.03] border border-white/10 min-w-0">
               <span className="text-[10px] text-slate-400 font-sans block mb-0.5">Google Maps</span>
-              <strong className={`break-words block leading-snug ${orderSelection.includeGoogleMaps ? "text-amber-300" : "text-rose-300"}`}>
-                {orderSelection.includeGoogleMaps ? "Included" : "Excluded"}
-              </strong>
+              <strong className="break-words block leading-snug text-amber-300">Included</strong>
             </div>
             <div className="p-3 rounded-xl bg-white/[0.03] border border-white/10 min-w-0">
               <span className="text-[10px] text-slate-400 font-sans block mb-0.5">Payment Method</span>

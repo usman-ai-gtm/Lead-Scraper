@@ -1,394 +1,390 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useEffect, useState } from "react";
+import Link from "next/link";
+import { useAuth } from "@/lib/auth-context";
 import {
-  Plug, CheckCircle2, AlertCircle, ExternalLink, Settings,
-  RefreshCw, ShieldCheck, Mail, MessageSquare, Database,
-  Terminal, Share2, Users, Key, Lock, ArrowRight, Check
+  Plug, CheckCircle2, AlertTriangle, KeyRound, Webhook, Settings2, Lock,
+  RefreshCw, Play, Trash2, Copy, Check, Plus, X
 } from "lucide-react";
-import { api } from "@/lib/api";
 
-interface Connector {
-  id: string;
-  name: string;
-  category: string;
-  icon: string;
-  description: string;
-  env_keys: string[];
-  auth_type: string;
-  scopes: string[];
-  docs_url: string;
-  status: "CONNECTED" | "NOT_CONNECTED";
-  missing_keys: string[];
-  last_sync: string;
-  health: string;
-}
-
-export default function IntegrationsPage() {
-  const [connectors, setConnectors] = useState<Connector[]>([]);
+export default function IntegrationsEcosystemPage() {
+  const { user } = useAuth();
   const [loading, setLoading] = useState(true);
-  const [selectedConnector, setSelectedConnector] = useState<Connector | null>(null);
-  const [testingId, setTestingId] = useState<string | null>(null);
-  const [testResult, setTestResult] = useState<{ id: string; success: boolean; message: string } | null>(null);
-  const [filterCategory, setFilterCategory] = useState("ALL");
-  const [configInputs, setConfigInputs] = useState<Record<string, string>>({});
-  const [saving, setSaving] = useState(false);
+  const [integrations, setIntegrations] = useState<any[]>([]);
+  const [apiKeys, setApiKeys] = useState<any[]>([]);
+  const [webhooks, setWebhooks] = useState<any[]>([]);
+  const [entitlements, setEntitlements] = useState<any>({});
+  const [categoryFilter, setCategoryFilter] = useState("ALL");
 
-  useEffect(() => {
-    loadConnectors();
-  }, []);
+  // Config Modal
+  const [editing, setEditing] = useState<any>(null);
+  const [formValues, setFormValues] = useState<Record<string, string>>({});
+  const [testingKey, setTestingKey] = useState<string | null>(null);
+  const [banner, setBanner] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
-  const loadConnectors = async () => {
+  // API Key & Webhook inputs
+  const [newKeyName, setNewKeyName] = useState("");
+  const [createdPlainKey, setCreatedPlainKey] = useState<string | null>(null);
+  const [copiedKey, setCopiedKey] = useState(false);
+  const [whName, setWhName] = useState("");
+  const [whUrl, setWhUrl] = useState("");
+
+  const authHeaders = () => {
+    const token = typeof window !== "undefined" ? localStorage.getItem("usman_gtm_token") : "";
+    return { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) };
+  };
+
+  const loadData = async () => {
     setLoading(true);
     try {
-      const res = await api.get<{ integrations: Connector[] }>("/integrations");
-      if (res && res.integrations) {
-        setConnectors(res.integrations);
+      const res = await fetch("/api/integrations", { headers: authHeaders(), cache: "no-store" });
+      if (res.ok) {
+        const d = await res.json();
+        setIntegrations(d.integrations || []);
+        setApiKeys(d.api_keys || []);
+        setWebhooks(d.webhooks || []);
+        setEntitlements(d.entitlements || {});
       }
-    } catch {
-      // Fallback
-      setConnectors([
-        {
-          id: "mcp-protocol",
-          name: "Model Context Protocol (MCP) Host",
-          category: "Developer & AI",
-          icon: "terminal",
-          description: "Expose USMAN AI GTM tools, lead databases, and GTM memory to external IDEs and compatible MCP clients.",
-          env_keys: [],
-          auth_type: "Local SSE / stdio MCP Server",
-          scopes: ["read_leads", "execute_feature", "query_intelligence"],
-          docs_url: "https://modelcontextprotocol.io/",
-          status: "CONNECTED",
-          missing_keys: [],
-          last_sync: "Synchronized",
-          health: "OPTIMAL"
-        },
-        {
-          id: "google-workspace",
-          name: "Google Workspace & Gmail",
-          category: "Email & Calendar",
-          icon: "mail",
-          description: "Enterprise OAuth2 connection for multi-inbox cold email sending, reply tracking, and thread synchronization.",
-          env_keys: ["GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET"],
-          auth_type: "OAuth 2.0 (Official Google Cloud Console)",
-          scopes: ["https://www.googleapis.com/auth/gmail.send", "https://www.googleapis.com/auth/gmail.readonly"],
-          docs_url: "https://console.cloud.google.com/apis/credentials",
-          status: "NOT_CONNECTED",
-          missing_keys: ["GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET"],
-          last_sync: "Never",
-          health: "AWAITING_CREDENTIALS"
-        },
-        {
-          id: "meta-whatsapp",
-          name: "Meta WhatsApp Business Cloud API",
-          category: "Messaging",
-          icon: "message-square",
-          description: "Official Meta Cloud API integration for template messaging, interactive buttons, and real-time inbound webhook processing.",
-          env_keys: ["META_ACCESS_TOKEN", "WHATSAPP_PHONE_NUMBER_ID"],
-          auth_type: "Meta System User Permanent Token",
-          scopes: ["whatsapp_business_messaging", "whatsapp_business_management"],
-          docs_url: "https://developers.facebook.com/docs/whatsapp/cloud-api",
-          status: "NOT_CONNECTED",
-          missing_keys: ["META_ACCESS_TOKEN", "WHATSAPP_PHONE_NUMBER_ID"],
-          last_sync: "Never",
-          health: "AWAITING_CREDENTIALS"
-        }
-      ]);
     } finally {
       setLoading(false);
     }
   };
 
-  const handleTest = async (connector: Connector) => {
-    setTestingId(connector.id);
-    setTestResult(null);
+  useEffect(() => {
+    void loadData();
+  }, [user?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const handleTest = async (connectorKey: string) => {
+    setTestingKey(connectorKey);
+    setBanner(null);
     try {
-      const res = await api.post<any>(`/integrations/${connector.id}/test`, {});
-      setTestResult({
-        id: connector.id,
-        success: res.connected,
-        message: res.message
+      const res = await fetch(`/api/integrations/${encodeURIComponent(connectorKey)}/test`, {
+        method: "POST",
+        headers: authHeaders(),
       });
-    } catch (e: any) {
-      setTestResult({
-        id: connector.id,
-        success: false,
-        message: e.message || "Failed to reach endpoint."
+      const d = await res.json();
+      setBanner({
+        type: d.ok ? "ok" : "err",
+        text: `${connectorKey}: ${d.detail || d.status || "Tested"}`,
       });
+      await loadData();
     } finally {
-      setTestingId(null);
+      setTestingKey(null);
     }
   };
 
-  const handleSaveConfig = async () => {
-    if (!selectedConnector) return;
-    setSaving(true);
-    try {
-      await api.post<any>(`/integrations/${selectedConnector.id}/configure`, {
-        credentials: configInputs
-      });
-      alert(`Configuration updated for ${selectedConnector.name}. In production, ensure environment variables are provisioned.`);
-      setSelectedConnector(null);
-      loadConnectors();
-    } catch (e: any) {
-      alert("Failed to save configuration: " + e.message);
-    } finally {
-      setSaving(false);
-    }
-  };
+  const categories = ["ALL", ...Array.from(new Set(integrations.map((i) => i.category)))];
+  const visible = categoryFilter === "ALL" ? integrations : integrations.filter((i) => i.category === categoryFilter);
 
-  const getIcon = (type: string) => {
-    switch (type) {
-      case "mail": return <Mail className="h-5 w-5 text-blue-400" />;
-      case "message-square": return <MessageSquare className="h-5 w-5 text-emerald-400" />;
-      case "database": return <Database className="h-5 w-5 text-purple-400" />;
-      case "terminal": return <Terminal className="h-5 w-5 text-amber-400" />;
-      case "users": return <Users className="h-5 w-5 text-sky-400" />;
-      default: return <Plug className="h-5 w-5 text-slate-400" />;
-    }
-  };
-
-  const categories = ["ALL", "Email & Calendar", "Messaging", "CRM Systems", "Social & Recon", "Developer & AI", "Automation"];
-  const filtered = filterCategory === "ALL" ? connectors : connectors.filter(c => c.category === filterCategory);
+  if (loading) {
+    return (
+      <div className="p-8 text-slate-300 flex items-center gap-2">
+        <RefreshCw className="h-5 w-5 animate-spin text-blue-400" /> Loading Integration Ecosystem...
+      </div>
+    );
+  }
 
   return (
-    <div className="space-y-8 max-w-7xl mx-auto pb-16">
-      {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-white/[0.08] pb-6">
+    <div className="p-6 max-w-7xl mx-auto space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2 mb-1">
-            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-indigo-500/10 border border-indigo-500/20 text-indigo-400">
-              Enterprise Connector Hub
-            </span>
-            <span className="text-xs text-slate-400">• Section 52 & 71 Compliance</span>
-          </div>
-          <h1 className="text-3xl font-extrabold tracking-tight text-white flex items-center gap-3">
-            Connected Integrations & Gateways
+          <h1 className="text-2xl font-extrabold text-white flex items-center gap-2.5">
+            <Plug className="h-6 w-6 text-blue-400" /> Integrations Ecosystem, API Keys & Webhooks
           </h1>
-          <p className="text-sm text-slate-400 mt-1 max-w-2xl">
-            Strictly authentic integrations. Every service reports genuine credentials status—no simulated connections or fake tokens.
+          <p className="text-xs text-slate-400 mt-1">
+            All connector credentials are AES-256-CBC encrypted per workspace and tested live against real endpoints.
           </p>
         </div>
+        <Link href="/app/gmail-health" className="px-4 py-2 rounded-xl bg-emerald-600/20 border border-emerald-500/30 text-emerald-300 text-xs font-bold">
+          Open Gmail Deliverability & Health →
+        </Link>
+      </div>
 
-        <button
-          onClick={loadConnectors}
-          className="flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold bg-white/[0.05] hover:bg-white/[0.1] text-slate-300 border border-white/[0.1] transition-all"
+      {banner && (
+        <div
+          className={`rounded-xl border px-4 py-2.5 text-xs flex items-center justify-between ${
+            banner.type === "ok"
+              ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-200"
+              : "border-rose-500/30 bg-rose-500/10 text-rose-200"
+          }`}
         >
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-          Audit Credentials
-        </button>
-      </div>
-
-      {/* Security & Honest Status Banner */}
-      <div className="rounded-2xl bg-[#0d121f] border border-blue-500/20 p-5 flex items-start gap-4">
-        <div className="p-2.5 rounded-xl bg-blue-500/10 border border-blue-500/20 text-blue-400 shrink-0">
-          <ShieldCheck className="h-5 w-5" />
+          <span>{banner.text}</span>
+          <button type="button" onClick={() => setBanner(null)}><X className="h-3.5 w-3.5" /></button>
         </div>
-        <div className="space-y-1">
-          <h3 className="text-sm font-bold text-white">Cryptographic Isolation & Zero-Leakage Architecture</h3>
-          <p className="text-xs text-slate-400 leading-relaxed">
-            All API credentials, OAuth client secrets, and Meta permanent tokens reside exclusively on the server in encrypted storage.
-            Unconfigured services are visibly marked as <span className="text-amber-400 font-semibold">Not Connected</span> with verified configuration walkthroughs.
-          </p>
-        </div>
-      </div>
+      )}
 
-      {/* Filter Tabs */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-2 border-b border-white/[0.06]">
-        {categories.map(cat => (
+      {/* Category Filter */}
+      <div className="flex flex-wrap gap-2">
+        {categories.map((c) => (
           <button
-            key={cat}
-            onClick={() => setFilterCategory(cat)}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all ${
-              filterCategory === cat
-                ? "bg-blue-600 text-white shadow-glow-sm"
-                : "text-slate-400 hover:text-white hover:bg-white/[0.05]"
+            key={c}
+            type="button"
+            onClick={() => setCategoryFilter(c)}
+            className={`px-3 py-1.5 rounded-xl text-xs font-semibold border ${
+              categoryFilter === c ? "bg-blue-600 text-white border-blue-500" : "bg-[#0d121f] text-slate-400 border-white/10"
             }`}
           >
-            {cat}
+            {c}
           </button>
         ))}
       </div>
 
       {/* Connectors Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-        {filtered.map(connector => (
-          <div
-            key={connector.id}
-            className="flex flex-col justify-between rounded-2xl bg-[#0e1320] border border-white/[0.08] hover:border-blue-500/40 p-5 transition-all group hover:shadow-glow-sm"
-          >
-            <div>
-              <div className="flex items-start justify-between gap-3 mb-3">
-                <div className="flex items-center gap-3">
-                  <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/[0.04] border border-white/[0.08]">
-                    {getIcon(connector.icon)}
-                  </div>
-                  <div>
-                    <h3 className="text-sm font-bold text-white group-hover:text-blue-300 transition-colors">
-                      {connector.name}
-                    </h3>
-                    <span className="text-[10px] text-slate-400 font-mono">{connector.category}</span>
-                  </div>
-                </div>
-
-                <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                  connector.status === "CONNECTED"
-                    ? "bg-emerald-500/10 border border-emerald-500/30 text-emerald-400"
-                    : "bg-amber-500/10 border border-amber-500/30 text-amber-400"
-                }`}>
-                  {connector.status === "CONNECTED" ? "Connected" : "Not Connected"}
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        {visible.map((conn) => (
+          <div key={conn.connector_key} className="rounded-2xl border border-white/10 bg-[#0d121f] p-4 flex flex-col justify-between space-y-3">
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-sm font-bold text-white">{conn.name}</span>
+                <span
+                  className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                    conn.status === "CONNECTED"
+                      ? "bg-emerald-500/20 text-emerald-300"
+                      : conn.status === "CONFIGURED"
+                      ? "bg-sky-500/20 text-sky-300"
+                      : conn.status === "ERROR"
+                      ? "bg-rose-500/20 text-rose-300"
+                      : "bg-slate-800 text-slate-400"
+                  }`}
+                >
+                  {conn.status}
                 </span>
               </div>
-
-              <p className="text-xs text-slate-300 leading-relaxed mb-4">
-                {connector.description}
-              </p>
-
-              <div className="space-y-2 py-3 border-t border-b border-white/[0.06] text-[11px]">
-                <div className="flex justify-between text-slate-400">
-                  <span>Auth Mechanism:</span>
-                  <span className="text-slate-200 font-medium truncate max-w-[180px]">{connector.auth_type}</span>
-                </div>
-                <div className="flex justify-between text-slate-400">
-                  <span>Status:</span>
-                  <span className={connector.status === "CONNECTED" ? "text-emerald-400 font-bold" : "text-amber-400 font-medium"}>
-                    {connector.status === "CONNECTED" ? "Synchronized" : "Credentials Required"}
-                  </span>
-                </div>
-                {connector.missing_keys.length > 0 && (
-                  <div className="text-[10px] text-amber-400/80 bg-amber-500/5 p-2 rounded-lg border border-amber-500/10">
-                    Missing in environment: <span className="font-mono">{connector.missing_keys.join(", ")}</span>
-                  </div>
-                )}
-              </div>
+              <div className="text-[10px] text-slate-500">{conn.category} • {conn.auth_type}</div>
+              <p className="text-xs text-slate-400">{conn.description}</p>
+              {conn.masked_preview && (
+                <div className="text-[10px] text-emerald-300 font-mono">Saved secret: {conn.masked_preview}</div>
+              )}
+              {conn.last_error && (
+                <div className="text-[10px] text-rose-300 truncate">{conn.last_error}</div>
+              )}
             </div>
 
-            <div className="space-y-2 mt-4 pt-2">
-              {testResult && testResult.id === connector.id && (
-                <div className={`p-2.5 rounded-xl text-[11px] border ${
-                  testResult.success
-                    ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-300"
-                    : "bg-red-500/10 border-red-500/20 text-red-300"
-                }`}>
-                  {testResult.message}
-                </div>
+            <div className="flex items-center gap-2 pt-2 border-t border-white/10">
+              {!conn.unlocked ? (
+                <Link href="/app/subscription" className="w-full py-2 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs font-bold flex items-center justify-center gap-1.5">
+                  <Lock className="h-3.5 w-3.5" /> Requires Business+ Plan
+                </Link>
+              ) : conn.connector_key === "gmail" ? (
+                <>
+                  <Link href="/app/accounts" className="flex-1 py-2 rounded-xl bg-blue-600/20 text-blue-300 text-xs font-semibold text-center">
+                    Manage Gmail OAuth
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => void handleTest("gmail")}
+                    disabled={testingKey === "gmail"}
+                    className="px-3 py-2 rounded-xl border border-white/10 bg-white/[0.04] text-xs text-white"
+                  >
+                    {testingKey === "gmail" ? "..." : "Test"}
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditing(conn);
+                      setFormValues({ ...(conn.config_json || {}) });
+                    }}
+                    className="flex-1 py-2 rounded-xl border border-white/10 bg-white/[0.05] hover:bg-white/[0.1] text-white text-xs font-semibold inline-flex items-center justify-center gap-1"
+                  >
+                    <Settings2 className="h-3.5 w-3.5" /> Configure
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleTest(conn.connector_key)}
+                    disabled={testingKey === conn.connector_key}
+                    className="px-3.5 py-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/30 text-emerald-300 text-xs font-bold inline-flex items-center gap-1"
+                  >
+                    <Play className="h-3 w-3" /> {testingKey === conn.connector_key ? "Testing" : "Test"}
+                  </button>
+                </>
               )}
-
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={() => handleTest(connector)}
-                  disabled={testingId === connector.id}
-                  className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-semibold bg-white/[0.05] hover:bg-white/[0.1] text-slate-200 border border-white/[0.08] transition-all"
-                >
-                  <RefreshCw className={`h-3 w-3 ${testingId === connector.id ? "animate-spin" : ""}`} />
-                  {testingId === connector.id ? "Testing..." : "Test Connection"}
-                </button>
-                <button
-                  onClick={() => {
-                    setSelectedConnector(connector);
-                    setConfigInputs({});
-                  }}
-                  className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-500 text-white transition-all shadow-glow-sm"
-                >
-                  <Settings className="h-3 w-3" />
-                  Configure
-                </button>
-              </div>
             </div>
           </div>
         ))}
       </div>
 
-      {/* Configuration Drawer / Modal */}
-      {selectedConnector && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-xl bg-[#0c101d] border border-white/[0.12] rounded-2xl p-6 shadow-2xl space-y-5 animate-in fade-in zoom-in-95 duration-150">
-            <div className="flex items-start justify-between border-b border-white/[0.08] pb-4">
-              <div>
-                <div className="flex items-center gap-2 text-xs text-blue-400 font-mono mb-1">
-                  <Key className="h-3.5 w-3.5" />
-                  CONNECTOR SETUP
-                </div>
-                <h3 className="text-lg font-bold text-white">{selectedConnector.name}</h3>
-                <p className="text-xs text-slate-400 mt-0.5">{selectedConnector.auth_type}</p>
-              </div>
+      {/* Developer API Keys & Outgoing Webhooks */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div className="rounded-2xl border border-white/10 bg-[#0d121f] p-5 space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-bold text-white flex items-center gap-2">
+              <KeyRound className="h-4 w-4 text-amber-400" /> Developer REST API v1 Keys
+            </h2>
+            {!entitlements.developer_api && <span className="text-[10px] px-2 py-0.5 rounded bg-amber-500/20 text-amber-300">Business+ Required</span>}
+          </div>
+          <p className="text-[11px] text-slate-400">Endpoint: <code>GET/POST /api/v1/leads</code> with header <code>Authorization: Bearer usm_live_...</code></p>
+          {entitlements.developer_api && (
+            <div className="flex gap-2">
+              <input value={newKeyName} onChange={(e) => setNewKeyName(e.target.value)} placeholder="Key label (e.g. Zapier Prod)" className="flex-1 rounded-xl border border-white/10 bg-black/40 px-3 py-2 text-xs text-white" />
               <button
-                onClick={() => setSelectedConnector(null)}
-                className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-white/[0.05]"
+                type="button"
+                onClick={async () => {
+                  const res = await fetch("/api/integrations/api-keys", {
+                    method: "POST",
+                    headers: authHeaders(),
+                    body: JSON.stringify({ name: newKeyName || "API Key" }),
+                  });
+                  const d = await res.json();
+                  if (res.ok) {
+                    setCreatedPlainKey(d.plaintext_key);
+                    setNewKeyName("");
+                    await loadData();
+                  } else {
+                    setBanner({ type: "err", text: d.detail || "Failed" });
+                  }
+                }}
+                className="px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold inline-flex items-center gap-1"
               >
-                ✕
+                <Plus className="h-3.5 w-3.5" /> Generate Key
               </button>
             </div>
-
-            <div className="space-y-4">
-              <div className="rounded-xl bg-blue-500/5 border border-blue-500/20 p-3.5 text-xs text-slate-300 space-y-1.5">
-                <div className="font-bold text-white flex items-center gap-1.5">
-                  <ShieldCheck className="h-4 w-4 text-blue-400" />
-                  Production Credentials Walkthrough
+          )}
+          {createdPlainKey && (
+            <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-3 space-y-1">
+              <div className="text-[11px] font-bold text-emerald-300">Copy your secret API key now (shown once):</div>
+              <div className="flex items-center justify-between gap-2 font-mono text-xs text-white break-all">
+                <span>{createdPlainKey}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard.writeText(createdPlainKey);
+                    setCopiedKey(true);
+                  }}
+                  className="px-2 py-1 rounded bg-white/10 shrink-0"
+                >
+                  {copiedKey ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+                </button>
+              </div>
+            </div>
+          )}
+          <div className="space-y-1.5">
+            {apiKeys.map((k) => (
+              <div key={k.id} className="flex items-center justify-between text-xs bg-white/[0.02] px-3 py-2 rounded-xl border border-white/5">
+                <div>
+                  <div className="font-semibold text-white">{k.name} <span className="font-mono text-slate-400">({k.key_prefix}...)</span></div>
+                  <div className="text-[10px] text-slate-500">{k.is_active ? "Active" : "Revoked"}</div>
                 </div>
-                <p className="text-slate-400 leading-relaxed">
-                  Provide credentials below or set them in your deployment environment variables (.env / cloud secrets manager).
-                </p>
-                {selectedConnector.docs_url && (
-                  <a
-                    href={selectedConnector.docs_url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 text-blue-400 hover:text-blue-300 font-semibold pt-1"
+                {k.is_active && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await fetch(`/api/integrations/api-keys?id=${k.id}`, { method: "DELETE", headers: authHeaders() });
+                      await loadData();
+                    }}
+                    className="text-rose-400 hover:underline text-[11px]"
                   >
-                    Open Official Provider Developer Console <ExternalLink className="h-3 w-3" />
-                  </a>
+                    Revoke
+                  </button>
                 )}
               </div>
+            ))}
+          </div>
+        </div>
 
-              {selectedConnector.env_keys.length > 0 ? (
-                selectedConnector.env_keys.map(key => (
-                  <div key={key}>
-                    <label className="block text-xs font-bold text-slate-300 font-mono mb-1">
-                      {key}
-                    </label>
-                    <input
-                      type="password"
-                      placeholder={`Enter ${key}...`}
-                      value={configInputs[key] || ""}
-                      onChange={(e) => setConfigInputs({ ...configInputs, [key]: e.target.value })}
-                      className="w-full bg-[#121829] border border-white/[0.1] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-blue-500 font-mono"
-                    />
-                  </div>
-                ))
-              ) : (
-                <div className="p-4 rounded-xl bg-white/[0.03] border border-white/[0.06] text-xs text-slate-300">
-                  This integration operates natively via the local runtime and does not require third-party API credentials.
-                </div>
-              )}
-
-              {selectedConnector.scopes.length > 0 && (
-                <div>
-                  <div className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-1.5">Authorized Scopes:</div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {selectedConnector.scopes.map(s => (
-                      <span key={s} className="px-2 py-0.5 rounded-md bg-white/[0.04] border border-white/[0.08] text-[10px] text-slate-300 font-mono">
-                        {s}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              )}
+        {/* Outgoing Webhooks */}
+        <div className="rounded-2xl border border-white/10 bg-[#0d121f] p-5 space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-bold text-white flex items-center gap-2">
+              <Webhook className="h-4 w-4 text-purple-400" /> Outgoing Event Webhooks
+            </h2>
+            {!entitlements.webhooks && <span className="text-[10px] px-2 py-0.5 rounded bg-amber-500/20 text-amber-300">Business+ Required</span>}
+          </div>
+          {entitlements.webhooks && (
+            <div className="space-y-2">
+              <input value={whName} onChange={(e) => setWhName(e.target.value)} placeholder="Webhook name" className="w-full rounded-xl border border-white/10 bg-black/40 px-3 py-2 text-xs text-white" />
+              <div className="flex gap-2">
+                <input value={whUrl} onChange={(e) => setWhUrl(e.target.value)} placeholder="https://hooks.yourdomain.com/usman-events" className="flex-1 rounded-xl border border-white/10 bg-black/40 px-3 py-2 text-xs text-white" />
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const res = await fetch("/api/integrations/webhooks", {
+                      method: "POST",
+                      headers: authHeaders(),
+                      body: JSON.stringify({ name: whName || "Event Webhook", target_url: whUrl }),
+                    });
+                    const d = await res.json();
+                    if (res.ok) {
+                      setWhName(""); setWhUrl("");
+                      setBanner({ type: "ok", text: `Webhook added. Signing secret: ${d.signing_secret}` });
+                      await loadData();
+                    } else {
+                      setBanner({ type: "err", text: d.detail || "Failed" });
+                    }
+                  }}
+                  className="px-4 py-2 rounded-xl bg-purple-600 text-white text-xs font-bold"
+                >
+                  Add Webhook
+                </button>
+              </div>
             </div>
+          )}
+          <div className="space-y-1.5">
+            {webhooks.map((w) => (
+              <div key={w.id} className="flex items-center justify-between text-xs bg-white/[0.02] px-3 py-2 rounded-xl border border-white/5">
+                <div className="min-w-0">
+                  <div className="font-semibold text-white truncate">{w.name}</div>
+                  <div className="text-[10px] text-slate-400 truncate">{w.target_url}</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await fetch(`/api/integrations/webhooks?id=${w.id}`, { method: "DELETE", headers: authHeaders() });
+                    await loadData();
+                  }}
+                  className="text-rose-400 shrink-0 ml-2"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
 
-            <div className="flex items-center justify-end gap-3 pt-3 border-t border-white/[0.08]">
+      {/* Configure Connector Modal */}
+      {editing && (
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-2xl border border-white/15 bg-[#0d121f] p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-white">Configure {editing.name}</h3>
+              <button type="button" onClick={() => setEditing(null)}><X className="h-4 w-4 text-slate-400" /></button>
+            </div>
+            <div className="space-y-3">
+              {(editing.config_fields || []).map((f: any) => (
+                <div key={f.key}>
+                  <label className="text-[11px] font-semibold text-slate-300">{f.label}</label>
+                  <input
+                    type={f.secret ? "password" : "text"}
+                    value={formValues[f.key] || ""}
+                    onChange={(e) => setFormValues((prev) => ({ ...prev, [f.key]: e.target.value }))}
+                    placeholder={f.placeholder}
+                    className="w-full mt-1 rounded-xl border border-white/10 bg-black/50 px-3 py-2 text-xs text-white"
+                  />
+                </div>
+              ))}
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setEditing(null)} className="px-4 py-2 rounded-xl border border-white/10 text-xs text-slate-300">Cancel</button>
               <button
-                onClick={() => setSelectedConnector(null)}
-                className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-400 hover:text-white"
+                type="button"
+                onClick={async () => {
+                  const res = await fetch(`/api/integrations/${encodeURIComponent(editing.connector_key)}/configure`, {
+                    method: "POST",
+                    headers: authHeaders(),
+                    body: JSON.stringify(formValues),
+                  });
+                  const d = await res.json();
+                  setEditing(null);
+                  setBanner({ type: res.ok ? "ok" : "err", text: d.message || d.detail });
+                  await loadData();
+                }}
+                className="px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold"
               >
-                Cancel
-              </button>
-              <button
-                onClick={handleSaveConfig}
-                disabled={saving}
-                className="flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-500 text-white transition-all disabled:opacity-50 shadow-glow-sm"
-              >
-                {saving ? "Saving..." : "Save Configuration"}
+                Encrypt & Save
               </button>
             </div>
           </div>

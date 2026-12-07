@@ -112,7 +112,7 @@ function SignupFormContent() {
             </div>
             <h1 className="text-2xl font-bold text-white">Create Customer Account</h1>
             <p className="text-xs text-slate-400 mt-1">
-              Start in Free Preview mode, choose Basic ($25), Annual Pro ($100/Yr), or a Custom package, and submit payment proof directly inside your account.
+              Start in Free Preview mode, choose Starter, Professional, Business, or Agency in PKR or USD, and submit payment proof directly inside your account.
             </p>
           </div>
 

@@ -44,13 +44,16 @@ export default function TermsPage() {
               </p>
               <ul className="list-disc list-inside space-y-1.5 text-slate-400 pl-2">
                 <li>
-                  <strong className="text-white">Basic Plan ($25 / 30 Days):</strong> Grants access to Find Leads, Saved Leads, Search History, Business Profile, XLSX/PDF/CSV/JSON exports, AI Assistant, and up to 10 cold emails per UTC day for 30 consecutive days (Google Maps excluded). Accounts lock automatically upon expiry until renewed.
+                  <strong className="text-white">Starter (PKR 1,499/mo | USD $9/mo):</strong> Lead generation, Find Leads, single-country Maps, Saved Leads, Basic CRM, exports, AI email drafts, standard Gmail connect &amp; 2 active visual workflows (500 runs/mo).
                 </li>
                 <li>
-                  <strong className="text-white">Annual Pro Plan ($100 / Year):</strong> Grants 12 months (365 days) of access to all platform modules including Google Maps Lead Search, Personalized Lead Emailing, and AI Lead Research (subject to fair Gmail daily safety caps of up to 500 emails/UTC day). Auto-expires after 1 year until renewed.
+                  <strong className="text-white">Professional (PKR 3,999/mo | USD $19/mo):</strong> Everything in Starter plus 10 active workflows (10,000 runs/mo), Contact Enrichment, Multi-step Email Campaigns &amp; Sequences, AI Lead Research, and Gmail Deliverability.
                 </li>
                 <li>
-                  <strong className="text-white">Custom Subscription Plans:</strong> Configurable pay-as-you-need duration tiers anchored strictly in USD: Hourly ($1/hour, 50 leads per hour), Daily ($15/day, 250 leads/day), Weekly ($50/week, 1,000 leads/week), and Monthly ($75/month, 5,000 leads/month). Local currency equivalents displayed via live market feeds are estimates; the Owner confirms actual received funds during manual verification.
+                  <strong className="text-white">Business (PKR 8,999/mo | USD $49/mo):</strong> Everything in Professional plus 50 active workflows (50,000 runs/mo), AI Agent Builder, Sandboxed JS/safe script nodes, Negative Review Intelligence, Lead Distribution, Developer API &amp; Advanced Team CRM.
+                </li>
+                <li>
+                  <strong className="text-white">Agency (PKR 19,999+/mo | USD $99+/mo):</strong> Multi-client Agency workspaces, team governance roles, client-level quota delegation, and customizable platform capacity.
                 </li>
               </ul>
               <p className="text-xs text-slate-400">

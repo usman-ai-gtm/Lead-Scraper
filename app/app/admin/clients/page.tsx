@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
+import Link from "next/link";
 import { ClientProvisioningSection } from "@/components/admin/ClientProvisioningSection";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
@@ -114,7 +115,8 @@ export default function AdminClientsPage() {
               Client Accounts &amp; Subscription Management
             </h1>
             <p className="text-xs text-slate-400 mt-1">
-              Real-time multi-tenant management: provision client seats, activate $25/mo or $100/Year Annual Pro plans, monitor live countdowns, and manage instant account locks.
+              Real-time multi-tenant management: provision client seats, assign Starter / Professional / Business / Agency plans in PKR or USD, manage quotas &amp; overrides, and review legacy migrations.{" "}
+              <Link href="/app/admin/plans" className="text-blue-400 hover:underline font-bold">Open Legacy Migration &amp; Global Release Console →</Link>
             </p>
           </div>
         </div>

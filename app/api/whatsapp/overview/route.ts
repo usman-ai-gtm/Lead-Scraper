@@ -9,12 +9,13 @@ export async function GET(req: Request) {
   if (!currentUser) {
     return NextResponse.json({ detail: "Authentication required" }, { status: 401 });
   }
-  const subCheck = await verifyClientActiveSubscription(currentUser);
-  if (!subCheck.allowed) {
-    return NextResponse.json({ detail: subCheck.message }, { status: subCheck.statusCode || 403 });
+  const { requireV3Feature } = await import("@/lib/v3-entitlements");
+  const gate = await requireV3Feature(req, "whatsapp_outreach", { routePath: "/api/whatsapp/overview" });
+  if (!gate.allowed) {
+    return NextResponse.json({ detail: gate.detail }, { status: gate.statusCode || 403 });
   }
 
-  const workspaceId = Number(subCheck.userRecord?.workspace_id || currentUser.workspace_id) || 1;
+  const workspaceId = gate.access.workspaceId;
   const sql = isNeonConfigured() ? getNeonSql() : null;
   if (!sql) {
     return NextResponse.json({

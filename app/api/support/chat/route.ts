@@ -88,7 +88,7 @@ function getFallbackReply(message: string): { reply: string; suggested_actions: 
 
   if (lang === "urdu") {
     return {
-      reply: `**عثمان اے آئی جی ٹی ایم (USMAN AI GTM) میں خوش آمدید!**\n\n• **بیسک پلان ($25 / 30 دن)**: ویب لیڈ سرچ، روزانہ 10 کولڈ ای میلز (جی میل OAuth)، اور XLSX/PDF/CSV/JSON ایکسپورٹس۔\n• **اینوئل پرو پلان ($100 / سال)**: مکمل ایک سال (12 ماہ) رسائی، گوگل میپس بزنس لیڈ جنریٹر، اے آئی لیڈ ریسرچ ایجنٹ، اور روزانہ 500 تک کولڈ ای میلز۔\n\nاکاؤنٹ ایکٹیویٹ کروانے کے لیے واٹس ایپ پر رابطہ کریں: **+923174383702**`,
+      reply: `**عثمان اے آئی جی ٹی ایم (USMAN AI GTM) میں خوش آمدید!**\n\n• **اسٹارٹر**: PKR 1,499 / $9 ماہانہ — لیڈ جنریشن، بیسک سی آر ایم، 2 ورک فلو\n• **پروفیشنل**: PKR 3,999 / $19 ماہانہ — مکمل مہمات، انریچمنٹ، 10 ورک فلو\n• **بزنس**: PKR 8,999 / $49 ماہانہ — اے آئی ایجنٹس، کوڈ نوڈز، اے پی آئی، 50 ورک فلو\n• **ایجنسی**: PKR 19,999+ / $99+ ماہانہ — ملٹی کلائنٹ ورک اسپیسز\n\nواٹس ایپ سپورٹ: **+923174383702**`,
       suggested_actions: [
         { label: "واٹس ایپ پر رابطہ کریں (+923174383702)", url: "https://wa.me/923174383702?text=%D8%B9%D8%AB%D9%85%D8%A7%D9%86%20%D8%A8%DA%BE%D8%A7%D8%A6%DB%8C%20%D8%A7%DA%A9%D8%A7%D8%A4%D9%86%D8%B7%20%D8%A7%DB%8C%DA%A9%D9%B9%DB%8C%D9%88%DB%8C%D9%B9%20%DA%A9%D8%B1%D9%88%D8%A7%D9%86%D8%A7%20%DB%81%DB%8C" },
         { label: "پلانز دیکھیں", url: "/pricing" },
@@ -98,7 +98,7 @@ function getFallbackReply(message: string): { reply: string; suggested_actions: 
 
   if (lang === "roman_urdu") {
     return {
-      reply: `**USMAN AI GTM Plans & Activation:**\n\n• **Basic Plan ($25 / 30 Din)**: Web lead search, DNS MX email checking, XLSX/PDF/CSV/JSON exports aur Gmail OAuth integration (daily 10 cold emails cap).\n• **Annual Pro Plan ($100 / Saal)**: 12 months access, Google Maps Lead Generator, AI Research Agent, aur daily up to 500 cold emails!\n\nAccount activate karwane k liye WhatsApp per Founder se rabta karein: **+923174383702**`,
+      reply: `**USMAN AI GTM Plans (PKR & USD):**\n\n• **Starter**: PKR 1,499/mo | $9/mo\n• **Professional**: PKR 3,999/mo | $19/mo\n• **Business**: PKR 8,999/mo | $49/mo\n• **Agency**: PKR 19,999+/mo | $99+/mo\n\nAccount activate karwane k liye WhatsApp per Owner se rabta karein: **+923174383702**`,
       suggested_actions: [
         { label: "WhatsApp per Rabta Karein (+923174383702)", url: "https://wa.me/923174383702?text=Hi%20Usman%2C%20account%20activate%20krwana%20hai" },
         { label: "Pricing Page", url: "/pricing" },
@@ -108,7 +108,7 @@ function getFallbackReply(message: string): { reply: string; suggested_actions: 
 
   if (lower.includes("price") || lower.includes("cost") || lower.includes("plan") || lower.includes("rate") || lower.includes("how much")) {
     return {
-      reply: `**USMAN AI GTM Pricing & Capabilities:**\n\n• **Basic Plan ($25 / 30 Days)**:\n  - Multi-country web lead search (excludes Google Maps).\n  - Direct Gmail OAuth outreach (up to 10 cold emails per UTC day).\n  - Standard personalized email generator & XLSX/PDF/CSV/JSON exports.\n  - Auto-locks at exact 30-day expiry until renewed.\n\n• **Annual Pro Plan ($100 / Year — Recommended)**:\n  - Full 1-year (12 months) access across all capabilities.\n  - **Exclusive Google Maps Business Lead Generator** (local places + website contact discovery).\n  - **Exclusive AI Lead Research Agent** (company briefs & outreach proposals).\n  - Up to 500 Gmail outreach emails per UTC day + Multi-Gmail rotation.\n  - Priority Founder WhatsApp support.\n\nTo activate your account, submit payment proof inside Usage & Subscription or contact the Owner on WhatsApp (+923174383702).`,
+      reply: `**USMAN AI GTM Official Plans (PKR & USD):**\n\n• **Starter** (PKR 1,499/mo | $9/mo): Lead discovery, Basic CRM, exports, AI email drafts & 2 visual workflows.\n• **Professional** (PKR 3,999/mo | $19/mo): 10 workflows, Email Campaigns & Follow-ups, Contact Enrichment, AI Lead Research & Gmail Deliverability.\n• **Business** (PKR 8,999/mo | $49/mo): 50 workflows, AI Agent Builder, Sandboxed JS/Script nodes, Negative Review Intelligence, Lead Distribution & Developer API.\n• **Agency** (PKR 19,999+/mo | $99+/mo): Multi-client workspaces, team governance & custom quotas.\n\nSubmit payment proof inside Usage & Subscription or contact +923174383702.`,
       suggested_actions: [
         { label: "Activate via WhatsApp (+923174383702)", url: "https://wa.me/923174383702?text=Hi%20Usman%2C%20I%20want%20to%20activate%20my%20subscription" },
         { label: "View Pricing Plans", url: "/pricing" },
@@ -118,7 +118,7 @@ function getFallbackReply(message: string): { reply: string; suggested_actions: 
 
   if (lower.includes("activate") || lower.includes("lock") || lower.includes("unlock") || lower.includes("buy")) {
     return {
-      reply: `**How to Activate Your Account:**\n\n1. Sign in with Google on USMAN AI GTM (accounts start in **LOCKED** / preview status).\n2. Message the Founder directly on WhatsApp at **+923174383702**.\n3. Mention your registered email and chosen plan ($25 Basic 30-Day or $100 Annual Pro 1-Year).\n4. After payment verification, your account is immediately unlocked with full search and outreach access!`,
+      reply: `**How to Activate Your Account:**\n\n1. Create or sign in to your USMAN AI GTM account.\n2. Open Usage & Subscription (/app/subscription) to choose Starter, Professional, Business, or Agency in PKR or USD.\n3. Upload your transfer screenshot or contact the Owner on WhatsApp (+923174383702) for manual verification.`,
       suggested_actions: [
         { label: "Message Founder on WhatsApp (+923174383702)", url: "https://wa.me/923174383702?text=Hello%20Usman%2C%20I%20want%20to%20activate%20my%20account" },
         { label: "Go to Login", url: "/login" },
@@ -127,7 +127,7 @@ function getFallbackReply(message: string): { reply: string; suggested_actions: 
   }
 
   return {
-    reply: `Welcome to **USMAN AI GTM**! I am your AI Sales & Support Assistant.\n\nI can help you with:\n• **B2B Web Lead Search**: Discover public commercial emails & phones with DNS MX checks.\n• **Google Maps Lead Generator**: Local Places discovery (Annual Pro & Maps-enabled plans).\n• **Gmail OAuth Outreach**: 1-to-1 outreach from your Gmail (10/day on Basic, up to 500/day on Annual Pro).\n• **Account Activation**: Manual activation & payment verification via WhatsApp (**+923174383702**).\n\nWhat would you like to know?`,
+    reply: `Welcome to **USMAN AI GTM**! Ask me about Lead Discovery, Visual Workflows, AI Agents, CRM, Gmail Deliverability, or our Starter / Professional / Business / Agency plans (+923174383702).`,
     suggested_actions: [
       { label: "Contact Owner on WhatsApp (+923174383702)", url: "https://wa.me/923174383702" },
       { label: "View Plans & Pricing", url: "/pricing" },

@@ -690,13 +690,92 @@ export async function reviewPaymentSubmission(
     throw new Error("Target client user record no longer exists or cannot be modified.");
   }
   const client = userRows[0];
-  const reqPlan = String(options?.target_plan || sub.requested_plan || "BASIC").toUpperCase();
+  const reqPlan = String(options?.target_plan || sub.requested_plan_key || sub.requested_plan || "STARTER").toUpperCase();
   const finalPrice =
     options?.agreed_price_usd !== undefined && !Number.isNaN(Number(options.agreed_price_usd))
       ? Number(Number(options.agreed_price_usd).toFixed(2))
       : Number(sub.agreed_price_usd);
 
-  if (reqPlan === "ANNUAL" || reqPlan === "LIFETIME") {
+  const {
+    OFFICIAL_PLAN_ORDER,
+    OFFICIAL_PLAN_PRICES,
+    OFFICIAL_DEFAULT_QUOTAS,
+    getDefaultFeatureSetForPlan,
+  } = await import("@/lib/v3-entitlements");
+
+  if (OFFICIAL_PLAN_ORDER.includes(reqPlan as any)) {
+    const v3Key = reqPlan as "STARTER" | "PROFESSIONAL" | "BUSINESS" | "AGENCY";
+    const billingCurrency = String(sub.billing_currency || sub.currency || "USD").toUpperCase() === "PKR" ? "PKR" : "USD";
+    const quotedAmount =
+      sub.quoted_amount != null
+        ? Number(sub.quoted_amount)
+        : billingCurrency === "PKR"
+        ? OFFICIAL_PLAN_PRICES[v3Key].PKR.amount
+        : finalPrice;
+    const defaults = OFFICIAL_DEFAULT_QUOTAS[v3Key];
+    const v3Features = getDefaultFeatureSetForPlan(v3Key);
+    const v3Label = sub.plan_label || `${v3Key.charAt(0) + v3Key.slice(1).toLowerCase()} (${OFFICIAL_PLAN_PRICES[v3Key][billingCurrency].display}/mo)`;
+
+    await sql.query(
+      `INSERT INTO customer_subscriptions (
+         user_id, workspace_id, plan_key, billing_currency, billing_amount, billing_interval,
+         status, is_legacy, activated_at, expires_at, activated_by_user_id, notes, updated_at
+       ) VALUES ($1, $2, $3, $4, $5, 'monthly', 'ACTIVE', FALSE, NOW(), NOW() + INTERVAL '30 days', $6, $7, NOW())
+       ON CONFLICT (user_id) DO UPDATE SET
+         plan_key = EXCLUDED.plan_key,
+         billing_currency = EXCLUDED.billing_currency,
+         billing_amount = EXCLUDED.billing_amount,
+         status = 'ACTIVE',
+         is_legacy = FALSE,
+         activated_at = NOW(),
+         expires_at = NOW() + INTERVAL '30 days',
+         activated_by_user_id = EXCLUDED.activated_by_user_id,
+         notes = EXCLUDED.notes,
+         updated_at = NOW()`,
+      [client.id, client.workspace_id, v3Key, billingCurrency, quotedAmount, admin.id, adminNotes || `Approved payment #${submissionId}`]
+    );
+
+    await sql.query(
+      `UPDATE users
+       SET status = 'ACTIVE',
+           active = 1,
+           is_active = 1,
+           account_type = CASE WHEN account_type IN ('FREE_PREVIEW', 'CLIENT') THEN 'PAID_CLIENT' ELSE account_type END,
+           plan = $2::varchar,
+           plan_type = $3::text,
+           plan_label = $4::text,
+           custom_duration_value = 30,
+           custom_duration_unit = 'days',
+           custom_price_usd = $5,
+           max_leads_quota = $6,
+           daily_email_limit = $7,
+           google_maps_enabled = TRUE,
+           features_json = $8::jsonb,
+           subscription_status = 'ACTIVE',
+           subscription_start = NOW(),
+           subscription_expires_at = NOW() + INTERVAL '30 days',
+           subscription_notes = COALESCE($9, subscription_notes),
+           updated_at = NOW()::text
+       WHERE id = $1`,
+      [
+        client.id,
+        v3Key,
+        v3Key,
+        v3Label,
+        billingCurrency === "USD" ? quotedAmount : OFFICIAL_PLAN_PRICES[v3Key].USD.amount,
+        defaults.monthly_leads,
+        defaults.daily_emails,
+        JSON.stringify(v3Features),
+        adminNotes || `Approved payment proof #${submissionId}`,
+      ]
+    );
+
+    await sql.query(
+      `INSERT INTO subscription_history (user_id, workspace_id, previous_plan_key, new_plan_key, billing_currency, billing_amount, action, reason, actor_user_id)
+       VALUES ($1, $2, $3, $4, $5, $6, 'PAYMENT_APPROVED', $7, $8)`,
+      [client.id, client.workspace_id, client.plan || null, v3Key, billingCurrency, quotedAmount, `Approved submission #${submissionId}`, admin.id]
+    ).catch(() => {});
+  } else if (reqPlan === "ANNUAL" || reqPlan === "LIFETIME") {
     const allFeaturesStr = JSON.stringify(ALL_FEATURES_ENABLED);
     await sql.query(
       `UPDATE users

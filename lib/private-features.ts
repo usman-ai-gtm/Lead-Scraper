@@ -11,8 +11,8 @@ export function isMasterOwnerUser(user: any): boolean {
   const role = String(user.role || "").toUpperCase();
   const accountType = String(user.account_type || "").toUpperCase();
   const plan = String(user.plan || "").toUpperCase();
+  // STRICT: Only true Master Owner / SUPER_ADMIN — ordinary ADMIN must never bypass owner-only features
   return (
-    role === "ADMIN" ||
     role === "SUPER_ADMIN" ||
     accountType === "MASTER_OWNER" ||
     plan === "OWNER_LIFETIME"

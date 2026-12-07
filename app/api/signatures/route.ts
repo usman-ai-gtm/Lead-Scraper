@@ -8,11 +8,12 @@ export const dynamic = "force-dynamic";
 export async function GET(req: Request) {
   const user = getCurrentUserFromRequest(req);
   if (!user) return NextResponse.json({ detail: "Authentication required" }, { status: 401 });
-  const sub = await verifyClientActiveSubscription(user);
-  if (!sub.allowed) return NextResponse.json({ detail: sub.message }, { status: sub.statusCode || 403 });
+  const { requireV3Feature } = await import("@/lib/v3-entitlements");
+  const gate = await requireV3Feature(req, "email_signature", { routePath: "/api/signatures" });
+  if (!gate.allowed) return NextResponse.json({ detail: gate.detail }, { status: gate.statusCode || 403 });
   if (!isNeonConfigured()) return NextResponse.json({ signatures: [] });
 
-  const workspaceId = Number(user.workspace_id || 1);
+  const workspaceId = gate.access.workspaceId;
   const sql = getNeonSql()!;
   const signatures = await sql.query(
     "SELECT * FROM email_signatures WHERE workspace_id = $1 ORDER BY is_default DESC, id DESC",
@@ -24,8 +25,9 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   const user = getCurrentUserFromRequest(req);
   if (!user) return NextResponse.json({ detail: "Authentication required" }, { status: 401 });
-  const sub = await verifyClientActiveSubscription(user);
-  if (!sub.allowed) return NextResponse.json({ detail: sub.message }, { status: sub.statusCode || 403 });
+  const { requireV3Feature } = await import("@/lib/v3-entitlements");
+  const gate = await requireV3Feature(req, "email_signature", { routePath: "/api/signatures" });
+  if (!gate.allowed) return NextResponse.json({ detail: gate.detail }, { status: gate.statusCode || 403 });
   if (!isNeonConfigured()) return NextResponse.json({ detail: "DB not configured" }, { status: 500 });
 
   let body: any = {};

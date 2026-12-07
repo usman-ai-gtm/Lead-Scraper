@@ -25,7 +25,7 @@ export default function FeaturesPage() {
     },
     {
       title: "Google Maps Business Lead Generator",
-      desc: "Available on Annual Pro ($100/Yr) & custom Maps-enabled plans. Discover local commercial listings with website crawling and mutual contact filtering.",
+      desc: "Included across Starter (single-country) and Professional+ (multi-country) plans. Discover local commercial listings with website crawling and mutual contact filtering.",
       icon: Search,
       href: "/app/google-maps",
       items: [
@@ -42,7 +42,7 @@ export default function FeaturesPage() {
       href: "/app/outreach",
       items: [
         "Least-privilege gmail.send + userinfo.email OAuth scope",
-        "Plan-enforced daily sending caps (10/day Basic, up to 500/day Annual Pro)",
+        "Plan-enforced daily sending caps (50/day Starter, 200/day Professional, 500/day Business+)",
         "Workspace suppression list & Do-Not-Contact gating",
         "30-day duplicate outreach prevention",
       ],
@@ -53,7 +53,7 @@ export default function FeaturesPage() {
       icon: Zap,
       href: "/app/assistant",
       items: [
-        "Company research modal for saved prospects (Annual Pro / enabled plans)",
+        "Company research modal for saved prospects (Professional / Business / Agency plans)",
         "Custom subject & body drafts for Cold Email",
         "Multilingual AI growth assistant inside dashboard",
         "ICP Business Profile tailoring",
@@ -84,8 +84,8 @@ export default function FeaturesPage() {
       ],
     },
     {
-      title: "Manual Payment & Plan Governance",
-      desc: "Clear monthly ($25/30 days) and Annual Pro ($100/year) plans with payment proof uploads and owner verification.",
+      title: "Manual Payment & Dual-Currency Governance",
+      desc: "Clear Starter, Professional, Business, and Agency tiers in PKR & USD with payment proof uploads and owner verification.",
       icon: UserCheck,
       href: "/app/subscription",
       items: [

@@ -42,8 +42,8 @@ export function ConvertPreviewModal({
   onClose,
   onConverted,
 }: ConvertPreviewModalProps) {
-  const [plan, setPlan] = useState<"BASIC" | "ANNUAL" | "CUSTOM">("BASIC");
-  const [customPriceUsd, setCustomPriceUsd] = useState<string>("25");
+  const [plan, setPlan] = useState<"STARTER" | "PROFESSIONAL" | "BUSINESS" | "AGENCY" | "CUSTOM">("PROFESSIONAL");
+  const [customPriceUsd, setCustomPriceUsd] = useState<string>("19");
   const [agreedCurrency, setAgreedCurrency] = useState<string>("USD");
   const [durationValue, setDurationValue] = useState<number>(30);
   const [durationUnit, setDurationUnit] = useState<DurationUnit>("days");
@@ -60,22 +60,36 @@ export function ConvertPreviewModal({
     return resolveGoogleSignInDisplay(client);
   }, [client]);
 
-  const handlePlanTab = (nextPlan: "BASIC" | "ANNUAL" | "CUSTOM") => {
+  const handlePlanTab = (nextPlan: "STARTER" | "PROFESSIONAL" | "BUSINESS" | "AGENCY" | "CUSTOM") => {
     setPlan(nextPlan);
     setErrorMsg(null);
-    if (nextPlan === "BASIC") {
-      setCustomPriceUsd("25");
+    if (nextPlan === "STARTER") {
+      setCustomPriceUsd(agreedCurrency === "PKR" ? "1499" : "9");
       setDurationValue(30);
       setDurationUnit("days");
       setExplicitExpiryLocal("");
-      setDailyEmailLimit(BASIC_DAILY_EMAIL_LIMIT);
-      setFeatures({ ...BASIC_FEATURES });
-    } else if (nextPlan === "ANNUAL") {
-      setCustomPriceUsd("100");
-      setDurationValue(1);
-      setDurationUnit("years");
+      setDailyEmailLimit(50);
+      setFeatures({ ...BASIC_FEATURES, google_maps: true, cold_email: false });
+    } else if (nextPlan === "PROFESSIONAL") {
+      setCustomPriceUsd(agreedCurrency === "PKR" ? "3999" : "19");
+      setDurationValue(30);
+      setDurationUnit("days");
       setExplicitExpiryLocal("");
-      setDailyEmailLimit(LIFETIME_GMAIL_DAILY_SAFE_CAP);
+      setDailyEmailLimit(200);
+      setFeatures({ ...ALL_FEATURES_ENABLED });
+    } else if (nextPlan === "BUSINESS") {
+      setCustomPriceUsd(agreedCurrency === "PKR" ? "8999" : "49");
+      setDurationValue(30);
+      setDurationUnit("days");
+      setExplicitExpiryLocal("");
+      setDailyEmailLimit(500);
+      setFeatures({ ...ALL_FEATURES_ENABLED });
+    } else if (nextPlan === "AGENCY") {
+      setCustomPriceUsd(agreedCurrency === "PKR" ? "19999" : "99");
+      setDurationValue(30);
+      setDurationUnit("days");
+      setExplicitExpiryLocal("");
+      setDailyEmailLimit(500);
       setFeatures({ ...ALL_FEATURES_ENABLED });
     } else {
       const calc = calculateSuggestedCustomPrice({
@@ -100,18 +114,17 @@ export function ConvertPreviewModal({
   };
 
   const computedExpiryIso = useMemo(() => {
-    if (durationUnit === "lifetime") return null;
     if (explicitExpiryLocal) {
       const d = new Date(explicitExpiryLocal);
       if (!Number.isNaN(d.getTime())) return d.toISOString();
     }
     const d = calculateCustomPlanExpiresAt(
       new Date(),
-      plan === "BASIC" ? durationValue || 30 : durationValue || 1,
-      plan === "BASIC" ? "days" : durationUnit
+      durationValue || 30,
+      durationUnit === "lifetime" ? "days" : durationUnit
     );
     return d ? d.toISOString() : null;
-  }, [plan, durationValue, durationUnit, explicitExpiryLocal]);
+  }, [durationValue, durationUnit, explicitExpiryLocal]);
 
   const enabledFeaturesList = useMemo(
     () =>
@@ -149,9 +162,11 @@ export function ConvertPreviewModal({
       const payload: any = {
         plan,
         agreed_currency: agreedCurrency,
+        agreed_amount: numericPrice,
+        duration_days: durationValue || 30,
         custom_price_usd: numericPrice,
-        duration_value: plan === "ANNUAL" ? 1 : durationUnit === "lifetime" ? null : durationValue,
-        duration_unit: plan === "ANNUAL" ? "years" : plan === "BASIC" ? "days" : durationUnit,
+        duration_value: durationUnit === "lifetime" ? null : durationValue,
+        duration_unit: durationUnit,
         expires_at: explicitExpiryLocal ? new Date(explicitExpiryLocal).toISOString() : null,
         daily_email_limit: features.cold_email ? dailyEmailLimit : 0,
         google_maps_enabled: Boolean(features.google_maps),
@@ -235,32 +250,30 @@ export function ConvertPreviewModal({
 
         {step === "configure" ? (
           <form onSubmit={handleReviewContinue} className="space-y-4 text-xs">
-            {/* Plan Selection */}
-            <div className="grid grid-cols-3 gap-2.5">
-              {(["BASIC", "ANNUAL", "CUSTOM"] as const).map((tier) => (
+            {/* Official v3 Plan Selection */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              {(["STARTER", "PROFESSIONAL", "BUSINESS", "AGENCY"] as const).map((tier) => (
                 <button
                   key={tier}
                   type="button"
                   onClick={() => handlePlanTab(tier)}
                   className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
                     plan === tier
-                      ? tier === "ANNUAL"
-                        ? "border-amber-400 bg-amber-500/15 text-white"
-                        : tier === "CUSTOM"
-                        ? "border-purple-400 bg-purple-500/15 text-white"
-                        : "border-blue-400 bg-blue-500/15 text-white"
+                      ? "border-blue-400 bg-blue-500/15 text-white"
                       : "border-white/10 bg-white/[0.02] text-slate-300 hover:border-white/25"
                   }`}
                 >
                   <div className="font-black text-xs">
-                    {tier === "BASIC" ? "Basic ($25)" : tier === "ANNUAL" ? "Annual ($100/Yr)" : "Custom Plan"}
+                    {tier === "STARTER" ? "Starter ($9 / PKR 1,499)" : tier === "PROFESSIONAL" ? "Professional ($19 / PKR 3,999)" : tier === "BUSINESS" ? "Business ($49 / PKR 8,999)" : "Agency ($99+ / PKR 19,999+)"}
                   </div>
                   <div className="text-[10px] text-slate-400 mt-0.5">
-                    {tier === "BASIC"
-                      ? "30 Days • Web Leads"
-                      : tier === "ANNUAL"
-                      ? "1 Year • Full Maps"
-                      : "Set price, expiry & tools"}
+                    {tier === "STARTER"
+                      ? "2 Workflows • Leads"
+                      : tier === "PROFESSIONAL"
+                      ? "10 Workflows • Enrichment"
+                      : tier === "BUSINESS"
+                      ? "50 Workflows • AI Agents"
+                      : "Multi-Client Workspaces"}
                   </div>
                 </button>
               ))}
@@ -331,9 +344,9 @@ export function ConvertPreviewModal({
                   <label className="block text-[11px] font-semibold text-slate-300 mb-1">
                     Duration Unit
                   </label>
-                  <select
-                    value={plan === "BASIC" ? "days" : plan === "ANNUAL" ? "years" : durationUnit}
-                    disabled={plan === "BASIC" || plan === "ANNUAL" || Boolean(explicitExpiryLocal)}
+                    <select
+                    value={durationUnit}
+                    disabled={plan !== "CUSTOM" || Boolean(explicitExpiryLocal)}
                     onChange={(e) => setDurationUnit(e.target.value as DurationUnit)}
                     className="w-full rounded-xl border border-white/10 bg-[#121824] px-3 py-2 text-white font-mono disabled:opacity-50"
                   >

@@ -54,23 +54,19 @@ export async function POST(req: Request) {
     );
   }
 
-  // Strict Server-Side Plan Gate: Google Maps Campaigns require Annual Pro ($100/Year), Legacy Lifetime, or Maps-enabled Custom Plan
-  const isSuperAdmin = currentUser.role === "SUPER_ADMIN" || currentUser.role === "ADMIN";
-  const hasMapsPlan =
-    currentUser.plan === "ANNUAL" ||
-    currentUser.plan === "LIFETIME" ||
-    currentUser.plan === "OWNER_LIFETIME" ||
-    Boolean((currentUser as any).google_maps_enabled);
-
-  if (campaignType === "GOOGLE_MAPS" && !hasMapsPlan && !isSuperAdmin) {
-    return NextResponse.json(
-      {
-        error: "Google Maps Campaigns are included in Annual Pro ($100 / Year) or Custom Maps-enabled plans. Please upgrade to unlock.",
-        code: "UPGRADE_REQUIRED",
-        upgrade_url: "https://wa.me/923174383702?text=Hi%20Usman%2C%20I%20want%20to%20upgrade%20to%20Annual%20Pro%20($100/Year)%20for%20Google%20Maps%20Leads",
-      },
-      { status: 403 }
-    );
+  // Strict Server-Side Plan Gate using normalized v3 entitlements
+  const { requireV3Feature } = await import("@/lib/v3-entitlements");
+  if (campaignType === "GOOGLE_MAPS") {
+    const mapsGate = await requireV3Feature(req, "google_maps", { routePath: "/api/campaigns" });
+    if (!mapsGate.allowed) {
+      return NextResponse.json(
+        {
+          error: mapsGate.detail || "Google Maps Campaigns are not enabled on your current plan.",
+          code: "UPGRADE_REQUIRED",
+        },
+        { status: mapsGate.statusCode || 403 }
+      );
+    }
   }
 
   // Generate initial smart search variations

@@ -551,18 +551,16 @@ function LeadsSearchComponent() {
             <div>
               <div className="text-sm font-bold text-amber-200">Lead Search is Locked (Preview Mode Only)</div>
               <div className="text-xs text-slate-300">
-                You can browse the interface, but searching and exporting requires subscription activation for <strong>$25/month</strong> or <strong>$100/Year Annual Pro</strong>.
+                You can browse the interface, but searching and exporting requires an active Starter, Professional, Business, or Agency plan.
               </div>
             </div>
           </div>
-          <a
-            href={`https://wa.me/923174383702?text=Hello%20Usman%2C%20I%20want%20to%20activate%20my%20subscription%20($25/mo%20or%20$100/yr%20Annual%20Pro)%20for%20my%20registered%20email:%20${encodeURIComponent(user?.email || "")}`}
-            target="_blank"
-            rel="noopener noreferrer"
+          <Link
+            href="/app/subscription"
             className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-md transition-all shrink-0 flex items-center gap-2 cursor-pointer"
           >
-            <span>Unlock via WhatsApp (+923174383702)</span>
-          </a>
+            <span>Activate Subscription</span>
+          </Link>
         </div>
       )}
 
@@ -748,14 +746,12 @@ function LeadsSearchComponent() {
           </div>
 
           {isLocked ? (
-            <a
-              href={`https://wa.me/923174383702?text=Hello%20Usman%2C%20I%20want%20to%20activate%20my%20subscription%20($25/mo%20or%20$100/yr%20Annual%20Pro)%20for%20my%20registered%20email:%20${encodeURIComponent(user?.email || "")}`}
-              target="_blank"
-              rel="noopener noreferrer"
+            <Link
+              href="/app/subscription"
               className="w-full sm:w-auto px-7 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-bold text-xs shadow-md shadow-amber-900/40 transition-all flex items-center justify-center gap-2 cursor-pointer"
             >
-              <span>🔒 Search Locked — Unlock via WhatsApp ($25/mo or $100/Yr Pro)</span>
-            </a>
+              <span>🔒 Search Locked — Activate Plan</span>
+            </Link>
           ) : (
             <button
               onClick={handleStartExtraction}

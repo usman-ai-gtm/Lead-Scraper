@@ -1,4 +1,14 @@
-export type PlanType = "BASIC" | "ANNUAL" | "LIFETIME" | "CUSTOM" | "OWNER_LIFETIME" | "FREE_PREVIEW";
+export type PlanType =
+  | "STARTER"
+  | "PROFESSIONAL"
+  | "BUSINESS"
+  | "AGENCY"
+  | "BASIC"
+  | "ANNUAL"
+  | "LIFETIME"
+  | "CUSTOM"
+  | "OWNER_LIFETIME"
+  | "FREE_PREVIEW";
 
 export type DurationUnit = "hours" | "days" | "weeks" | "months" | "years" | "lifetime";
 
@@ -430,7 +440,10 @@ export function resolveUserEntitlements(user: any): ResolvedEntitlements {
   }
 
   let planType: PlanType = "BASIC";
-  if (planTypeUpper === "CUSTOM" || planRawUpper === "CUSTOM") {
+  const resolvedCandidate = planTypeUpper || planRawUpper;
+  if (["STARTER", "PROFESSIONAL", "BUSINESS", "AGENCY"].includes(resolvedCandidate)) {
+    planType = resolvedCandidate as PlanType;
+  } else if (planTypeUpper === "CUSTOM" || planRawUpper === "CUSTOM") {
     planType = "CUSTOM";
   } else if (planTypeUpper === "ANNUAL" || planRawUpper === "ANNUAL" || planRawUpper === "ANNUAL_100") {
     planType = "ANNUAL";
@@ -500,7 +513,30 @@ export function resolveUserEntitlements(user: any): ResolvedEntitlements {
   let dailyEmailLimit = 0;
   let planLabel = user?.plan_label || "";
 
-  if (planType === "ANNUAL") {
+  if (planType === "STARTER") {
+    features = {
+      find_leads: true,
+      multi_country_search: false,
+      saved_leads: true,
+      search_history: true,
+      exports: true,
+      cold_email: false,
+      google_maps: true,
+      multi_country_maps: false,
+      business_profile: true,
+      ai_assistant: true,
+      ai_research: false,
+    };
+    googleMapsEnabled = true;
+    dailyEmailLimit = Math.max(0, Math.min(50, Number(user?.daily_email_limit) || 50));
+    planLabel = planLabel || "Starter Plan";
+  } else if (planType === "PROFESSIONAL" || planType === "BUSINESS" || planType === "AGENCY") {
+    features = { ...ALL_FEATURES_ENABLED };
+    googleMapsEnabled = true;
+    const defaultCap = planType === "PROFESSIONAL" ? 200 : 500;
+    dailyEmailLimit = Math.max(1, Math.min(MAX_GMAIL_DAILY_SAFE_CAP, Number(user?.daily_email_limit) || defaultCap));
+    planLabel = planLabel || `${planType.charAt(0) + planType.slice(1).toLowerCase()} Plan`;
+  } else if (planType === "ANNUAL") {
     features = { ...ALL_FEATURES_ENABLED };
     googleMapsEnabled = true;
     dailyEmailLimit = Math.max(1, Math.min(MAX_GMAIL_DAILY_SAFE_CAP, Number(user?.daily_email_limit) || ANNUAL_GMAIL_DAILY_SAFE_CAP));

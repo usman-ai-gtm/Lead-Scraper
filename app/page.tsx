@@ -22,6 +22,7 @@ import {
   Bot,
   Sliders,
   Briefcase,
+  Building2,
 } from "lucide-react";
 
 export default function HomePage() {
@@ -344,56 +345,74 @@ export default function HomePage() {
         <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
           <div className="text-center max-w-2xl mx-auto mb-12">
             <span className="text-[11px] font-bold uppercase tracking-[0.16em] text-emerald-400">
-              Clear USD Pricing &amp; Global FX Estimates
+              Dual-Market Pricing (PKR &amp; USD)
             </span>
             <h2 className="text-3xl sm:text-4xl font-extrabold text-white mt-2 mb-3">
-              Start Fixed or Pay-As-You-Need
+              Starter to Agency Scale
             </h2>
             <p className="text-sm text-slate-400">
-              All subscriptions are verified manually before activation. View equivalents across global ISO 4217 currencies or USDT (TRC20 Only).
+              Official database-backed pricing across Pakistan (PKR) and International (USD) with manual payment proof verification.
             </p>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
             <div className="rounded-2xl border border-white/[0.08] bg-[#0c1018] p-6 flex flex-col justify-between">
               <div>
                 <div className="flex items-center justify-between mb-3">
-                  <span className="text-xs font-bold uppercase tracking-wider text-blue-400">Basic Plan</span>
-                  <Zap className="h-4 w-4 text-blue-400" />
+                  <span className="text-xs font-bold uppercase tracking-wider text-sky-400">Starter</span>
+                  <Zap className="h-4 w-4 text-sky-400" />
                 </div>
-                <div className="text-3xl font-black text-white mb-1">$25 <span className="text-sm font-medium text-slate-400">USD / 30 days</span></div>
-                <p className="text-xs text-slate-400 mb-4">2,500 web leads • 10 cold emails/day • Full CRM &amp; exports</p>
+                <div className="text-2xl font-black text-white mb-1">$9 <span className="text-xs font-medium text-slate-400">USD / mo</span></div>
+                <div className="text-xs font-bold text-emerald-400 mb-3">PKR 1,499 / month</div>
+                <p className="text-xs text-slate-400 mb-4">Lead discovery, Basic CRM, Exports, AI email draft &amp; 2 visual workflows (500 runs/mo)</p>
               </div>
-              <Link href="/app/subscription?plan=BASIC" className="w-full text-center py-2.5 rounded-xl bg-white/[0.07] hover:bg-blue-600 text-xs font-bold text-white transition-colors">
-                Select Basic Plan
+              <Link href="/app/subscription?plan=STARTER" className="w-full text-center py-2.5 rounded-xl bg-white/[0.07] hover:bg-blue-600 text-xs font-bold text-white transition-colors">
+                Select Starter
               </Link>
             </div>
 
             <div className="rounded-2xl border border-amber-400/35 bg-gradient-to-b from-[#131926] to-[#0c1018] p-6 flex flex-col justify-between">
               <div>
                 <div className="flex items-center justify-between mb-3">
-                  <span className="text-xs font-bold uppercase tracking-wider text-amber-300">Annual Pro</span>
+                  <span className="text-xs font-bold uppercase tracking-wider text-amber-300">Professional</span>
                   <Crown className="h-4 w-4 text-amber-300" />
                 </div>
-                <div className="text-3xl font-black text-white mb-1">$100 <span className="text-sm font-medium text-slate-400">USD / year</span></div>
-                <p className="text-xs text-slate-300 mb-4">12 Months Access • Google Maps Search • AI Lead Briefs &amp; Personalized Emails • Up to 500 emails/day</p>
+                <div className="text-2xl font-black text-white mb-1">$19 <span className="text-xs font-medium text-slate-400">USD / mo</span></div>
+                <div className="text-xs font-bold text-emerald-400 mb-3">PKR 3,999 / month</div>
+                <p className="text-xs text-slate-300 mb-4">Full email campaigns, Enrichment, 10 workflows (10,000 runs/mo) &amp; Gmail health</p>
               </div>
-              <Link href="/app/subscription?plan=ANNUAL" className="w-full text-center py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-xs font-bold text-slate-950 transition-colors">
-                Select Annual Pro
+              <Link href="/app/subscription?plan=PROFESSIONAL" className="w-full text-center py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-xs font-bold text-slate-950 transition-colors">
+                Select Professional
               </Link>
             </div>
 
             <div className="rounded-2xl border border-white/[0.08] bg-[#0c1018] p-6 flex flex-col justify-between">
               <div>
                 <div className="flex items-center justify-between mb-3">
-                  <span className="text-xs font-bold uppercase tracking-wider text-purple-300">Custom Builder</span>
+                  <span className="text-xs font-bold uppercase tracking-wider text-purple-300">Business</span>
                   <Sliders className="h-4 w-4 text-purple-300" />
                 </div>
-                <div className="text-3xl font-black text-white mb-1">From $1 <span className="text-sm font-medium text-slate-400">USD / hour</span></div>
-                <p className="text-xs text-slate-400 mb-4">$1/hr • $15/day • $50/wk • $75/mo with global ISO currency estimator</p>
+                <div className="text-2xl font-black text-white mb-1">$49 <span className="text-xs font-medium text-slate-400">USD / mo</span></div>
+                <div className="text-xs font-bold text-emerald-400 mb-3">PKR 8,999 / month</div>
+                <p className="text-xs text-slate-400 mb-4">AI Agents, JS/Script nodes, Review Intelligence, Lead Distribution, Developer API &amp; 50 workflows</p>
               </div>
-              <Link href="/pricing" className="w-full text-center py-2.5 rounded-xl bg-white/[0.07] hover:bg-purple-600 text-xs font-bold text-white transition-colors">
-                Open Custom Calculator
+              <Link href="/app/subscription?plan=BUSINESS" className="w-full text-center py-2.5 rounded-xl bg-white/[0.07] hover:bg-purple-600 text-xs font-bold text-white transition-colors">
+                Select Business
+              </Link>
+            </div>
+
+            <div className="rounded-2xl border border-emerald-400/30 bg-[#0c1018] p-6 flex flex-col justify-between">
+              <div>
+                <div className="flex items-center justify-between mb-3">
+                  <span className="text-xs font-bold uppercase tracking-wider text-emerald-300">Agency</span>
+                  <Building2 className="h-4 w-4 text-emerald-300" />
+                </div>
+                <div className="text-2xl font-black text-white mb-1">$99+ <span className="text-xs font-medium text-slate-400">USD / mo</span></div>
+                <div className="text-xs font-bold text-emerald-400 mb-3">PKR 19,999+ / month</div>
+                <p className="text-xs text-slate-400 mb-4">Multi-client workspaces, team governance, client quota delegation &amp; custom scale</p>
+              </div>
+              <Link href="/app/subscription?plan=AGENCY" className="w-full text-center py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white transition-colors">
+                Select Agency
               </Link>
             </div>
           </div>

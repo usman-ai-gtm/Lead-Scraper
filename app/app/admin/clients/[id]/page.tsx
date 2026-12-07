@@ -6,6 +6,7 @@ import { useParams, useRouter } from "next/navigation";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import { FEATURE_CATALOG } from "@/lib/entitlements";
+import { ClientEntitlementConsole } from "@/components/admin/ClientEntitlementConsole";
 import { formatPktTimestamp } from "@/lib/timezone-pkt";
 import {
   ArrowLeft,
@@ -814,6 +815,8 @@ export default function OwnerClientDetailsPage() {
           )}
         </>
       ) : null}
+
+      {isOwner && clientId && <ClientEntitlementConsole clientId={clientId} />}
     </div>
   );
 }
