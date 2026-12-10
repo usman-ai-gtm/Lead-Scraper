@@ -340,7 +340,7 @@ export default function ColdCampaignsStudioPage() {
     }
   };
 
-  const handleAction = async (id: number, action: "start" | "pause" | "resume" | "cancel") => {
+  const handleAction = async (id: number, action: "start" | "pause" | "resume" | "cancel" | "approve") => {
     setError("");
     const res = await fetch(`/api/cold-campaigns/${id}`, {
       method: "PATCH",
@@ -713,12 +713,31 @@ export default function ColdCampaignsStudioPage() {
               <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <h3 className="text-sm font-bold text-white">{activeCampaign.name}</h3>
+                    <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                      <span>{activeCampaign.name}</span>
+                      <span className={`text-[10px] px-2 py-0.5 rounded font-bold ${activeCampaign.approval_status === "APPROVED" ? "bg-emerald-500/20 text-emerald-300" : "bg-amber-500/20 text-amber-300"}`}>
+                        {activeCampaign.approval_status || "PENDING_APPROVAL"}
+                      </span>
+                    </h3>
+                    {activeCampaign.pause_reason && (
+                      <p className="text-[11px] text-rose-300 font-semibold mt-0.5">
+                        Circuit Breaker Pause: {activeCampaign.pause_reason}
+                      </p>
+                    )}
                     <p className="text-[11px] text-slate-400">
                       STEP 3 &amp; 4 — Confirm sender Gmail, attach rendered Email Signature (never raw signature links), verify daily cap, and dispatch today&apos;s batch explicitly.
                     </p>
                   </div>
                   <div className="flex flex-wrap gap-2">
+                    {activeCampaign.approval_status !== "APPROVED" && (
+                      <button
+                        type="button"
+                        onClick={() => void handleAction(activeCampaign.id, "approve")}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold cursor-pointer"
+                      >
+                        <ShieldCheck className="h-3.5 w-3.5" /> Approve Campaign
+                      </button>
+                    )}
                     <button
                       type="button"
                       disabled={sendingApproved || Number(activeCampaign.daily_remaining || 0) <= 0 || Number(activeCampaign.ready_count || 0) <= 0}

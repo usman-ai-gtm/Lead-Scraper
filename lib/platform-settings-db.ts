@@ -31,8 +31,10 @@ export interface OwnerPlatformSettingsView {
   updatedAt?: string | null;
 }
 
+let platformSchemaEnsured = false;
+
 export async function ensurePlatformAndGmailSupportSchema() {
-  if (!isNeonConfigured()) return;
+  if (platformSchemaEnsured || !isNeonConfigured()) return;
   const sql = getNeonSql();
   if (!sql) return;
 
@@ -105,6 +107,7 @@ export async function ensurePlatformAndGmailSupportSchema() {
      ON CONFLICT (id) DO NOTHING`,
     [defaultWa, defaultEmail]
   );
+  platformSchemaEnsured = true;
 }
 
 function maskSecret(rawSecret?: string | null): string | null {

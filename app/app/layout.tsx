@@ -172,6 +172,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     { name: "Saved Leads", href: "/app/saved-leads", icon: Database },
     { name: "Search History", href: "/app/history", icon: History },
     { name: "CRM Pipeline", href: "/app/crm", icon: Layers },
+    { name: "Automation Center", href: "/app/automation", icon: RefreshCw },
     { name: "Visual Workflows", href: "/app/workflows", icon: GitBranch },
     { name: "AI Agent Builder", href: "/app/agents", icon: Bot },
     { name: "Review Intelligence", href: "/app/review-intelligence", icon: MessageSquareWarning },
@@ -214,6 +215,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   const searchShortcuts = [
     { title: "Dashboard Overview", subtitle: "Command center and real workspace metrics", url: "/app", badge: "DASHBOARD" },
     { title: "Business Profile", subtitle: "Voice and text business setup wizard for smart matching", url: "/app/business-profile", badge: "PROFILE" },
+    { title: "Automation Control Center", subtitle: "Unified GTM pipeline queue, strict email verification & campaign approvals", url: "/app/automation", badge: "AUTOMATION" },
     { title: "Find Leads", subtitle: "Extract public commercial contacts across countries & cities", url: "/app/leads", badge: "SEARCH" },
     { title: "Google Maps Leads", subtitle: "Live local Places search with website email & phone extraction", url: "/app/google-maps", badge: "MAPS" },
     { title: "Saved Leads", subtitle: "Manage saved leads, dynamic sources, dates, and private data", url: "/app/saved-leads", badge: "SAVED" },

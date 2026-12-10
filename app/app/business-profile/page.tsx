@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { api } from "@/lib/api";
+import { useAuth } from "@/lib/auth-context";
 import {
   OUTREACH_LANGUAGES,
   BUSINESS_PROFILE_CHATGPT_INSTRUCTION,
@@ -33,6 +34,13 @@ interface SuggestedConflict {
 }
 
 export default function BusinessProfilePage() {
+  const { user } = useAuth();
+  const isTrueMasterOwner =
+    user?.role === "SUPER_ADMIN" ||
+    (user as any)?.account_type === "MASTER_OWNER";
+  const [ownerAutofillPreview, setOwnerAutofillPreview] = useState<any>(null);
+  const [ownerAutofillLoading, setOwnerAutofillLoading] = useState(false);
+
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [understanding, setUnderstanding] = useState(false);
@@ -334,14 +342,153 @@ export default function BusinessProfilePage() {
           </p>
         </div>
 
-        <Link
-          href="/app/leads"
-          className="px-4 py-2 rounded-xl border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] text-xs font-bold text-slate-200 flex items-center gap-1.5 self-start shrink-0"
-        >
-          <span>Find Leads</span>
-          <ArrowRight className="h-3.5 w-3.5" />
-        </Link>
+        <div className="flex items-center gap-2 self-start shrink-0">
+          {isTrueMasterOwner && (
+            <button
+              type="button"
+              disabled={ownerAutofillLoading}
+              onClick={async () => {
+                setOwnerAutofillLoading(true);
+                setToastMsg(null);
+                try {
+                  const res = await api.post<any>("/admin/owner-profile/autofill", {
+                    action: "preview",
+                    website_url: form.website || "https://lead-scraper-mxs5.vercel.app",
+                  });
+                  setOwnerAutofillPreview(res);
+                } catch (err: any) {
+                  setToastMsg({ text: err?.message || "Owner Auto-Fill preview failed.", type: "error" });
+                } finally {
+                  setOwnerAutofillLoading(false);
+                }
+              }}
+              className="px-4 py-2 rounded-xl border border-amber-500/40 bg-amber-500/15 hover:bg-amber-500/25 text-xs font-bold text-amber-200 flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>{ownerAutofillLoading ? "Inspecting..." : "Auto-Fill Owner Business Profile"}</span>
+            </button>
+          )}
+          <Link
+            href="/app/leads"
+            className="px-4 py-2 rounded-xl border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] text-xs font-bold text-slate-200 flex items-center gap-1.5"
+          >
+            <span>Find Leads</span>
+            <ArrowRight className="h-3.5 w-3.5" />
+          </Link>
+        </div>
       </div>
+
+      {/* MASTER OWNER-ONLY REVIEW-BEFORE-SAVE AUTOFILL MODAL */}
+      {isTrueMasterOwner && ownerAutofillPreview && (
+        <div className="rounded-2xl border border-amber-500/40 bg-[#0d1323] p-5 space-y-4 shadow-2xl">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <div className="text-xs font-bold uppercase tracking-wider text-amber-300">
+                Master Owner Only — Review Verified Auto-Fill Before Saving
+              </div>
+              <p className="text-[11px] text-slate-400">
+                Inspects ONLY verified Owner sources cleanly. Customer accounts never see or inherit this profile.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setOwnerAutofillPreview(null)}
+              className="text-xs text-slate-400 hover:text-white cursor-pointer"
+            >
+              Close
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+            <div className="rounded-xl border border-white/10 bg-black/30 p-3 space-y-1">
+              <div className="font-bold text-white">Verified Profile Preview</div>
+              <div>Company: {ownerAutofillPreview.draft_profile?.business_name}</div>
+              <div>Website: {ownerAutofillPreview.draft_profile?.website}</div>
+              <div>Sender: {ownerAutofillPreview.draft_profile?.sender_name} ({ownerAutofillPreview.draft_profile?.sender_role})</div>
+              <div>Offer: {ownerAutofillPreview.draft_profile?.offer_summary}</div>
+              <div>ICP: {ownerAutofillPreview.draft_profile?.ideal_customer_profile}</div>
+              <div>Proof / Case Study: {ownerAutofillPreview.draft_profile?.case_studies_proof || "NOT_FOUND (Not fabricated)"}</div>
+            </div>
+            <div className="rounded-xl border border-white/10 bg-black/30 p-3 space-y-1">
+              <div className="font-bold text-emerald-300">Sources Inspected ({(ownerAutofillPreview.sources || []).length})</div>
+              {(ownerAutofillPreview.sources || []).map((s: any, idx: number) => (
+                <div key={idx} className="text-[11px] text-slate-300">
+                  [{s.source_kind}] {s.source_ref}: {(s.facts_found || []).join(" | ")}
+                </div>
+              ))}
+              {(ownerAutofillPreview.missing_or_unverified_fields || []).length > 0 && (
+                <div className="pt-2 text-[11px] text-amber-300">
+                  Missing / Unverified: {ownerAutofillPreview.missing_or_unverified_fields.join("; ")}
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                const dp = ownerAutofillPreview.draft_profile || {};
+                setForm((prev) => ({
+                  ...prev,
+                  business_name: dp.business_name || prev.business_name,
+                  website: dp.website || prev.website,
+                  ai_summary: dp.offer_summary || prev.ai_summary,
+                  products_services: dp.products_services || prev.products_services,
+                  target_customer_type: dp.target_customer_type || prev.target_customer_type,
+                  preferred_locations: dp.preferred_locations || prev.preferred_locations,
+                  differentiator: dp.differentiator || prev.differentiator,
+                  outreach_goal: dp.outreach_goal || prev.outreach_goal,
+                  country: dp.country || prev.country,
+                }));
+                setOwnerAutofillPreview(null);
+                setNeedsSaveReview(true);
+              }}
+              className="px-3 py-1.5 rounded-lg border border-white/15 bg-white/10 text-xs text-white font-semibold cursor-pointer"
+            >
+              Load Into Form for Editing
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                setOwnerAutofillLoading(true);
+                try {
+                  const res = await api.post<any>("/admin/owner-profile/autofill", {
+                    action: "confirm_save",
+                    confirm_save: true,
+                    profile: ownerAutofillPreview.draft_profile,
+                    sources: ownerAutofillPreview.sources,
+                  });
+                  if (res?.saved && res?.profile) {
+                    const p = res.profile;
+                    setForm((prev) => ({
+                      ...prev,
+                      business_name: p.business_name || prev.business_name,
+                      website: p.website || prev.website,
+                      ai_summary: p.ai_summary || prev.ai_summary,
+                      products_services: p.products_services || prev.products_services,
+                      target_customer_type: p.target_customer_type || prev.target_customer_type,
+                      preferred_locations: p.preferred_locations || prev.preferred_locations,
+                      differentiator: p.differentiator || prev.differentiator,
+                      outreach_goal: p.outreach_goal || prev.outreach_goal,
+                      country: p.country || prev.country,
+                    }));
+                    setOwnerAutofillPreview(null);
+                    setToastMsg({ text: "Master Owner Business Profile verified and saved permanently.", type: "success" });
+                  }
+                } catch (err: any) {
+                  setToastMsg({ text: err?.message || "Failed to confirm Owner profile.", type: "error" });
+                } finally {
+                  setOwnerAutofillLoading(false);
+                }
+              }}
+              className="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white cursor-pointer"
+            >
+              Confirm &amp; Save Owner Profile
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* SPEAK OR TYPE INPUT CARD */}
       <div className="rounded-2xl border border-indigo-500/25 bg-gradient-to-br from-[#0e1424] via-[#0c1017] to-[#0b0f18] p-6 space-y-5 shadow-xl">

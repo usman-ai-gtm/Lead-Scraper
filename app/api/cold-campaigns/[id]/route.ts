@@ -1,6 +1,11 @@
 import { NextResponse } from "next/server";
 import { getCurrentUserFromRequest, verifyClientActiveSubscription } from "@/lib/serverless-auth";
-import { getNeonSql, isNeonConfigured } from "@/lib/neon-db";
+import { getNeonSql, isNeonConfigured, getNeonAllActiveGmailTokens, getNeonEmailsSentTodayUtc } from "@/lib/neon-db";
+import {
+  inspectCampaignPreSendSafety,
+  haltSequenceOnSignal,
+  evaluateAndApplyCircuitBreaker,
+} from "@/lib/campaign-safety";
 
 export const dynamic = "force-dynamic";
 
@@ -50,6 +55,25 @@ export async function GET(req: Request, context: { params: { id: string } }) {
   const camp = rows[0];
   const sentToday = camp.sent_today_date === todayUtc ? Number(camp.sent_today_count || 0) : 0;
 
+  const [allAccounts, cbEvents] = await Promise.all([
+    getNeonAllActiveGmailTokens(workspaceId).catch(() => []),
+    sql
+      .query(
+        "SELECT * FROM campaign_circuit_breaker_events WHERE workspace_id = $1 AND campaign_id = $2 ORDER BY created_at DESC LIMIT 20",
+        [workspaceId, campaignId]
+      )
+      .catch(() => []),
+  ]);
+
+  const safetyInspection = await inspectCampaignPreSendSafety(
+    sql,
+    workspaceId,
+    camp,
+    sub.entitlements?.dailyEmailLimit ?? 10,
+    allAccounts,
+    getNeonEmailsSentTodayUtc
+  );
+
   return NextResponse.json({
     campaign: {
       ...camp,
@@ -57,6 +81,8 @@ export async function GET(req: Request, context: { params: { id: string } }) {
       daily_remaining: Math.max(0, Number(camp.daily_limit || 10) - sentToday),
     },
     recipients,
+    safety_inspection: safetyInspection,
+    circuit_breaker_events: cbEvents,
     pagination: {
       page,
       page_size: pageSize,
@@ -95,9 +121,19 @@ export async function PATCH(req: Request, context: { params: { id: string } }) {
 
   const action = String(body.action || "").trim();
 
-  if (action === "start" || action === "resume") {
+  if (action === "approve") {
     await sql.query(
-      `UPDATE cold_campaigns SET status = 'RUNNING', next_send_at = NOW(), updated_at = NOW()
+      `UPDATE cold_campaigns
+       SET approval_status = 'APPROVED',
+           approved_by_user_id = $3,
+           approved_at = NOW(),
+           updated_at = NOW()
+       WHERE id = $1 AND workspace_id = $2`,
+      [campaignId, workspaceId, Number(sub.userRecord?.id || user.id || 0)]
+    );
+  } else if (action === "start" || action === "resume") {
+    await sql.query(
+      `UPDATE cold_campaigns SET status = 'RUNNING', pause_reason = NULL, next_send_at = NOW(), updated_at = NOW()
        WHERE id = $1 AND workspace_id = $2`,
       [campaignId, workspaceId]
     );
@@ -106,6 +142,30 @@ export async function PATCH(req: Request, context: { params: { id: string } }) {
        WHERE campaign_id = $1 AND workspace_id = $2 AND selected = true AND status IN ('Draft', 'Ready')`,
       [campaignId, workspaceId]
     );
+  } else if (action === "record_reply" || action === "record_bounce") {
+    const recEmail = String(body.recipient_email || "").trim().toLowerCase();
+    if (!recEmail) return NextResponse.json({ detail: "recipient_email required" }, { status: 400 });
+    const signalType = action === "record_bounce" ? "BOUNCE" : "REPLY";
+    const halt = await haltSequenceOnSignal(sql, {
+      workspaceId,
+      campaignId,
+      recipientEmail: recEmail,
+      signalType,
+      replyText: typeof body.reply_text === "string" ? body.reply_text : undefined,
+      autoStopDomainOnReply: Boolean(body.auto_stop_domain_on_reply),
+    });
+    let cbResult = null;
+    if (action === "record_bounce") {
+      cbResult = await evaluateAndApplyCircuitBreaker(sql, {
+        workspaceId,
+        campaignId,
+        senderAccountId: existing[0].sender_account_id,
+        isBounce: true,
+        rawError: String(body.bounce_reason || "Hard bounce"),
+      });
+    }
+    const updated = await sql.query("SELECT * FROM cold_campaigns WHERE id = $1", [campaignId]);
+    return NextResponse.json({ campaign: updated[0], halt, circuit_breaker: cbResult });
   } else if (action === "pause") {
     await sql.query(
       "UPDATE cold_campaigns SET status = 'PAUSED', updated_at = NOW() WHERE id = $1 AND workspace_id = $2",

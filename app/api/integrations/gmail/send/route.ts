@@ -11,9 +11,11 @@ import {
   isRecipientSuppressed,
   isDuplicateOutreach,
   logAccountAudit,
+  getNeonSql,
 } from "@/lib/neon-db";
 import { consumeRateLimit, rateLimitExceededResponse } from "@/lib/rate-limit";
 import { resolveWorkspaceGmailOAuthCredentials } from "@/lib/platform-settings-db";
+import { isEmailOrDomainSuppressed } from "@/lib/campaign-safety";
 
 export async function POST(request: Request) {
   const currentUser = getCurrentUserFromRequest(request);
@@ -82,9 +84,10 @@ export async function POST(request: Request) {
   }
 
   const suppressed = await isRecipientSuppressed(workspaceId, cleanRecipientEmail);
-  if (suppressed) {
+  const domSup = await isEmailOrDomainSuppressed(getNeonSql(), workspaceId, cleanRecipientEmail);
+  if (suppressed || domSup.suppressed) {
     return NextResponse.json(
-      { error: "Recipient email is on your workspace suppression list. Message dispatch blocked." },
+      { error: `Recipient blocked by workspace ${domSup.matchType === "DOMAIN" ? "domain " : ""}suppression policy.` },
       { status: 400 }
     );
   }
