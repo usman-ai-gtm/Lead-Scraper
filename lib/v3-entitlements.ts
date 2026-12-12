@@ -58,7 +58,9 @@ export type V3FeatureKey =
   | "cross_workspace_reporting"
   | "client_level_quotas"
   | "google_maps_research_studio"
-  | "google_sheets_mail_merge";
+  | "google_sheets_mail_merge"
+  | "ai_gtm_autopilot"
+  | "inbound_growth_studio";
 
 export type V3QuotaKey =
   | "active_workflows"
@@ -201,6 +203,8 @@ const STARTER_SET = new Set<string>([
   "basic_analytics",
   "workflow_builder",
   "workflow_standard_nodes",
+  "ai_gtm_autopilot",
+  "inbound_growth_studio",
 ]);
 
 const PROFESSIONAL_ONLY_SET = new Set<string>([

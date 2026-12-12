@@ -1,173 +1,28 @@
 import { NextResponse } from "next/server";
 import { getCurrentUserFromRequest, verifyClientActiveSubscription } from "@/lib/serverless-auth";
+import { runRealWebsiteAudit, scoreAutopilotLead } from "@/lib/autopilot-engine";
+import { getWorkspaceProfileForPersonalization } from "@/lib/lead-personalizer";
+import { callUnifiedAiRouter } from "@/lib/ai-router";
+
+export const dynamic = "force-dynamic";
+export const maxDuration = 30;
 
 interface ResearchRequestBody {
   company_name?: string;
   website?: string;
-  lead_id?: number;
-}
-
-function detectIndustry(name: string, domain: string) {
-  const combined = `${name} ${domain}`.toLowerCase();
-  
-  if (/(shop|store|cloth|apparel|brand|retail|fashion|cart|ecom|wear|beauty)/.test(combined)) {
-    return {
-      sector: "E-Commerce & Direct-to-Consumer (D2C)",
-      business_model: "D2C Online Store & Consumer Retail",
-      tech_stack: ["Shopify Plus", "Klaviyo Email Automation", "Google Analytics 4", "Meta Pixel", "Stripe Checkout", "Cloudflare CDN"],
-      pain_points: [
-        "High Customer Acquisition Costs (CAC) on Meta & Google Ads reducing net profit margins.",
-        "High cart abandonment rates without automated multi-channel (SMS/WhatsApp) recovery.",
-        "Need for automated repeat-purchase campaigns to increase customer Lifetime Value (LTV)."
-      ],
-      buying_signals: [
-        "Active digital advertising campaigns across Meta and Google.",
-        "Seasonal product catalog updates and ongoing promotional campaigns.",
-        "Scaling e-commerce fulfillment and marketing operations."
-      ],
-      decision_makers: [
-        { name: "Founder / Managing Director", title: "Chief Executive Officer", role: "Executive Decision", focus: "Revenue Growth & Profit Margins" },
-        { name: "Head of Growth", title: "VP of E-Commerce & Marketing", role: "Commercial Lead", focus: "ROAS, Conversion Rates & Repeat Sales" },
-        { name: "Digital Campaign Lead", title: "Performance Marketing Manager", role: "Acquisition Lead", focus: "Ad Spend Efficiency & Retention" }
-      ],
-      email_subject: `Accelerating repeat revenue & lowering customer acquisition costs for ${name}`,
-      email_pitch: `Hi {{first_name}},
-
-I've been following ${name}'s brand presence and recent store updates.
-
-Many scaling consumer brands in your space are seeing rising ad costs on Meta and Google, making customer retention and automated follow-ups critical for preserving margins.
-
-We built USMAN AI GTM to help businesses identify high-converting buyer signals and automate personalized outreach across Email and WhatsApp.
-
-Would you be open to a quick 10-minute chat this week to explore how this could help ${name} boost conversions?
-
-Best regards,
-Muhammad Usman
-USMAN AI GTM`,
-      whatsapp_pitch: `Hi {{first_name}}! Reaching out from USMAN AI GTM regarding ${name}. We help scaling e-commerce brands lower their acquisition costs and convert more abandoned prospects via automated multi-channel outreach. Would you be open to a quick 2-minute chat?`
-    };
-  }
-
-  if (/(tech|cloud|software|saas|app|ai|data|io|dev|cyber|fintech|pay|crypto|platform)/.test(combined)) {
-    return {
-      sector: "B2B Software, Cloud & SaaS Technology",
-      business_model: "B2B Enterprise SaaS & Technology Platform",
-      tech_stack: ["Next.js", "TypeScript", "AWS Cloud Infrastructure", "PostgreSQL", "Stripe Billing", "Segment Analytics", "Datadog"],
-      pain_points: [
-        "Inbound sales pipeline becoming unpredictable due to increasing competitive noise.",
-        "High engineering and sales team overhead without qualified automated outbound.",
-        "Difficulty reaching verified VP and C-level decision-makers with personalized messaging."
-      ],
-      buying_signals: [
-        "Regular software feature updates and active developer documentation.",
-        "Active hiring for sales development, marketing, and engineering roles.",
-        "Investment in enterprise security, compliance, and product scalability."
-      ],
-      decision_makers: [
-        { name: "Executive Leadership", title: "Chief Executive Officer / Co-Founder", role: "Executive Decision", focus: "Annual Recurring Revenue (ARR) & Growth" },
-        { name: "Commercial Leadership", title: "VP of Sales & Business Development", role: "Sales Lead", focus: "Outbound Pipeline Velocity & Deal Size" },
-        { name: "Technical Stakeholder", title: "Head of Product & Engineering", role: "Technical Lead", focus: "System Integration & Operational Tooling" }
-      ],
-      email_subject: `Outbound pipeline acceleration & verified B2B buyers for ${name}`,
-      email_pitch: `Hi {{first_name}},
-
-I was reviewing ${name}'s technology platform and recent market progress.
-
-Many high-growth software companies find that inbound demand fluctuates, making a predictable, verified outbound prospecting engine essential for hitting quarterly revenue targets.
-
-USMAN AI GTM helps teams discover public commercial business contacts worldwide and conduct 1-to-1 Gmail outreach directly from their connected inbox.
-
-Would you have 10 minutes for a brief discussion this week to see if this aligns with ${name}'s current growth goals?
-
-Best regards,
-Muhammad Usman
-USMAN AI GTM`,
-      whatsapp_pitch: `Hi {{first_name}}! Hope you're doing well. Reaching out regarding ${name}. We help B2B tech companies build a predictable pipeline of verified buyers and automate personalized outreach. Open to a brief 2-minute chat?`
-    };
-  }
-
-  if (/(estate|realt|prop|invest|asset|capital|build|construct)/.test(combined)) {
-    return {
-      sector: "Real Estate & Property Investment",
-      business_model: "Commercial & High-Value Real Estate Services",
-      tech_stack: ["Custom Real Estate CMS", "Google Maps Platform", "HubSpot CRM", "WhatsApp Business API", "Cloudflare Security"],
-      pain_points: [
-        "Spending excessive hours filtering unqualified inquiries from serious property buyers.",
-        "Slow response times causing high-intent prospects to contact rival brokerages.",
-        "Manual tracking of exclusive property leads leading to dropped deals."
-      ],
-      buying_signals: [
-        "Actively marketing prime real estate listings and portfolio developments.",
-        "Expanding agent network and client acquisition initiatives.",
-        "High focus on fast WhatsApp response times for VIP clients."
-      ],
-      decision_makers: [
-        { name: "Managing Partner", title: "Principal Broker / Founder", role: "Executive Decision", focus: "High-Ticket Deal Flow & Brokerage Growth" },
-        { name: "Sales Director", title: "Head of Acquisitions & Sales", role: "Sales Lead", focus: "Buyer Qualification & Rapid Response" },
-        { name: "Operations Lead", title: "Client Relations Manager", role: "Client Operations", focus: "CRM Pipeline & Automated Inquiries" }
-      ],
-      email_subject: `Connecting ${name} with verified high-net-worth property buyers`,
-      email_pitch: `Hi {{first_name}},
-
-I was looking at ${name}'s recent property listings and market footprint.
-
-In premium real estate, reaching serious buyers quickly and maintaining instant follow-ups on WhatsApp makes all the difference in closing high-ticket deals.
-
-USMAN AI GTM helps property firms identify verified commercial buyers and automate instant multi-channel inquiries without manual lead chasing.
-
-Would you be open to a brief 10-minute conversation this week?
-
-Best regards,
-Muhammad Usman
-USMAN AI GTM`,
-      whatsapp_pitch: `Hi {{first_name}}! Reaching out from USMAN AI GTM regarding ${name}. We help premium real estate agencies connect with verified investors and automate instant buyer follow-ups. Would you like a quick 2-minute overview?`
-    };
-  }
-
-  // Default: Commercial Enterprise & Professional Services
-  return {
-    sector: "Commercial Services & Enterprise Solutions",
-    business_model: "B2B Commercial Services & Solutions",
-    tech_stack: ["Modern Web Application", "Google Workspace", "Enterprise CRM Infrastructure", "Modern Analytics Suite", "Secure SSL/TLS Transport"],
-    pain_points: [
-      "Outbound client generation depends too heavily on referrals and manual research.",
-      "Sales team spends hours hunting for verified decision-maker emails and contact numbers.",
-      "Lack of personalized multi-channel outreach infrastructure resulting in low reply rates."
-    ],
-    buying_signals: [
-      "Active public commercial operations and verified market presence.",
-      "Commercial focus on acquiring new business clients and expanding market reach.",
-      "Clear receptivity to verified lead intelligence and automated outreach."
-    ],
-    decision_makers: [
-      { name: "Managing Director", title: "Chief Executive Officer / Founder", role: "Executive Decision", focus: "Business Expansion & Overall Profitability" },
-      { name: "Head of Business Development", title: "VP of Sales & Growth", role: "Commercial Lead", focus: "New Client Pipeline & High-Value Contracts" },
-      { name: "Operations Director", title: "Director of Operations", role: "Operational Lead", focus: "Process Automation & Team Productivity" }
-    ],
-    email_subject: `Accelerating verified business client acquisition for ${name}`,
-    email_pitch: `Hi {{first_name}},
-
-I've been following ${name}'s operations and active presence in the market.
-
-Many growing companies in your sector find that manual lead research and cold outreach eat up valuable hours that should be spent closing deals.
-
-We built USMAN AI GTM to give businesses instant access to verified commercial leads across 193 countries with automated, personalized Email and WhatsApp sequences.
-
-Would you have 10 minutes this week for a brief exchange on how this could support ${name}'s expansion?
-
-Best regards,
-Muhammad Usman
-USMAN AI GTM`,
-    whatsapp_pitch: `Hi {{first_name}}! Reaching out regarding ${name}. We help commercial businesses scale their sales pipeline with verified decision-maker leads and automated multi-channel outreach. Would you be open to a quick 2-minute chat?`
-  };
+  industry?: string;
 }
 
 export async function POST(req: Request) {
   const currentUser = getCurrentUserFromRequest(req);
+  if (!currentUser) {
+    return NextResponse.json({ detail: "Authentication required" }, { status: 401 });
+  }
   const subCheck = await verifyClientActiveSubscription(currentUser, "ai_research");
   if (!subCheck.allowed) {
     return NextResponse.json({ detail: subCheck.message }, { status: subCheck.statusCode || 403 });
   }
+
   let body: ResearchRequestBody = {};
   try {
     body = await req.json();
@@ -175,38 +30,100 @@ export async function POST(req: Request) {
 
   const rawName = (body.company_name || "").trim();
   const rawSite = (body.website || "").trim();
+  if (!rawName && !rawSite) {
+    return NextResponse.json({ detail: "Provide a company_name or website URL to perform research." }, { status: 400 });
+  }
 
-  const companyName = rawName || (rawSite ? rawSite.replace(/^https?:\/\//, "").replace(/^www\./, "").split("/")[0].split(".")[0].toUpperCase() : "Target Enterprise");
-  const cleanDomain = rawSite
-    ? rawSite.replace(/^https?:\/\//, "").replace(/^www\./, "").split("/")[0]
-    : `${companyName.toLowerCase().replace(/[^a-z0-9]/g, "")}.com`;
-  const website = rawSite ? (rawSite.startsWith("http") ? rawSite : `https://${rawSite}`) : `https://${cleanDomain}`;
+  const workspaceId = Number(subCheck.userRecord?.workspace_id || currentUser.workspace_id) || 1;
+  const senderProfile = await getWorkspaceProfileForPersonalization(workspaceId).catch(() => null);
+  const senderBrand = senderProfile?.business_name || currentUser.full_name || "Our Team";
+  const senderSignoff = currentUser.full_name || senderProfile?.business_name || "Team";
 
-  // Analyze profile
-  const intel = detectIndustry(companyName, cleanDomain);
+  let audit: any = null;
+  if (rawSite) {
+    try {
+      audit = await runRealWebsiteAudit(rawSite);
+    } catch (e: any) {
+      return NextResponse.json({ detail: e?.message || "Invalid or blocked website URL" }, { status: 400 });
+    }
+  }
 
-  const responseData = {
+  const companyName = rawName || audit?.page_title || audit?.normalized_domain || "Target Business";
+  const website = audit?.website_url || null;
+  const domain = audit?.normalized_domain || null;
+
+  const observedSignals: string[] = [];
+  const painPoints: string[] = [];
+  if (audit) {
+    if (audit.trust_signals?.length) observedSignals.push(...audit.trust_signals);
+    for (const iss of audit.observed_issues || []) {
+      painPoints.push(`${iss.observed_issue}: ${iss.why_it_matters}`);
+    }
+  }
+
+  const scoring = scoreAutopilotLead(
+    {
+      business_name: companyName,
+      website,
+      category: body.industry || "",
+      email: null,
+      phone: null,
+    },
+    {},
+    audit || undefined
+  );
+
+  let overview = audit
+    ? `${companyName} (${website}) returned HTTP ${audit.http_status ?? "unreachable"} in ${audit.measured_latency_ms}ms. ${audit.audit_summary}`
+    : `No website URL was provided for ${companyName}; only workspace profile alignment could be prepared without live site telemetry.`;
+
+  const firstObservedGap = audit?.observed_issues?.[0]?.observed_issue || "outbound & website conversion workflow";
+  let suggestedSubject = `Quick observation for ${companyName}`;
+  let suggestedEmail = `Hi ${companyName} team,\n\nI reviewed ${website || "your company profile"} and noticed ${firstObservedGap.toLowerCase()}.\n\nAt ${senderBrand}, we help teams turn verified prospect research and clear website conversion paths into predictable B2B pipeline.\n\nOpen to a brief 10-minute chat this week?\n\nBest regards,\n${senderSignoff}${senderProfile?.business_name ? `\n${senderProfile.business_name}` : ""}`;
+  let suggestedWhatsapp = `Hi ${companyName} team — ${senderSignoff} from ${senderBrand}. I noticed ${firstObservedGap.toLowerCase()} on ${website || "your online profile"} and had a quick idea to help capture more qualified inquiries.`;
+
+  try {
+    const prompt = [
+      `Synthesize factual, restrained B2B prospect research in JSON only.`,
+      `Prospect: ${companyName}`,
+      `Website: ${website || "Not provided"}`,
+      `Live Website Audit Summary: ${audit ? audit.audit_summary : "Not inspected (no URL given)"}`,
+      `Observed Website Issues: ${painPoints.slice(0, 4).join(" | ") || "None observed"}`,
+      `Trust Signals Observed: ${observedSignals.join(" | ") || "None observed"}`,
+      `Sender Brand: ${senderBrand} (${senderProfile?.offer_summary || "B2B GTM solutions"})`,
+      `STRICT RULE: Never invent tech stack, revenue figures, fake decision maker names, or unverified emails. Only reference observed facts.`,
+      `Return valid JSON: {"overview":string,"suggested_email_subject":string,"suggested_email":string,"suggested_whatsapp":string}`,
+    ].join("\n");
+    const aiRes = await callUnifiedAiRouter(prompt, {
+      systemPrompt: "B2B sales intelligence analyst. Strict factual JSON only, no invented claims.",
+    });
+    if (aiRes.ok && aiRes.text) {
+      const parsed = JSON.parse(aiRes.text.replace(/```json|```/gi, "").trim());
+      if (parsed.overview) overview = String(parsed.overview);
+      if (parsed.suggested_email_subject) suggestedSubject = String(parsed.suggested_email_subject);
+      if (parsed.suggested_email) suggestedEmail = String(parsed.suggested_email);
+      if (parsed.suggested_whatsapp) suggestedWhatsapp = String(parsed.suggested_whatsapp);
+    }
+  } catch {}
+
+  return NextResponse.json({
     status: "success",
     company_name: companyName,
-    website: website,
-    domain: cleanDomain,
-    sector: intel.sector,
-    business_model: intel.business_model,
-    intent_score: Math.floor(Math.random() * 8) + 88, // 88 to 95
-    overview: `${companyName} is an active commercial organization operating within the ${intel.sector} space. Their public digital presence indicates established market operations with opportunities to streamline outbound acquisition and client conversion.`,
-    products_services: [
-      `Core commercial offerings in ${intel.sector}`,
-      "Client-facing digital solutions & customer touchpoints",
-      "Specialized service delivery and operations"
-    ],
-    tech_stack: intel.tech_stack,
-    pain_points: intel.pain_points,
-    buying_signals: intel.buying_signals,
-    decision_makers: intel.decision_makers,
-    suggested_email: intel.email_pitch,
-    suggested_email_subject: intel.email_subject,
-    suggested_whatsapp: intel.whatsapp_pitch
-  };
-
-  return NextResponse.json(responseData);
+    website,
+    domain,
+    sector: body.industry || (audit ? "Inspected Live Website" : "Unverified Sector"),
+    intent_score: scoring.score,
+    qualification_level: scoring.priority,
+    missing_information: scoring.missing_information,
+    overview,
+    audit,
+    pain_points: painPoints,
+    buying_signals: observedSignals,
+    suggested_email_subject: suggestedSubject,
+    suggested_email: suggestedEmail,
+    suggested_whatsapp: suggestedWhatsapp,
+    verification_note: audit
+      ? "Derived from live HTTP fetch of the target website."
+      : "No website URL supplied — live HTTP inspection was not performed.",
+  });
 }

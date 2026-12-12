@@ -2,7 +2,11 @@ import { NextResponse } from "next/server";
 import { unstable_noStore as noStore } from "next/cache";
 import { getNeonSql, isNeonConfigured } from "@/lib/neon-db";
 import { requireV3Feature } from "@/lib/v3-entitlements";
-import { validateWorkflowGraphForEntitlements } from "@/lib/workflow-engine";
+import {
+  getNodeCatalogMeta,
+  normalizeWorkflowNodeType,
+  validateWorkflowGraphForEntitlements,
+} from "@/lib/workflow-engine";
 
 export const dynamic = "force-dynamic";
 export const fetchCache = "force-no-store";
@@ -54,9 +58,23 @@ export async function PUT(req: Request, { params }: { params: { id: string } }) 
   const body = await req.json().catch(() => ({}));
   const name = body.name ? String(body.name).trim().slice(0, 160) : existing.name;
   const description = body.description !== undefined ? String(body.description).trim().slice(0, 500) : existing.description;
-  const nodes = Array.isArray(body.nodes) ? body.nodes : existing.nodes_json;
+  const rawNodes = Array.isArray(body.nodes) ? body.nodes : existing.nodes_json;
+  const nodes = (Array.isArray(rawNodes) ? rawNodes : []).map((n: any) => {
+    const canonical = normalizeWorkflowNodeType(n?.type || "");
+    const meta = getNodeCatalogMeta(canonical);
+    return { ...n, type: canonical, category: n?.category || meta?.category || "GTM" };
+  });
   const edges = Array.isArray(body.edges) ? body.edges : existing.edges_json;
-  const isActive = typeof body.is_active === "boolean" ? body.is_active : Boolean(existing.is_active);
+  const existingStatus = String(existing.status || (existing.is_active ? "ACTIVE" : "DRAFT")).toUpperCase();
+  const rawStatus = body.status
+    ? String(body.status).toUpperCase()
+    : typeof body.is_active === "boolean"
+    ? body.is_active
+      ? "ACTIVE"
+      : "DRAFT"
+    : existingStatus;
+  const status = ["DRAFT", "ACTIVE", "PAUSED", "DISABLED"].includes(rawStatus) ? rawStatus : existingStatus;
+  const isActive = status === "ACTIVE";
   const triggerType = body.trigger_type ? String(body.trigger_type).toUpperCase() : existing.trigger_type;
 
   const check = validateWorkflowGraphForEntitlements(nodes, gate.access);
@@ -67,7 +85,7 @@ export async function PUT(req: Request, { params }: { params: { id: string } }) 
         blocked_node_type: check.blockedNodeType,
         missing_feature: check.missingFeature,
       },
-      { status: 403 }
+      { status: check.missingFeature ? 403 : 400 }
     );
   }
 
@@ -86,11 +104,11 @@ export async function PUT(req: Request, { params }: { params: { id: string } }) 
   const nextVersion = Number(existing.current_version || 1) + 1;
   const updated = await sql.query(
     `UPDATE workflow_definitions
-     SET name = $3, description = $4, trigger_type = $5, is_active = $6, current_version = $7,
-         nodes_json = $8::jsonb, edges_json = $9::jsonb, updated_at = NOW()
+     SET name = $3, description = $4, trigger_type = $5, is_active = $6, status = $7, current_version = $8,
+         nodes_json = $9::jsonb, edges_json = $10::jsonb, updated_at = NOW()
      WHERE id = $1 AND workspace_id = $2
      RETURNING *`,
-    [params.id, gate.access.workspaceId, name, description, triggerType, isActive, nextVersion, JSON.stringify(nodes), JSON.stringify(edges)]
+    [params.id, gate.access.workspaceId, name, description, triggerType, isActive, status, nextVersion, JSON.stringify(nodes), JSON.stringify(edges)]
   );
 
   await sql.query(

@@ -173,12 +173,53 @@ async function extractGoogleMapsListing(page, mapsUrl) {
       category = (catBtn.innerText || "").trim();
     }
 
+    // Public Star Rating & Review Count
+    let rating = null;
+    let reviewCount = null;
+    const ratingEl =
+      main.querySelector('div.F7nice span[aria-hidden="true"]') ||
+      main.querySelector('span.ceNzKf[role="img"]') ||
+      main.querySelector('span[aria-label*="stars" i]');
+    if (ratingEl) {
+      const rTxt = (ratingEl.innerText || ratingEl.getAttribute("aria-label") || "").trim();
+      const rm = rTxt.match(/(\d+(?:[.,]\d+)?)/);
+      if (rm) {
+        const parsed = parseFloat(rm[1].replace(",", "."));
+        if (!Number.isNaN(parsed) && parsed > 0 && parsed <= 5) rating = parsed;
+      }
+    }
+    const revCountEl =
+      main.querySelector('div.F7nice span[aria-label*="review" i]') ||
+      main.querySelector('button[jsaction*="pane.rating.moreReviews"]');
+    if (revCountEl) {
+      const cTxt = (revCountEl.getAttribute("aria-label") || revCountEl.innerText || "").trim();
+      const cm = cTxt.replace(/,/g, "").match(/(\d+)/);
+      if (cm) {
+        const parsedCnt = parseInt(cm[1], 10);
+        if (!Number.isNaN(parsedCnt) && parsedCnt >= 0) reviewCount = parsedCnt;
+      }
+    }
+
+    // Public Listing Hero Photo URL (when rendered by Google Maps)
+    let photoUrl = "";
+    const photoImg =
+      main.querySelector('button[jsaction*="heroHeaderImage"] img') ||
+      main.querySelector('div.ZKCDEc img') ||
+      main.querySelector('img[src*="googleusercontent.com"], img[src*="ggpht.com"]');
+    if (photoImg) {
+      const src = photoImg.getAttribute("src") || "";
+      if (src.startsWith("http")) photoUrl = src;
+    }
+
     return {
       businessName,
       phone,
       website,
       address,
       category,
+      rating,
+      reviewCount,
+      photoUrl,
       finalUrl: window.location.href,
     };
   });
@@ -271,6 +312,9 @@ async function extractGoogleMapsListing(page, mapsUrl) {
     state_region: parsedAddr.state_region || "",
     country: parsedAddr.country || "",
     business_category: raw.category || "",
+    rating: raw.rating ?? null,
+    reviewCount: raw.reviewCount ?? null,
+    photoUrl: raw.photoUrl || "",
     finalUrl: raw.finalUrl || mapsUrl,
     rawReviews,
     reviewsAccessible,
@@ -478,6 +522,9 @@ async function processSingleItem(page, item, batchConfig) {
         state_region: finalState,
         country: finalCountry,
         business_category: mapsRes.business_category || "",
+        rating: mapsRes.rating ?? null,
+        review_count: mapsRes.reviewCount ?? null,
+        photo_url: mapsRes.photoUrl || "",
         email: bestEmail ? bestEmail.email : "",
         additional_emails: extraEmails,
         email_verification_status: bestEmail ? bestEmail.status : "Missing",

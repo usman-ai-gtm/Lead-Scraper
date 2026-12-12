@@ -40,7 +40,8 @@ export default function WorkflowsStudioPage() {
   const [activeId, setActiveId] = useState<string | null>(null);
   const [wfName, setWfName] = useState("New GTM Automation Flow");
   const [wfDesc, setWfDesc] = useState("");
-  const [wfActive, setWfActive] = useState(false);
+  const [wfStatus, setWfStatus] = useState<"DRAFT" | "ACTIVE" | "PAUSED" | "DISABLED">("DRAFT");
+  const wfActive = wfStatus === "ACTIVE";
   const [nodes, setNodes] = useState<WfNode[]>([]);
   const [edges, setEdges] = useState<WfEdge[]>([]);
   const [versions, setVersions] = useState<any[]>([]);
@@ -123,7 +124,8 @@ export default function WorkflowsStudioPage() {
       setActiveId(wf.id);
       setWfName(wf.name);
       setWfDesc(wf.description || "");
-      setWfActive(Boolean(wf.is_active));
+      const stUpper = String(wf.status || (wf.is_active ? "ACTIVE" : "DRAFT")).toUpperCase();
+      setWfStatus(["DRAFT", "ACTIVE", "PAUSED", "DISABLED"].includes(stUpper) ? (stUpper as any) : "DRAFT");
       setNodes(Array.isArray(wf.nodes_json) ? wf.nodes_json : []);
       setEdges(Array.isArray(wf.edges_json) ? wf.edges_json : []);
       setVersions(Array.isArray(data.versions) ? data.versions : []);
@@ -140,7 +142,7 @@ export default function WorkflowsStudioPage() {
     setActiveId(null);
     setWfName(tpl.name);
     setWfDesc(tpl.description || "");
-    setWfActive(false);
+    setWfStatus("DRAFT");
     setNodes(JSON.parse(JSON.stringify(tpl.nodes || [])));
     setEdges(JSON.parse(JSON.stringify(tpl.edges || [])));
     setVersions([]);
@@ -153,6 +155,46 @@ export default function WorkflowsStudioPage() {
     if (!meta) return false;
     if (user?.role === "SUPER_ADMIN" || (user as any)?.account_type === "MASTER_OWNER") return true;
     return Boolean(features[meta.requiredFeature]);
+  };
+
+  const handleSaveWorkflow = async (overrideStatus?: "DRAFT" | "ACTIVE" | "PAUSED" | "DISABLED") => {
+    setSaving(true);
+    setStatusMsg(null);
+    try {
+      const effectiveStatus = overrideStatus || wfStatus;
+      const payload = {
+        name: wfName,
+        description: wfDesc,
+        status: effectiveStatus,
+        is_active: effectiveStatus === "ACTIVE",
+        trigger_type: nodes.find((n) => n.category === "TRIGGER")?.type?.toUpperCase() || "MANUAL",
+        nodes,
+        edges,
+      };
+      const res = await fetch(activeId ? `/api/workflows/${activeId}` : "/api/workflows", {
+        method: activeId ? "PUT" : "POST",
+        headers: authHeaders(),
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setStatusMsg({ type: "err", text: data.detail || "Failed to save workflow" });
+        return null;
+      }
+      setActiveId(data.workflow.id);
+      const savedStatus = String(data.workflow.status || (data.workflow.is_active ? "ACTIVE" : "DRAFT")).toUpperCase();
+      setWfStatus(["DRAFT", "ACTIVE", "PAUSED", "DISABLED"].includes(savedStatus) ? (savedStatus as any) : "DRAFT");
+      if (data.webhook_token) setWebhookToken(data.webhook_token);
+      setStatusMsg({ type: "ok", text: `Saved workflow "${data.workflow.name}" (v${data.workflow.current_version}, ${savedStatus}).` });
+      await loadWorkspace();
+      await loadSingleWorkflow(data.workflow.id);
+      return data.workflow.id as string;
+    } catch (e: any) {
+      setStatusMsg({ type: "err", text: e?.message || "Network error saving workflow" });
+      return null;
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleAddNode = (meta: any) => {
@@ -184,53 +226,11 @@ export default function WorkflowsStudioPage() {
     setNodes((prev) => prev.map((n) => (n.id === draggingNodeId ? { ...n, position: { x, y } } : n)));
   };
 
-  const handleSaveWorkflow = async (overrideActive?: boolean) => {
-    setSaving(true);
-    setStatusMsg(null);
-    try {
-      const payload = {
-        name: wfName,
-        description: wfDesc,
-        is_active: typeof overrideActive === "boolean" ? overrideActive : wfActive,
-        trigger_type: nodes.find((n) => n.category === "TRIGGER")?.type?.toUpperCase() || "MANUAL",
-        nodes,
-        edges,
-      };
-      const res = await fetch(activeId ? `/api/workflows/${activeId}` : "/api/workflows", {
-        method: activeId ? "PUT" : "POST",
-        headers: authHeaders(),
-        body: JSON.stringify(payload),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setStatusMsg({ type: "err", text: data.detail || "Failed to save workflow" });
-        return null;
-      }
-      setActiveId(data.workflow.id);
-      setWfActive(Boolean(data.workflow.is_active));
-      if (data.webhook_token) setWebhookToken(data.webhook_token);
-      setStatusMsg({ type: "ok", text: `Saved workflow "${data.workflow.name}" (v${data.workflow.current_version}).` });
-      await loadWorkspace();
-      await loadSingleWorkflow(data.workflow.id);
-      return data.workflow.id as string;
-    } catch (e: any) {
-      setStatusMsg({ type: "err", text: e?.message || "Network error saving workflow" });
-      return null;
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleExecuteWorkflow = async () => {
+  const handleExecuteWorkflow = async (resumeFromExecutionId?: string) => {
     setRunning(true);
     setStatusMsg(null);
     try {
-      let wfId = activeId;
-      if (!wfId) {
-        wfId = await handleSaveWorkflow(wfActive);
-      } else {
-        await handleSaveWorkflow(wfActive);
-      }
+      const wfId = await handleSaveWorkflow(wfStatus);
       if (!wfId) {
         setRunning(false);
         return;
@@ -259,7 +259,11 @@ export default function WorkflowsStudioPage() {
       const res = await fetch(`/api/workflows/${wfId}/execute`, {
         method: "POST",
         headers: authHeaders(),
-        body: JSON.stringify({ input: parsedInput }),
+        body: JSON.stringify({
+          input: parsedInput,
+          force_test_run: true,
+          ...(resumeFromExecutionId ? { resume_from_execution_id: resumeFromExecutionId } : {}),
+        }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -302,15 +306,108 @@ export default function WorkflowsStudioPage() {
         setStatusMsg({ type: "err", text: "Invalid workflow JSON: missing required nodes or edges arrays." });
         return;
       }
+      const CLIENT_NODE_ALIASES: Record<string, string> = {
+        manual_trigger: "trigger_manual",
+        webhook_trigger: "trigger_webhook",
+        schedule_trigger: "trigger_schedule",
+        keyword_upload_trigger: "trigger_keyword_upload",
+        batch_completed_trigger: "trigger_batch_complete",
+        if_else_branch: "logic_if_else",
+        switch_router: "logic_switch",
+        and_or_rule: "logic_and_or",
+        and_or_rule_gate: "logic_and_or",
+        filter_items: "logic_filter",
+        sort_payload: "logic_sort",
+        set_map_fields: "logic_set",
+        set_fields: "logic_set",
+        wait_delay: "logic_delay",
+        stop_terminate: "logic_stop",
+        loop_batch_iterator: "logic_loop",
+        loop: "logic_loop",
+        batch_iterator: "logic_loop",
+        split_merge_data: "logic_split_merge",
+        retry_error_guard: "logic_retry_error",
+        discover_leads: "gtm_discover_leads",
+        lead_discovery: "gtm_discover_leads",
+        lead_search: "gtm_discover_leads",
+        save_lead_to_db: "gtm_save_lead",
+        create_update_crm_stage: "gtm_crm_stage",
+        create_update_crm_deal: "gtm_crm_stage",
+        email_draft: "gtm_ai_draft",
+        ai_email_draft: "gtm_ai_draft",
+        website_contact_enrichment: "gtm_enrich_contact",
+        email_sequence: "gtm_campaign_enqueue",
+        enqueue_email_sequence: "gtm_campaign_enqueue",
+        http_api_request: "http_request",
+        http_rest_api_request: "http_request",
+        trigger_outgoing_webhook: "action_webhook_emit",
+        negative_reviews_intelligence: "gtm_review_intelligence",
+        invoke_ai_agent: "gtm_ai_agent",
+        distribute_lead_to_team: "gtm_lead_distribute",
+        distribute_lead_to_team_sender: "gtm_lead_distribute",
+        sandbox_javascript: "code_js",
+        sandboxed_javascript: "code_js",
+        save_python_script: "code_python",
+        safe_python_script: "code_python",
+      };
+      const normalizedNodes: WfNode[] = parsed.nodes.map((n: any, idx: number) => {
+        const cleanRaw = String(n?.type || "").trim().toLowerCase().replace(/[\s/-]+/g, "_");
+        const canonicalType = CLIENT_NODE_ALIASES[cleanRaw] || String(n?.type || cleanRaw);
+        const catMeta = nodeCatalog.find((m) => m.type === canonicalType);
+        return {
+          id: String(n?.id || `node_${idx + 1}`),
+          type: canonicalType,
+          label: String(n?.label || catMeta?.label || canonicalType),
+          category: String(n?.category || catMeta?.category || "LOGIC").toUpperCase(),
+          position: n?.position || { x: 80 + idx * 240, y: 140 },
+          config: typeof n?.config === "object" && n.config ? n.config : {},
+        };
+      });
       setActiveId(null);
       setWfName(String(parsed.name || "Imported Workflow"));
       setWfDesc(String(parsed.description || ""));
-      setNodes(parsed.nodes);
+      setWfStatus("ACTIVE");
+      setNodes(normalizedNodes);
       setEdges(parsed.edges);
-      setStatusMsg({ type: "ok", text: `Imported ${parsed.nodes.length} nodes & ${parsed.edges.length} edges. Click Save to validate entitlements & persist.` });
+      setStatusMsg({
+        type: "ok",
+        text: `Imported & normalized ${normalizedNodes.length} nodes & ${parsed.edges.length} edges. Click Save to validate entitlements & persist.`,
+      });
     } catch {
       setStatusMsg({ type: "err", text: "Invalid JSON workflow file." });
     }
+  };
+
+  const needsLeadDiscoveryHelper =
+    nodes.length > 0 &&
+    !nodes.some((n) => n.type === "gtm_discover_leads") &&
+    nodes.some((n) => ["gtm_enrich_contact", "logic_loop", "gtm_save_lead"].includes(n.type));
+
+  const handleInsertLeadDiscovery = () => {
+    const newId = `node_discover_${Date.now()}`;
+    const meta = nodeCatalog.find((m) => m.type === "gtm_discover_leads");
+    const newNode: WfNode = {
+      id: newId,
+      type: "gtm_discover_leads",
+      label: meta?.label || "Discover Leads",
+      category: "GTM",
+      position: { x: 220, y: 80 },
+      config: { keyword: "{{input.keywords[0]}}", target_country: "United States", limit: 15 },
+    };
+    const triggerNode = nodes.find((n) => n.type.startsWith("trigger_"));
+    const nextNode = nodes.find((n) => n.type === "logic_loop" || n.type === "gtm_enrich_contact") || nodes[1];
+    let updatedEdges = [...edges];
+    if (triggerNode && nextNode) {
+      updatedEdges = updatedEdges.filter((e) => !(e.source === triggerNode.id && e.target === nextNode.id));
+      updatedEdges.push(
+        { id: `e_ins1_${Date.now()}`, source: triggerNode.id, target: newId, condition: "default" },
+        { id: `e_ins2_${Date.now()}`, source: newId, target: nextNode.id, condition: "default" }
+      );
+    }
+    setNodes([newNode, ...nodes]);
+    setEdges(updatedEdges);
+    setSelectedNodeId(newId);
+    setStatusMsg({ type: "ok", text: "Inserted Discover Leads node cleanly. Click Save to persist." });
   };
 
   const selectedNode = nodes.find((n) => n.id === selectedNodeId) || null;
@@ -383,17 +480,24 @@ export default function WorkflowsStudioPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <label className="flex items-center gap-2 px-3 py-1.5 rounded-xl border border-white/10 bg-white/[0.03] text-xs cursor-pointer">
-            <input
-              type="checkbox"
-              checked={wfActive}
-              onChange={(e) => setWfActive(e.target.checked)}
-              className="accent-emerald-500"
-            />
-            <span className={wfActive ? "text-emerald-400 font-bold" : "text-slate-400"}>
-              {wfActive ? "Active" : "Draft"}
-            </span>
-          </label>
+          <select
+            value={wfStatus}
+            onChange={(e) => setWfStatus(e.target.value as any)}
+            className={`px-3 py-1.5 rounded-xl border border-white/10 bg-[#070b14] text-xs font-bold outline-none ${
+              wfStatus === "ACTIVE"
+                ? "text-emerald-400"
+                : wfStatus === "PAUSED"
+                ? "text-amber-300"
+                : wfStatus === "DISABLED"
+                ? "text-rose-400"
+                : "text-slate-300"
+            }`}
+          >
+            <option value="DRAFT">Draft</option>
+            <option value="ACTIVE">Active</option>
+            <option value="PAUSED">Paused</option>
+            <option value="DISABLED">Disabled</option>
+          </select>
 
           <button
             type="button"
@@ -457,6 +561,21 @@ export default function WorkflowsStudioPage() {
           </div>
           <button type="button" onClick={() => setStatusMsg(null)} className="text-slate-400 hover:text-white">
             <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
+      {needsLeadDiscoveryHelper && (
+        <div className="rounded-xl border border-indigo-500/30 bg-indigo-500/10 px-4 py-2.5 text-xs text-indigo-100 flex flex-wrap items-center justify-between gap-2">
+          <span>
+            Note: This workflow uses enrichment/loop nodes without an explicit <strong>Discover Leads</strong> node. Keyword triggers auto-discover when websites are omitted, or insert a dedicated Discover Leads step:
+          </span>
+          <button
+            type="button"
+            onClick={handleInsertLeadDiscovery}
+            className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold shrink-0"
+          >
+            + Insert Lead Discovery Node
           </button>
         </div>
       )}
@@ -670,6 +789,18 @@ export default function WorkflowsStudioPage() {
                         : "border-white/15 bg-[#0e1526] hover:border-white/30"
                     }`}
                   >
+                    {(() => {
+                      const stepMatch = (runResult?.steps || []).find((s: any) => s.node_id === node.id);
+                      if (!stepMatch) return null;
+                      return (
+                        <div className={`mb-1.5 px-2 py-0.5 rounded text-[9px] font-bold flex items-center justify-between ${
+                          stepMatch.status === "SUCCESS" ? "bg-emerald-500/20 text-emerald-300" : "bg-rose-500/20 text-rose-300"
+                        }`}>
+                          <span>{stepMatch.status}</span>
+                          <span>{stepMatch.duration_ms}ms</span>
+                        </div>
+                      );
+                    })()}
                     <div className="flex items-center justify-between gap-1 mb-1">
                       <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded ${badgeColor}`}>
                         {node.category}
@@ -910,8 +1041,19 @@ export default function WorkflowsStudioPage() {
           </div>
           {runResult && (
             <div className="space-y-2 border-b border-white/10 pb-3">
-              <div className="text-xs font-semibold text-emerald-300">
-                Latest Run {runResult.execution_id} — {runResult.status} ({runResult.duration_ms}ms)
+              <div className="text-xs font-semibold text-emerald-300 flex items-center justify-between gap-2">
+                <span>
+                  Latest Run {runResult.execution_id} — {runResult.status} ({runResult.duration_ms}ms)
+                </span>
+                {runResult.status === "FAILED" && (
+                  <button
+                    type="button"
+                    onClick={() => void handleExecuteWorkflow(runResult.execution_id)}
+                    className="px-2.5 py-1 rounded bg-amber-600/30 border border-amber-500/40 text-amber-200 text-[11px] font-bold"
+                  >
+                    Retry from Checkpoint
+                  </button>
+                )}
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-2">
                 {(runResult.steps || []).map((st: any, i: number) => (
@@ -933,6 +1075,12 @@ export default function WorkflowsStudioPage() {
                       </div>
                     )}
                     {st.error && <div className="text-[10px] text-rose-300">{st.error}</div>}
+                    <details className="text-[10px] text-slate-400">
+                      <summary className="cursor-pointer hover:text-slate-200">Input Payload</summary>
+                      <pre className="text-[10px] text-slate-300 bg-black/60 p-1.5 rounded max-h-20 overflow-auto mt-1">
+                        {JSON.stringify(st.input ?? {}, null, 2)}
+                      </pre>
+                    </details>
                     <pre className="text-[10px] text-slate-300 bg-black/60 p-1.5 rounded max-h-24 overflow-auto">
                       {JSON.stringify(st.output, null, 2)}
                     </pre>

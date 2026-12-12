@@ -106,6 +106,19 @@ export default function AutomationControlCenterPage() {
     void loadData();
   }, [user?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Auto-poll live queue status while active run is queued, waiting for worker, or processing
+  useEffect(() => {
+    const active = (data.runs || []).find((r: any) => r.id === selectedRunId) || data.runs?.[0];
+    if (!active) return;
+    if (!["QUEUED", "PROCESSING", "WAITING_FOR_WORKER", "RETRYING"].includes(String(active.status || "").toUpperCase())) return;
+    const t = setInterval(() => {
+      if (typeof document !== "undefined" && !document.hidden && !autoRunning && !submitting) {
+        void loadData();
+      }
+    }, 3500);
+    return () => clearInterval(t);
+  }, [data.runs, selectedRunId, autoRunning, submitting, loadData]);
+
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -122,7 +135,7 @@ export default function AutomationControlCenterPage() {
     }
   };
 
-  const handlePreviewOrCreate = async (action: "preview" | "create_and_start") => {
+  const handlePreviewOrCreate = async (action: "preview" | "create_and_start" | "quick_run") => {
     setError("");
     setNotice("");
     setSubmitting(true);
@@ -154,15 +167,32 @@ export default function AutomationControlCenterPage() {
         setPreviewSummary(null);
         const newRunId = json.run?.id || null;
         setSelectedRunId(newRunId);
-        setNotice(`Created run ${json.run?.name}. ${json.local_chrome_notice || ""}`);
+        setNotice(`${action === "quick_run" ? "Quick Automation Run started" : "Created run"} "${json.run?.name}". ${json.local_chrome_notice || ""}`);
         await loadData();
-        if (executionMode === "CLOUD" && newRunId) {
+        if (executionMode === "CLOUD" && newRunId && action === "create_and_start") {
           void runCloudQueueLoop(newRunId);
         }
       }
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleRetrySingleJob = async (runId: string, jobId: string) => {
+    setError("");
+    setNotice("");
+    const res = await fetch(`/api/automation/runs/${encodeURIComponent(runId)}`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({ action: "retry_job", job_id: jobId }),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setError(json?.detail || "Failed to retry job.");
+      return;
+    }
+    setNotice("Failed job re-queued for execution.");
+    await loadData();
   };
 
   const handleRunControl = async (runId: string, action: string) => {
@@ -233,15 +263,16 @@ export default function AutomationControlCenterPage() {
     }
   };
 
-  const handleWorkerTick = async () => {
+  const handleWorkerTick = async (explicitRunId?: string | null) => {
     setSubmitting(true);
     setError("");
     setNotice("");
     try {
+      const targetRunId = explicitRunId ?? selectedRunId;
       const res = await fetch("/api/automation/worker/tick", {
         method: "POST",
         headers: authHeaders(),
-        body: JSON.stringify({ max_jobs: 3, run_id: selectedRunId || undefined }),
+        body: JSON.stringify({ max_jobs: 3, run_id: targetRunId || undefined }),
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -506,10 +537,18 @@ export default function AutomationControlCenterPage() {
               <button
                 type="button"
                 disabled={submitting}
+                onClick={() => void handlePreviewOrCreate("quick_run")}
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+              >
+                Quick Automation Run
+              </button>
+              <button
+                type="button"
+                disabled={submitting}
                 onClick={() => void handlePreviewOrCreate("create_and_start")}
                 className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
               >
-                Queue Automation Run
+                Queue &amp; Auto-Run Pipeline
               </button>
             </div>
           </div>
@@ -579,6 +618,11 @@ export default function AutomationControlCenterPage() {
           </h2>
           {activeRun && (
             <div className="flex flex-wrap items-center gap-2">
+              {activeRun.execution_mode !== "LOCAL_CHROME" && (
+                <button type="button" disabled={submitting} onClick={() => void handleWorkerTick(activeRun.id)} className="px-2.5 py-1 rounded-lg bg-emerald-600/25 border border-emerald-500/40 text-emerald-200 text-xs font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50">
+                  <Play className="h-3 w-3" /> Process Next Cloud Batch
+                </button>
+              )}
               <button type="button" onClick={() => void handleRunControl(activeRun.id, "pause")} className="px-2.5 py-1 rounded-lg bg-amber-600/20 border border-amber-500/30 text-amber-200 text-xs font-semibold flex items-center gap-1 cursor-pointer">
                 <Pause className="h-3 w-3" /> Pause
               </button>
@@ -594,6 +638,24 @@ export default function AutomationControlCenterPage() {
             </div>
           )}
         </div>
+
+        {activeRun?.status === "WAITING_FOR_WORKER" && activeRun?.waiting_reason && (
+          <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200 flex items-center justify-between gap-3">
+            <span>
+              <strong>WAITING FOR WORKER:</strong> {activeRun.waiting_reason}
+            </span>
+            {activeRun.execution_mode !== "LOCAL_CHROME" && (
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => void handleWorkerTick(activeRun.id)}
+                className="px-3 py-1 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-bold shrink-0 cursor-pointer"
+              >
+                Process Next Cloud Batch
+              </button>
+            )}
+          </div>
+        )}
 
         {(data.runs || []).length === 0 ? (
           <div className="text-xs text-slate-500">No automation runs created yet.</div>
@@ -659,11 +721,24 @@ export default function AutomationControlCenterPage() {
                   <td className="py-2 pr-3 font-mono text-[11px] text-slate-200">{j.job_type}</td>
                   <td className="py-2 pr-3 text-slate-300">{j.keyword || (j.lead_id ? `Lead #${j.lead_id}` : "-")}</td>
                   <td className="py-2 pr-3">
-                    <span className="px-2 py-0.5 rounded bg-white/10 text-[10px] font-bold">{j.status}</span>
+                    <span className="px-2 py-0.5 rounded bg-white/10 text-[10px] font-bold">
+                      {j.status === "QUEUED" && j.requires_local_chrome ? "WAITING_FOR_WORKER" : j.status}
+                    </span>
                   </td>
                   <td className="py-2 pr-3 text-slate-400">{j.retry_count}/{j.max_retries}</td>
-                  <td className="py-2 text-[11px] text-slate-400 max-w-md truncate">
-                    {j.error_message || (j.result_json ? JSON.stringify(j.result_json) : "-")}
+                  <td className="py-2 text-[11px] text-slate-400 max-w-md">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate">{j.error_message || (j.result_json ? JSON.stringify(j.result_json) : "-")}</span>
+                      {(j.status === "FAILED" || j.status === "CANCELLED") && activeRun && (
+                        <button
+                          type="button"
+                          onClick={() => void handleRetrySingleJob(activeRun.id, j.id)}
+                          className="px-2 py-0.5 rounded bg-blue-600/25 border border-blue-500/40 text-blue-200 text-[10px] font-bold shrink-0 cursor-pointer"
+                        >
+                          Retry
+                        </button>
+                      )}
+                    </div>
                   </td>
                 </tr>
               ))}

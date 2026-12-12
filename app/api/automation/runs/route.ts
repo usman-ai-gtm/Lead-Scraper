@@ -9,6 +9,9 @@ import {
   AutomationPipelineStage,
   parseAndValidateKeywords,
   createAutomationRunWithJobs,
+  claimNextAutomationJob,
+  executeAutomationJob,
+  recomputeAutomationRunCounters,
 } from "@/lib/automation-queue";
 
 export const dynamic = "force-dynamic";
@@ -169,7 +172,7 @@ export async function POST(req: Request) {
     : Math.max(1, Math.min(2, Number(body.concurrency_limit || 1)));
 
   const sql = getNeonSql()!;
-  const run = await createAutomationRunWithJobs(sql, {
+  let run = await createAutomationRunWithJobs(sql, {
     workspaceId: wsId,
     userId,
     name: String(body.name || `GTM Pipeline (${new Date().toISOString().slice(0, 10)})`),
@@ -182,9 +185,27 @@ export async function POST(req: Request) {
     batchSize: Math.max(1, Math.min(25, Number(body.batch_size || 10))),
   });
 
+  // Quick Automation Run: immediately execute up to 2 cloud jobs right away so queue transitions genuinely QUEUED -> PROCESSING -> COMPLETED
+  const executedJobs: any[] = [];
+  if (action === "quick_run" && executionMode === "CLOUD") {
+    const workerId = `quick-run-${wsId}`;
+    for (let i = 0; i < 2; i++) {
+      const claimed = await claimNextAutomationJob(sql, workerId, {
+        workspaceId: wsId,
+        runId: run.id,
+        includeLocalChrome: false,
+      });
+      if (!claimed) break;
+      const out = await executeAutomationJob(sql, claimed);
+      executedJobs.push({ job_id: claimed.id, job_type: claimed.job_type, status: out.status, error: out.error || null });
+    }
+    run = (await recomputeAutomationRunCounters(sql, run.id)) || run;
+  }
+
   return NextResponse.json({
     status: "created",
     run,
+    executed_jobs: executedJobs,
     parsed_summary: {
       total_rows: parsed.totalRows,
       unique_keywords: parsed.validKeywords.length,
@@ -194,7 +215,9 @@ export async function POST(req: Request) {
     },
     local_chrome_notice:
       executionMode === "LOCAL_CHROME"
-        ? "Local Chrome Maps steps require your Windows computer, Chrome, and local agent running continuously."
-        : "Cloud pipeline steps run independently on configured workers without requiring your PC browser to stay open.",
+        ? "Waiting for Local Chrome Worker: connect your Windows Chrome agent (/api/automation/worker/local) to process MAPS_LOCAL_CAPTURE jobs."
+        : executedJobs.length > 0
+        ? `Quick Run processed ${executedJobs.length} initial cloud batch job(s); remaining queued jobs continue via Process Next Cloud Batch or Cloud Worker.`
+        : "Cloud pipeline queued; click Process Next Cloud Batch or run workers/automation-worker.mjs to process jobs.",
   });
 }

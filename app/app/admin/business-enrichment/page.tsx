@@ -1634,10 +1634,26 @@ export default function BusinessContactEnrichmentStudioPage() {
                   ) : (
                     items.map((item) => (
                       <tr key={item.id} className="hover:bg-white/[0.02]">
-                        <td className="py-2.5 px-3 font-semibold text-white max-w-[200px]">
-                          <div className="truncate">{item.business_name || item.source_business_name || "(Pending Name)"}</div>
-                          <div className="text-[10px] text-slate-400 truncate">
-                            {item.business_category || item.original_keyword || item.extraction_status}
+                        <td className="py-2.5 px-3 font-semibold text-white max-w-[230px]">
+                          <div className="flex items-center gap-2">
+                            {item.photo_url && (
+                              <img
+                                src={item.photo_url}
+                                alt={item.business_name || "Listing photo"}
+                                className="h-8 w-8 rounded-md object-cover border border-slate-700 shrink-0"
+                              />
+                            )}
+                            <div className="min-w-0">
+                              <div className="truncate">{item.business_name || item.source_business_name || "(Pending Name)"}</div>
+                              <div className="text-[10px] text-slate-400 truncate flex items-center gap-1.5">
+                                <span className="truncate">{item.business_category || item.original_keyword || item.extraction_status}</span>
+                                {item.rating != null && (
+                                  <span className="text-amber-300 font-semibold shrink-0">
+                                    ★ {item.rating}{item.review_count != null ? ` (${item.review_count})` : ""}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
                           </div>
                         </td>
                         <td className="py-2.5 px-3 max-w-[210px]">

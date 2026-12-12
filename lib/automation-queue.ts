@@ -252,9 +252,23 @@ export async function recomputeAutomationRunCounters(sql: any, runId: string) {
          COUNT(*) FILTER (WHERE status = 'FAILED')::int AS failed_jobs,
          COUNT(*) FILTER (WHERE status = 'PAUSED')::int AS paused_jobs,
          COUNT(*) FILTER (WHERE status = 'CANCELLED')::int AS cancelled_jobs,
-         COUNT(*) FILTER (WHERE status = 'RETRYING')::int AS retrying_jobs
+         COUNT(*) FILTER (WHERE status = 'RETRYING')::int AS retrying_jobs,
+         COUNT(*) FILTER (WHERE requires_local_chrome = TRUE AND status IN ('QUEUED', 'RETRYING'))::int AS local_pending_jobs
        FROM automation_jobs
        WHERE run_id = $1
+     ),
+     hb AS (
+       SELECT EXISTS (
+         SELECT 1 FROM automation_worker_heartbeats
+         WHERE worker_kind = 'CLOUD_WORKER'
+           AND status IN ('ONLINE', 'PROCESSING', 'IDLE')
+           AND last_heartbeat_at >= NOW() - INTERVAL '90 seconds'
+       ) AS has_cloud_worker,
+       EXISTS (
+         SELECT 1 FROM maps_agent_status
+         WHERE browser_status = 'CONNECTED'
+           AND last_heartbeat_at >= NOW() - INTERVAL '45 seconds'
+       ) AS has_local_worker
      )
      UPDATE automation_runs r
      SET total_jobs = agg.total_jobs,
@@ -264,20 +278,41 @@ export async function recomputeAutomationRunCounters(sql: any, runId: string) {
          failed_jobs = agg.failed_jobs,
          cancelled_jobs = agg.cancelled_jobs,
          retrying_jobs = agg.retrying_jobs,
+         waiting_reason = CASE
+           WHEN r.status IN ('CANCELLED', 'PAUSED') THEN NULL
+           WHEN agg.processing_jobs > 0 THEN NULL
+           WHEN agg.local_pending_jobs > 0 AND NOT hb.has_local_worker THEN 'Waiting for Local Chrome Agent on owner PC (MAPS_LOCAL_CAPTURE queued).'
+           WHEN (agg.queued_jobs > 0 OR agg.retrying_jobs > 0) AND NOT hb.has_cloud_worker THEN 'Waiting for Cloud Worker or manual "Process Next Cloud Batch" step.'
+           ELSE NULL
+         END,
          status = CASE
-           WHEN r.status IN ('CANCELLED','PAUSED') THEN r.status
+           WHEN r.status IN ('CANCELLED', 'PAUSED') THEN r.status
            WHEN agg.processing_jobs > 0 THEN 'PROCESSING'
-           WHEN agg.queued_jobs > 0 OR agg.retrying_jobs > 0 THEN CASE WHEN agg.completed_jobs > 0 THEN 'PROCESSING' ELSE 'QUEUED' END
-           WHEN agg.total_jobs > 0 AND agg.paused_jobs = 0 THEN CASE WHEN agg.failed_jobs > 0 AND agg.completed_jobs = 0 THEN 'FAILED' ELSE 'COMPLETED' END
+           WHEN agg.local_pending_jobs > 0 AND NOT hb.has_local_worker AND agg.queued_jobs = agg.local_pending_jobs THEN 'WAITING_FOR_WORKER'
+           WHEN agg.queued_jobs > 0 OR agg.retrying_jobs > 0 THEN
+             CASE
+               WHEN agg.completed_jobs > 0 THEN 'PROCESSING'
+               WHEN NOT hb.has_cloud_worker THEN 'WAITING_FOR_WORKER'
+               ELSE 'QUEUED'
+             END
+           WHEN agg.total_jobs > 0 AND agg.paused_jobs = 0 THEN
+             CASE
+               WHEN agg.cancelled_jobs > 0 AND agg.completed_jobs = 0 AND agg.failed_jobs = 0 THEN 'CANCELLED'
+               WHEN agg.failed_jobs > 0 AND agg.completed_jobs = 0 THEN 'FAILED'
+               WHEN agg.failed_jobs > 0 AND agg.completed_jobs > 0 THEN 'COMPLETED_WITH_ERRORS'
+               WHEN agg.completed_jobs > 0 THEN 'COMPLETED'
+               ELSE 'CANCELLED'
+             END
            ELSE r.status
          END,
          completed_at = CASE
-           WHEN r.status NOT IN ('CANCELLED','PAUSED') AND agg.total_jobs > 0 AND agg.processing_jobs = 0 AND agg.queued_jobs = 0 AND agg.retrying_jobs = 0 AND agg.paused_jobs = 0
+           WHEN r.status = 'CANCELLED' THEN COALESCE(r.completed_at, NOW())
+           WHEN r.status != 'PAUSED' AND agg.total_jobs > 0 AND agg.processing_jobs = 0 AND agg.queued_jobs = 0 AND agg.retrying_jobs = 0 AND agg.paused_jobs = 0
              THEN COALESCE(r.completed_at, NOW())
-           ELSE r.completed_at
+           ELSE NULL
          END,
          updated_at = NOW()
-     FROM agg
+     FROM agg, hb
      WHERE r.id = $1
      RETURNING r.*`,
     [runId]
@@ -420,7 +455,7 @@ export async function claimNextAutomationJob(
        JOIN automation_runs r ON r.id = j.run_id
        WHERE j.status IN ('QUEUED', 'RETRYING')
          AND j.next_run_at <= NOW()
-         AND r.status IN ('QUEUED', 'PROCESSING')
+         AND r.status IN ('QUEUED', 'PROCESSING', 'WAITING_FOR_WORKER')
          AND ($2::integer IS NULL OR j.workspace_id = $2)
          AND ($3::text IS NULL OR j.run_id = $3)
          AND ($4::boolean = TRUE OR j.requires_local_chrome = FALSE)
@@ -448,6 +483,10 @@ export async function claimNextAutomationJob(
 
   const job = rows?.[0] || null;
   if (job) {
+    await sql.query(
+      "UPDATE automation_runs SET status = 'PROCESSING', waiting_reason = NULL, updated_at = NOW() WHERE id = $1 AND status IN ('QUEUED', 'WAITING_FOR_WORKER')",
+      [job.run_id]
+    ).catch(() => {});
     await logAutomationEvent(sql, {
       workspaceId: Number(job.workspace_id),
       runId: job.run_id,
@@ -803,6 +842,43 @@ export async function executeAutomationJob(
         email_verification_status: chosenEvidence.verificationStatus,
         sending_eligible: chosenEvidence.sendingEligible,
       };
+      // Real evidence-based website audit & lead score when WEBSITE_ANALYSIS stage is active
+      if (stages.includes("WEBSITE_ANALYSIS") && website) {
+        const auditId = `aud_${crypto.randomBytes(6).toString("hex")}`;
+        const issues: Array<{ issue: string; evidence: string; suggestion: string }> = [];
+        if (!metaTitle) issues.push({ issue: "Missing <title> tag", evidence: website, suggestion: "Add clear service + location title tag" });
+        if (!metaDescription) issues.push({ issue: "Missing meta description", evidence: website, suggestion: "Add concise B2B summary meta description" });
+        if (!contactUrl && !chosenEvidence.email) issues.push({ issue: "No clear public contact channel or email found", evidence: website, suggestion: "Expose a dedicated Contact page and public inquiry email" });
+        const score = Math.min(100, 35 + (website ? 20 : 0) + (chosenEvidence.email ? 25 : 0) + (chosenEvidence.sendingEligible ? 15 : 0) + (contactUrl ? 5 : 0));
+        await sql.query(
+          `INSERT INTO website_audit_reports (
+             id, workspace_id, lead_id, website_url, normalized_domain, page_title, meta_description,
+             has_cta, has_contact_link, has_email_or_phone, observed_issues_json, audit_summary, confidence_level
+           ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12,$13)`,
+          [
+            auditId,
+            wsId,
+            leadId,
+            website,
+            bizDom || null,
+            metaTitle || null,
+            metaDescription || null,
+            Boolean(contactUrl || /book|schedule|contact|quote/i.test(snippet)),
+            Boolean(contactUrl),
+            Boolean(chosenEvidence.email || lead.phone),
+            JSON.stringify(issues),
+            `Audited ${website}: ${issues.length} observable issue(s), email status ${chosenEvidence.verificationStatus}.`,
+            metaTitle || snippet ? "HIGH" : "LOW",
+          ]
+        ).catch(() => {});
+        (enrichPayload as any).audit_report_id = auditId;
+        (enrichPayload as any).observed_issues_count = issues.length;
+        await sql.query(
+          "UPDATE leads SET final_lead_score = $1, qualification_level = $2, updated_at = NOW()::text WHERE id = $3",
+          [score, score >= 75 ? "High" : score >= 55 ? "Good" : "Medium", leadId]
+        ).catch(() => {});
+      }
+
       await sql.query(
         `UPDATE leads
          SET enrichment_data = $1::jsonb,
@@ -824,8 +900,21 @@ export async function executeAutomationJob(
         ]
       );
 
-      // Even if EMAIL_NOT_ELIGIBLE, keep lead in CRM and allow personalization/CRM tasks!
-      if (stages.includes("AI_PERSONALIZATION")) {
+      // Enqueue next enabled stage strictly in order (REVIEW_INTELLIGENCE -> AI_PERSONALIZATION -> CRM)
+      if (stages.includes("REVIEW_INTELLIGENCE")) {
+        await enqueueStageJobIdempotent(sql, {
+          runId: job.run_id,
+          workspaceId: wsId,
+          userId,
+          jobType: "REVIEW_INTELLIGENCE",
+          stage: "REVIEW_INTELLIGENCE",
+          idempotencyKey: `run:${job.run_id}:stage:REVIEW_INTELLIGENCE:lead:${leadId}`,
+          leadId,
+          keyword: job.keyword,
+          priority: 260,
+          payload: { leadId },
+        });
+      } else if (stages.includes("AI_PERSONALIZATION")) {
         await enqueueStageJobIdempotent(sql, {
           runId: job.run_id,
           workspaceId: wsId,
@@ -860,6 +949,62 @@ export async function executeAutomationJob(
         eligibility_status: chosenEvidence.eligibilityStatus,
         sending_eligible: chosenEvidence.sendingEligible,
       };
+    } else if (job.job_type === "REVIEW_INTELLIGENCE") {
+      const leadId = Number(job.lead_id || payload.leadId);
+      const leadRows = await sql.query("SELECT * FROM leads WHERE id = $1 AND workspace_id = $2 LIMIT 1", [leadId, wsId]);
+      const lead = leadRows?.[0];
+      if (!lead) throw new Error(`Lead #${leadId} not found`);
+
+      const ed = typeof lead.enrichment_data === "object" && lead.enrichment_data ? lead.enrichment_data : {};
+      const reviewsText = String(payload.reviews_text || ed.reviews_text || lead.pain_points || "").trim();
+      const rating = lead.rating != null ? Number(lead.rating) : null;
+      const themes: string[] = [];
+      const low = reviewsText.toLowerCase();
+      if (low && /(wait|slow|no reply|never called|follow up|ignored)/.test(low)) themes.push("Slow Response / Follow-up Delays");
+      if (low && /(website|booking|form|schedule|broken)/.test(low)) themes.push("Booking / Website Friction");
+      const status = reviewsText || rating != null ? "Analyzed" : "Unavailable";
+
+      await sql.query(
+        `UPDATE leads
+         SET enrichment_data = COALESCE(enrichment_data, '{}'::jsonb) || $1::jsonb,
+             updated_at = NOW()::text
+         WHERE id = $2 AND workspace_id = $3`,
+        [
+          JSON.stringify({ review_status: status, review_rating: rating, review_themes: themes }),
+          leadId,
+          wsId,
+        ]
+      );
+
+      if (stages.includes("AI_PERSONALIZATION")) {
+        await enqueueStageJobIdempotent(sql, {
+          runId: job.run_id,
+          workspaceId: wsId,
+          userId,
+          jobType: "AI_PERSONALIZATION",
+          stage: "AI_PERSONALIZATION",
+          idempotencyKey: `run:${job.run_id}:stage:AI_PERSONALIZATION:lead:${leadId}`,
+          leadId,
+          keyword: job.keyword,
+          priority: 300,
+          payload: { leadId },
+        });
+      } else if (stages.includes("CRM")) {
+        await enqueueStageJobIdempotent(sql, {
+          runId: job.run_id,
+          workspaceId: wsId,
+          userId,
+          jobType: "CRM_SYNC",
+          stage: "CRM",
+          idempotencyKey: `run:${job.run_id}:stage:CRM:lead:${leadId}`,
+          leadId,
+          keyword: job.keyword,
+          priority: 400,
+          payload: { leadId },
+        });
+      }
+
+      result = { leadId, review_status: status, themes_count: themes.length };
     } else if (job.job_type === "AI_PERSONALIZATION") {
       const leadId = Number(job.lead_id || payload.leadId);
       const leadRows = await sql.query("SELECT * FROM leads WHERE id = $1 AND workspace_id = $2 LIMIT 1", [leadId, wsId]);
@@ -1250,24 +1395,41 @@ export async function controlAutomationRun(
       message: "Run paused safely; completed tasks & checkpoints preserved.",
     });
   } else if (action === "resume" || action === "start") {
-    await sql.query(
-      `UPDATE automation_jobs SET status = 'QUEUED', next_run_at = NOW(), updated_at = NOW()
-       WHERE run_id = $1 AND workspace_id = $2 AND status = 'PAUSED'`,
+    const revRows = await sql.query(
+      `UPDATE automation_jobs SET status = 'QUEUED', next_run_at = NOW(), error_message = NULL, locked_by = NULL, locked_at = NULL, updated_at = NOW()
+       WHERE run_id = $1 AND workspace_id = $2 AND status IN ('PAUSED', 'CANCELLED')
+       RETURNING id`,
       [runId, workspaceId]
     );
-    await sql.query(
-      `UPDATE automation_runs SET status = 'QUEUED', pause_reason = NULL, completed_at = NULL, updated_at = NOW()
-       WHERE id = $1 AND workspace_id = $2`,
+    const hasPendingOrActive = await sql.query(
+      `SELECT COUNT(*)::int AS cnt FROM automation_jobs
+       WHERE run_id = $1 AND workspace_id = $2 AND status IN ('QUEUED', 'RETRYING', 'PROCESSING')`,
       [runId, workspaceId]
     );
-    await logAutomationEvent(sql, {
-      workspaceId,
-      runId,
-      actorUserId,
-      eventType: "RESUMED",
-      status: "QUEUED",
-      message: "Run resumed from checkpoint without repeating completed tasks.",
-    });
+    if (Number(hasPendingOrActive?.[0]?.cnt || 0) > 0) {
+      await sql.query(
+        `UPDATE automation_runs SET status = 'QUEUED', pause_reason = NULL, waiting_reason = NULL, completed_at = NULL, updated_at = NOW()
+         WHERE id = $1 AND workspace_id = $2`,
+        [runId, workspaceId]
+      );
+      await logAutomationEvent(sql, {
+        workspaceId,
+        runId,
+        actorUserId,
+        eventType: "RESUMED",
+        status: "QUEUED",
+        message: `Run resumed with ${revRows.length} re-queued task(s); previously completed work preserved.`,
+      });
+    } else {
+      await logAutomationEvent(sql, {
+        workspaceId,
+        runId,
+        actorUserId,
+        eventType: "RESUME_SKIPPED",
+        status: rows[0].status,
+        message: "Resume requested, but no incomplete jobs remain in queue (use Retry Failed if retrying failed jobs).",
+      });
+    }
   } else if (action === "stop" || action === "cancel") {
     await sql.query(
       `UPDATE automation_jobs SET status = 'CANCELLED', error_message = 'Stopped by user', updated_at = NOW()
@@ -1310,4 +1472,37 @@ export async function controlAutomationRun(
   }
 
   return recomputeAutomationRunCounters(sql, runId);
+}
+
+export async function retrySingleAutomationJob(
+  sql: any,
+  workspaceId: number,
+  jobId: string,
+  actorUserId?: number
+) {
+  const updated = await sql.query(
+    `UPDATE automation_jobs
+     SET status = 'RETRYING', retry_count = 0, next_run_at = NOW(), error_message = NULL, locked_by = NULL, locked_at = NULL, updated_at = NOW()
+     WHERE id = $1 AND workspace_id = $2 AND status IN ('FAILED', 'CANCELLED', 'PAUSED')
+     RETURNING *`,
+    [jobId, workspaceId]
+  );
+  const job = updated?.[0];
+  if (!job) return null;
+  await sql.query(
+    `UPDATE automation_runs SET status = 'QUEUED', pause_reason = NULL, waiting_reason = NULL, completed_at = NULL, updated_at = NOW()
+     WHERE id = $1 AND workspace_id = $2`,
+    [job.run_id, workspaceId]
+  );
+  await logAutomationEvent(sql, {
+    workspaceId,
+    runId: job.run_id,
+    jobId: job.id,
+    actorUserId,
+    eventType: "RETRY_SCHEDULED",
+    status: "RETRYING",
+    message: `Operator manually re-queued job ${job.job_type} (${job.keyword || job.lead_id || job.id}).`,
+  });
+  const run = await recomputeAutomationRunCounters(sql, job.run_id);
+  return { job, run };
 }

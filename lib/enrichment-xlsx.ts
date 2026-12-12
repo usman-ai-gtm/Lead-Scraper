@@ -27,6 +27,9 @@ export const ENRICHMENT_EXPORT_HEADERS = [
   "Personalized Subject",
   "Personalized Email Body",
   "Review Source URL",
+  "Rating",
+  "Review Count",
+  "Photo URL",
 ] as const;
 
 function formatUtcOrPktDate(raw?: string | null): string {
@@ -104,6 +107,9 @@ export function mapEnrichmentItemToRowArray(item: any): any[] {
     sanitizeSpreadsheetCell(emailSubj),
     sanitizeSpreadsheetCell(emailBody),
     revSrc,
+    item.rating != null ? Number(item.rating) : "",
+    item.review_count != null ? Number(item.review_count) : "",
+    safeUrlCell(item.photo_url),
   ];
 }
 

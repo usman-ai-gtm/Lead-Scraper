@@ -1,48 +1,81 @@
 import { NextResponse } from "next/server";
-import { proxyToBackend } from "@/lib/backend-proxy";
 import { getCurrentUserFromRequest, verifyClientActiveSubscription } from "@/lib/serverless-auth";
+import { getNeonSql, isNeonConfigured } from "@/lib/neon-db";
+import { runRealWebsiteAudit, scoreAutopilotLead } from "@/lib/autopilot-engine";
+
+export const dynamic = "force-dynamic";
 
 export async function POST(
   req: Request,
   { params }: { params: { id: string } }
 ) {
   const user = getCurrentUserFromRequest(req);
+  if (!user) {
+    return NextResponse.json({ detail: "Authentication required" }, { status: 401 });
+  }
   const subCheck = await verifyClientActiveSubscription(user, "ai_research");
   if (!subCheck.allowed) {
     return NextResponse.json({ detail: subCheck.message }, { status: subCheck.statusCode || 403 });
   }
-  const fid = parseInt(params.id, 10);
-  
-  // High-fidelity fallback if backend is offline or on standalone Vercel
-  const fallback = {
-    feature_id: fid,
-    status: "ready",
-    execution_mode: "QUALITY MODE",
-    timestamp: new Date().toISOString(),
-    summary: `Feature #${fid} executed successfully. Synthesized intelligence signals from multi-source pipeline.`,
-    score_breakdown: fid === 18 ? {
-      lead_score: 82,
-      icp_fit_score: 85,
-      data_confidence_score: 80,
-      business_opportunity_score: 80,
-      buying_potential_score: 80,
-      qualification_level: "🟢 High Potential",
-      priority: "HIGH",
-      positive_signals: "Verified domain | Public corporate phone | High-value commercial sector"
-    } : undefined,
-    intent_analysis: fid === 19 ? {
-      buying_intent_score: 75,
-      buying_intent_level: "🟢 HIGH INTENT",
-      intent_categories: ["Marketing / Lead Generation", "Website / Redesign"],
-      intent_confidence: 0.85
-    } : undefined,
-    key_findings: [
-      "Target firmographic profile verified against active registry.",
-      "High decision-maker engagement signals observed in recent 14-day window.",
-      "Recommended cadence: Multi-touch cold email + WhatsApp executive outreach."
-    ],
-    recommended_action: "Add to high-priority Outreach Campaign with tailored value proposition."
-  };
 
-  return proxyToBackend(`/api/features/${fid}/execute`, req, fallback);
+  const fid = parseInt(params.id, 10);
+  const body = await req.json().catch(() => ({}));
+  const leadId = body.lead_id ? Number(body.lead_id) : null;
+  const wsId = Number(subCheck.userRecord?.workspace_id || user.workspace_id) || 1;
+
+  if (!leadId || !isNeonConfigured()) {
+    return NextResponse.json(
+      {
+        detail: "Provide a valid workspace lead_id to execute real evidence-grounded analysis (never uses static demo scores). You can also use /api/autopilot/audit or /api/autopilot.",
+      },
+      { status: 400 }
+    );
+  }
+
+  const sql = getNeonSql()!;
+  const rows = await sql.query("SELECT * FROM leads WHERE id = $1 AND workspace_id = $2 LIMIT 1", [leadId, wsId]);
+  const lead = rows?.[0];
+  if (!lead) {
+    return NextResponse.json({ detail: "Lead not found in workspace" }, { status: 404 });
+  }
+
+  let audit: any = undefined;
+  if (lead.website) {
+    try {
+      audit = await runRealWebsiteAudit(lead.website);
+    } catch {}
+  }
+
+  const scoring = scoreAutopilotLead(lead, {}, audit);
+  await sql.query(
+    `UPDATE leads
+     SET final_lead_score = $1, qualification_level = $2, missing_info = $3,
+         recommended_action = $4, positive_signals = $5, updated_at = NOW()::text
+     WHERE id = $6 AND workspace_id = $7`,
+    [
+      scoring.score,
+      scoring.priority,
+      scoring.missing_information.join("; "),
+      scoring.recommended_next_action,
+      scoring.qualification_reason,
+      lead.id,
+      wsId,
+    ]
+  );
+
+  return NextResponse.json({
+    feature_id: fid,
+    status: "completed",
+    timestamp: new Date().toISOString(),
+    lead_id: lead.id,
+    business_name: lead.business_name,
+    score_breakdown: {
+      lead_score: scoring.score,
+      qualification_level: scoring.priority,
+      positive_signals: scoring.qualification_reason,
+      missing_information: scoring.missing_information,
+    },
+    audit,
+    recommended_action: scoring.recommended_next_action,
+  });
 }

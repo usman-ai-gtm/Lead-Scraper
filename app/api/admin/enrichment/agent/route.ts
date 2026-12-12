@@ -245,6 +245,9 @@ export async function POST(req: Request) {
     const stateRegion = body.state_region ? String(body.state_region).trim().slice(0, 150) : null;
     const country = body.country ? String(body.country).trim().slice(0, 150) : null;
     const category = body.business_category ? String(body.business_category).trim().slice(0, 200) : null;
+    const listingRating = body.rating != null && !Number.isNaN(Number(body.rating)) ? Number(body.rating) : null;
+    const listingReviewCount = body.review_count != null && !Number.isNaN(Number(body.review_count)) ? Math.round(Number(body.review_count)) : null;
+    const listingPhotoUrl = body.photo_url ? String(body.photo_url).trim().slice(0, 1000) : null;
 
     const email = body.email ? String(body.email).trim().toLowerCase().slice(0, 255) : null;
     const additionalEmails = Array.isArray(body.additional_emails) ? body.additional_emails : [];
@@ -392,6 +395,9 @@ export async function POST(req: Request) {
            body_similarity_score = $52,
            uniqueness_status = $53,
            generation_attempts = $54,
+           rating = COALESCE($58, rating),
+           review_count = COALESCE($59, review_count),
+           photo_url = COALESCE($60, photo_url),
            extracted_at = NOW(),
            updated_at = NOW()
        WHERE id = $55 AND batch_id = $56 AND owner_user_id = $57`,
@@ -453,6 +459,9 @@ export async function POST(req: Request) {
         itemId,
         batchId,
         ownerId,
+        listingRating,
+        listingReviewCount,
+        listingPhotoUrl,
       ]
     );
 

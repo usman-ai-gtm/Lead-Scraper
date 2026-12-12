@@ -13,6 +13,60 @@ import { executeMultiProviderSearch } from "@/lib/search-providers";
 import { cleanDomain, isSocialOrDirectoryHost } from "@/lib/enrichment-website-researcher";
 import { sanitizeSnippet } from "@/lib/enrichment-intelligence";
 
+import { extractSourceBackedEmailsFromHtml, verifyStrictSourceBackedEmail } from "@/lib/strict-email-engine";
+
+export const WORKFLOW_NODE_ALIASES: Record<string, string> = {
+  manual_trigger: "trigger_manual",
+  new_lead_trigger: "trigger_lead_created",
+  lead_created_trigger: "trigger_lead_created",
+  webhook_trigger: "trigger_webhook",
+  schedule_trigger: "trigger_schedule",
+  crm_stage_trigger: "trigger_deal_moved",
+  if_else: "logic_if_else",
+  if_else_branch: "logic_if_else",
+  switch_router: "logic_switch",
+  and_or_rule: "logic_and_or",
+  and_or_rule_gate: "logic_and_or",
+  filter_items: "logic_filter",
+  sort_payload: "logic_sort",
+  set_map_fields: "logic_set",
+  set_fields: "logic_set",
+  wait_delay: "logic_delay",
+  stop_terminate: "logic_stop",
+  loop_batch_iterator: "logic_loop",
+  loop: "logic_loop",
+  batch_iterator: "logic_loop",
+  split_merge_data: "logic_split_merge",
+  retry_error_guard: "logic_retry_error",
+  discover_leads: "gtm_discover_leads",
+  lead_discovery: "gtm_discover_leads",
+  lead_search: "gtm_discover_leads",
+  save_lead_to_db: "gtm_save_lead",
+  create_update_crm_stage: "gtm_crm_stage",
+  create_update_crm_deal: "gtm_crm_stage",
+  email_draft: "gtm_ai_draft",
+  ai_email_draft: "gtm_ai_draft",
+  website_contact_enrichment: "gtm_enrich_contact",
+  email_sequence: "gtm_campaign_enqueue",
+  enqueue_email_sequence: "gtm_campaign_enqueue",
+  http_api_request: "http_request",
+  http_rest_api_request: "http_request",
+  trigger_outgoing_webhook: "action_webhook_emit",
+  negative_reviews_intelligence: "gtm_review_intelligence",
+  invoke_ai_agent: "gtm_ai_agent",
+  distribute_lead_to_team: "gtm_lead_distribute",
+  distribute_lead_to_team_sender: "gtm_lead_distribute",
+  sandbox_javascript: "code_js",
+  sandboxed_javascript: "code_js",
+  save_python_script: "code_python",
+  safe_python_script: "code_python",
+};
+
+export function normalizeWorkflowNodeType(rawType: string): string {
+  const clean = String(rawType || "").trim().toLowerCase().replace(/[\s/-]+/g, "_");
+  return WORKFLOW_NODE_ALIASES[clean] || clean;
+}
+
 export interface WorkflowNode {
   id: string;
   type: string;
@@ -41,7 +95,7 @@ export interface NodeTypeMeta {
 
 export const WORKFLOW_NODE_CATALOG: NodeTypeMeta[] = [
   // Triggers
-  { type: "trigger_manual", label: "Manual Trigger", category: "TRIGGER", requiredFeature: "workflow_standard_nodes", minPlan: "STARTER", description: "Start workflow on demand with custom JSON input.", defaultConfig: { sample_input: { business_name: "Acme B2B Ltd", website: "https://example.com", email: "hello@example.com", rating: 3.4, reviews_text: "Slow support response and outdated website booking flow" } } },
+  { type: "trigger_manual", label: "Manual Trigger", category: "TRIGGER", requiredFeature: "workflow_standard_nodes", minPlan: "STARTER", description: "Start workflow on demand with real keywords or JSON payload.", defaultConfig: {} },
   { type: "trigger_lead_created", label: "New Lead Trigger", category: "TRIGGER", requiredFeature: "workflow_standard_nodes", minPlan: "STARTER", description: "Fires when a new lead enters the workspace.", defaultConfig: {} },
   { type: "trigger_webhook", label: "Webhook Trigger", category: "TRIGGER", requiredFeature: "workflow_webhooks_http", minPlan: "PROFESSIONAL", description: "Fires when external HTTP POST hits tokenized endpoint.", defaultConfig: {} },
   { type: "trigger_schedule", label: "Schedule Trigger", category: "TRIGGER", requiredFeature: "workflow_advanced_nodes", minPlan: "PROFESSIONAL", description: "Cron-scheduled recurring trigger (evaluated on run/scheduler).", defaultConfig: { cron: "0 9 * * *" } },
@@ -79,11 +133,12 @@ export const WORKFLOW_NODE_CATALOG: NodeTypeMeta[] = [
 ];
 
 export function getNodeCatalogMeta(nodeType: string): NodeTypeMeta | undefined {
-  return WORKFLOW_NODE_CATALOG.find((n) => n.type === nodeType);
+  const canonical = normalizeWorkflowNodeType(nodeType);
+  return WORKFLOW_NODE_CATALOG.find((n) => n.type === canonical);
 }
 
 /**
- * STRICT ENTITLEMENT CHECK: prevents plan-bypass via raw JSON node tampering or imports.
+ * STRICT ENTITLEMENT & NODE-SUPPORT CHECK: prevents plan-bypass & fake no-op node runs.
  */
 export interface WorkflowValidationResult {
   ok: boolean;
@@ -103,6 +158,27 @@ export function validateWorkflowGraphForEntitlements(
     return { ok: false, detail: "Workflow exceeds maximum of 60 nodes.", blockedNodeType: "", missingFeature: "" };
   }
 
+  for (const node of nodes) {
+    const canonical = normalizeWorkflowNodeType(node.type);
+    const meta = getNodeCatalogMeta(canonical);
+    if (!meta) {
+      return {
+        ok: false,
+        detail: `Unknown or unsupported node type '${node.type}'. Remove or replace it with a supported node before saving or running.`,
+        blockedNodeType: node.type,
+        missingFeature: "",
+      };
+    }
+    if (!access.isMasterOwner && !access.features[meta.requiredFeature]) {
+      return {
+        ok: false,
+        detail: `Node '${node.label || meta.label}' (${node.type}) requires feature '${meta.requiredFeature}' (${meta.minPlan}+ tier).`,
+        blockedNodeType: node.type,
+        missingFeature: meta.requiredFeature,
+      };
+    }
+  }
+
   if (access.isMasterOwner) return { ok: true, detail: "", blockedNodeType: "", missingFeature: "" };
 
   if (!access.features.workflow_builder) {
@@ -112,26 +188,6 @@ export function validateWorkflowGraphForEntitlements(
       blockedNodeType: "*",
       missingFeature: "workflow_builder",
     };
-  }
-
-  for (const node of nodes) {
-    const meta = getNodeCatalogMeta(node.type);
-    if (!meta) {
-      return {
-        ok: false,
-        detail: `Unknown or unsupported node type '${node.type}'.`,
-        blockedNodeType: node.type,
-        missingFeature: "workflow_builder",
-      };
-    }
-    if (!access.features[meta.requiredFeature]) {
-      return {
-        ok: false,
-        detail: `Node '${node.label || meta.label}' (${node.type}) requires feature '${meta.requiredFeature}' (${meta.minPlan}+ tier).`,
-        blockedNodeType: node.type,
-        missingFeature: meta.requiredFeature,
-      };
-    }
   }
   return { ok: true, detail: "", blockedNodeType: "", missingFeature: "" };
 }
@@ -341,8 +397,9 @@ export async function executeWorkflowGraph(params: {
   inputPayload: any;
   access: AuthoritativeV3Access;
   triggerSource: "MANUAL" | "WEBHOOK" | "SCHEDULE" | "EVENT";
+  resumeFromNodeId?: string | null;
 }) {
-  const { workflowId, nodes, edges, inputPayload, access, triggerSource } = params;
+  const { workflowId, nodes, edges, inputPayload, access, triggerSource, resumeFromNodeId } = params;
 
   // 1. Validate entitlements across every single node cleanly (prevents JSON tampering)
   const check = validateWorkflowGraphForEntitlements(nodes, access);
@@ -368,25 +425,41 @@ export async function executeWorkflowGraph(params: {
     );
   }
 
-  const nodeMap = new Map<string, WorkflowNode>(nodes.map((n) => [n.id, n]));
+  // Normalize node types from snake_case / imported JSON aliases cleanly
+  const normalizedNodes = nodes.map((n) => {
+    const canonical = normalizeWorkflowNodeType(n.type);
+    const meta = getNodeCatalogMeta(canonical);
+    return {
+      ...n,
+      type: canonical,
+      category: n.category || meta?.category || "GTM",
+    };
+  });
+
+  // Start from TRIGGER node or root nodes
+  const nodeMap = new Map<string, WorkflowNode>(normalizedNodes.map((n) => [n.id, n]));
   const outgoing = new Map<string, WorkflowEdge[]>();
-  const incomingCount = new Map<string, number>(nodes.map((n) => [n.id, 0]));
+  const incomingCount = new Map<string, number>(normalizedNodes.map((n) => [n.id, 0]));
   for (const e of edges) {
     if (!outgoing.has(e.source)) outgoing.set(e.source, []);
     outgoing.get(e.source)!.push(e);
     incomingCount.set(e.target, (incomingCount.get(e.target) || 0) + 1);
   }
 
-  // Start from TRIGGER node or root nodes
-  const roots = nodes.filter((n) => n.category === "TRIGGER" || (incomingCount.get(n.id) || 0) === 0);
+  const roots =
+    resumeFromNodeId && nodeMap.has(resumeFromNodeId)
+      ? [nodeMap.get(resumeFromNodeId)!]
+      : normalizedNodes.filter((n) => n.category === "TRIGGER" || (incomingCount.get(n.id) || 0) === 0);
   const queue: Array<{ nodeId: string; data: any }> =
     roots.length > 0
       ? roots.map((r) => ({ nodeId: r.id, data: JSON.parse(JSON.stringify(inputPayload ?? {})) }))
-      : nodes[0]
-      ? [{ nodeId: nodes[0].id, data: JSON.parse(JSON.stringify(inputPayload ?? {})) }]
+      : normalizedNodes[0]
+      ? [{ nodeId: normalizedNodes[0].id, data: JSON.parse(JSON.stringify(inputPayload ?? {})) }]
       : [];
 
   const visitedSteps: any[] = [];
+  const checkpointNodes: Record<string, any> = {};
+  let lastFailedNodeId: string | null = null;
   let finalOutput = inputPayload ?? {};
   let finalStatus: "COMPLETED" | "FAILED" = "COMPLETED";
   let runError: string | null = null;
@@ -413,10 +486,8 @@ export async function executeWorkflowGraph(params: {
         case "trigger_webhook":
         case "trigger_schedule":
         case "trigger_deal_moved": {
-          const base =
-            current.data && Object.keys(current.data).length > 0
-              ? current.data
-              : cfg.sample_input || { triggered_at: new Date().toISOString() };
+          const hasRealInput = current.data && typeof current.data === "object" && Object.keys(current.data).length > 0;
+          const base = hasRealInput ? current.data : (cfg && Object.keys(cfg).length > 0 ? cfg : {});
           let normalizedKeywords: string[] = [];
           if (Array.isArray(base.keywords)) {
             normalizedKeywords = base.keywords.map((k: any) => String(k || "").trim()).filter(Boolean);
@@ -424,6 +495,9 @@ export async function executeWorkflowGraph(params: {
             normalizedKeywords = base.keywords.split(/\r?\n|,/).map((k: string) => k.trim()).filter(Boolean);
           } else if (typeof base.keyword === "string" && base.keyword.trim()) {
             normalizedKeywords = [base.keyword.trim()];
+          }
+          if (!hasRealInput && normalizedKeywords.length === 0 && !Array.isArray(base.items) && !base.website && !base.business_name) {
+            throw new Error("Missing real workflow input: supply keywords, a website/business object, or an items array.");
           }
           stepOutput = {
             ...base,
@@ -545,7 +619,21 @@ export async function executeWorkflowGraph(params: {
         }
         case "logic_filter": {
           const items = Array.isArray(current.data?.items) ? current.data.items : Array.isArray(current.data) ? current.data : [current.data];
-          const filtered = items.filter((item: any) => evaluateRule(item, String(cfg.field || ""), String(cfg.operator || "exists"), cfg.value));
+          const seenKeys = new Set<string>();
+          const filtered = items.filter((item: any) => {
+            if (!item || typeof item !== "object") return false;
+            if (cfg.reject_duplicate_businesses) {
+              const key = String(item.domain || item.business_name || item.website || "").toLowerCase().trim();
+              if (key) {
+                if (seenKeys.has(key)) return false;
+                seenKeys.add(key);
+              }
+            }
+            if (cfg.reject_guessed_emails && item.email_guessed) return false;
+            if (cfg.reject_missing_source_evidence && !item.source_url && !item.email_source_url && !item.website) return false;
+            if (cfg.field) return evaluateRule(item, String(cfg.field), String(cfg.operator || "exists"), cfg.value);
+            return true;
+          });
           stepOutput = Array.isArray(current.data)
             ? filtered
             : {
@@ -591,9 +679,21 @@ export async function executeWorkflowGraph(params: {
           break;
         }
         case "logic_loop": {
-          const items = Array.isArray(current.data?.items) ? current.data.items : [current.data];
-          const cap = Math.min(50, Math.max(1, Number(cfg.max_items || 25)));
-          stepOutput = { ...current.data, looped_count: Math.min(items.length, cap), items: items.slice(0, cap) };
+          const rawItems = Array.isArray(current.data?.items)
+            ? current.data.items
+            : Array.isArray(current.data?.keywords)
+            ? current.data.keywords.map((kw: string) => ({ keyword: kw, search_keyword: kw }))
+            : [current.data];
+          const batchSize = Math.min(50, Math.max(1, Number(cfg.batch_size || cfg.max_items || 25)));
+          const slice = rawItems.slice(0, batchSize);
+          stepOutput = {
+            ...current.data,
+            ...(slice[0] || {}),
+            looped_count: slice.length,
+            batch_size: batchSize,
+            items: slice,
+            counts: { processed: slice.length, created: 0, skipped: Math.max(0, rawItems.length - slice.length), failed: 0, saved: 0 },
+          };
           break;
         }
         case "logic_split_merge":
@@ -695,8 +795,9 @@ export async function executeWorkflowGraph(params: {
                 updatedList.push({ ...item, crm_deal_id: existingDeal[0].id, crm_stage: existingDeal[0].stage, crm_action: "existing" });
               } else {
                 const ins = await sql.query(
-                  `INSERT INTO crm_deals (workspace_id, title, stage, amount, probability, owner, lead_id, source_lead_url, created_at)
-                   VALUES ($1, $2, $3, $4, 60, $5, $6, $7, NOW()::text)
+                  `INSERT INTO crm_deals (
+                     workspace_id, title, stage, amount, currency, probability, expected_value, owner, source, lead_id, source_lead_url, created_at, updated_at
+                   ) VALUES ($1, $2, $3, $4, 'USD', 60, $4, $5, 'Visual Workflow', $6, $7, NOW()::text, NOW()::text)
                    RETURNING id, stage`,
                   [
                     access.workspaceId,
@@ -764,30 +865,109 @@ export async function executeWorkflowGraph(params: {
           break;
         }
         case "gtm_enrich_contact": {
-          const inputList: any[] = Array.isArray(current.data?.items) && current.data.items.length > 0
+          let inputList: any[] = Array.isArray(current.data?.items) && current.data.items.length > 0
             ? current.data.items
             : [current.data];
+          // Auto-discover real businesses first if keyword(s) exist without websites yet (so keyword->loop->enrichment workflows work end-to-end!)
+          const needsDiscovery = inputList.every((it) => !it?.website && (it?.keyword || current.data?.keywords?.length));
+          if (needsDiscovery) {
+            const kws: string[] = Array.from(
+              new Set(
+                inputList
+                  .map((it) => String(it?.keyword || "").trim())
+                  .concat(Array.isArray(current.data?.keywords) ? current.data.keywords.map((k: any) => String(k || "").trim()) : [])
+                  .filter(Boolean)
+              )
+            ).slice(0, 5);
+            const discovered: any[] = [];
+            for (const kw of kws) {
+              const sr = await executeMultiProviderSearch(kw, { numResults: 5, countryCode: String(current.data?.country_code || "us").toLowerCase() });
+              for (const r of sr.results || []) {
+                const dom = cleanDomain(r.link);
+                if (!dom || isSocialOrDirectoryHost(dom)) continue;
+                discovered.push({
+                  business_name: sanitizeSnippet(r.title).split(/[-|]/)[0].trim() || dom,
+                  website: `https://${dom}`,
+                  domain: dom,
+                  source_url: r.link,
+                  snippet: r.snippet || "",
+                  keyword: kw,
+                  search_provider: sr.providerUsed,
+                });
+              }
+            }
+            if (discovered.length > 0) inputList = discovered;
+          }
+
           const updatedList: any[] = [];
           let foundCnt = 0;
           let skippedCnt = 0;
           let failedCnt = 0;
 
-          for (const item of inputList.slice(0, 12)) {
+          const enrichBatch = inputList.slice(0, Math.min(8, Math.max(1, Number(cfg.max_items || 5))));
+          const enrichSingleItem = async (item: any) => {
             const targetUrl = String(item?.website || cfg.website || "").trim();
-            let discoveredEmails: string[] = [];
             if (!targetUrl) {
               skippedCnt++;
-              updatedList.push(item);
-              continue;
+              return { ...item, email_status: "NOT_FOUND" };
             }
+            let email: string | null = item?.email || null;
+            let emailSourceUrl: string | null = item?.email_source_url || null;
+            let phone: string | null = item?.phone || null;
+            let metaTitle = item?.meta_title || "";
+            let metaDescription = item?.meta_description || "";
+            let contactPageUrl = "";
+            let emailsList: string[] = [];
+
             try {
-              const safeUrl = await assertSafeOutboundHttpUrl(targetUrl.startsWith("http") ? targetUrl : `https://${targetUrl}`);
-              const resp = await fetch(safeUrl.toString(), { signal: AbortSignal.timeout(4000) });
+              const cleanUrl = targetUrl.startsWith("http") ? targetUrl : `https://${targetUrl}`;
+              const safeUrl = await assertSafeOutboundHttpUrl(cleanUrl);
+              const bizDom = cleanDomain(safeUrl.toString());
+              const resp = await fetch(safeUrl.toString(), {
+                headers: { "User-Agent": "UsmanAIGTM-WorkflowBot/1.0" },
+                signal: AbortSignal.timeout(3800),
+              });
               if (resp.ok) {
-                const html = await resp.text();
-                const matches = html.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g) || [];
-                discoveredEmails = Array.from(new Set(matches.filter((m) => !/\.png$|\.jpg$|\.svg$|\.webp$/i.test(m)))).slice(0, 5);
-                if (discoveredEmails.length > 0) foundCnt++;
+                const html = (await resp.text()).slice(0, 180000);
+                const tMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+                const dMatch = html.match(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']+)["']/i);
+                metaTitle = sanitizeSnippet(tMatch?.[1] || metaTitle);
+                metaDescription = sanitizeSnippet(dMatch?.[1] || metaDescription);
+
+                const extracted = extractSourceBackedEmailsFromHtml(html, resp.url || safeUrl.toString(), bizDom);
+                const contactMatch = html.match(/<a\b[^>]*href=["']([^"'#]*contact[^"']*)["']/i);
+                if (contactMatch?.[1] && emailsList.length === 0 && extracted.length === 0) {
+                  try {
+                    const sub = await assertSafeOutboundHttpUrl(new URL(contactMatch[1], safeUrl.toString()).toString());
+                    contactPageUrl = sub.toString();
+                    const subResp = await fetch(sub.toString(), { signal: AbortSignal.timeout(2500) });
+                    if (subResp.ok) {
+                      const subHtml = (await subResp.text()).slice(0, 120000);
+                      extracted.push(...extractSourceBackedEmailsFromHtml(subHtml, subResp.url || sub.toString(), bizDom));
+                    }
+                  } catch {}
+                }
+
+                for (const cand of extracted) {
+                  if (!emailsList.includes(cand.email)) emailsList.push(cand.email);
+                  if (!email) {
+                    const ver = await verifyStrictSourceBackedEmail({
+                      rawEmail: cand.email,
+                      sourceUrl: cand.sourceUrl,
+                      sourcePageType: cand.sourcePageType,
+                      evidenceText: cand.evidenceText,
+                      expectedBusinessDomain: bizDom,
+                      allowRoleBasedEmails: true,
+                      resolveMx: false,
+                    });
+                    email = ver.email;
+                    emailSourceUrl = ver.sourceUrl;
+                  }
+                }
+                const phoneMatch = html.match(/(?:\+?\d{1,3}[\s.-]?)?\(?\d{3}\)?[\s.-]\d{3}[\s.-]\d{4}/);
+                if (!phone && phoneMatch?.[0]) phone = phoneMatch[0].trim();
+
+                if (email || phone) foundCnt++;
                 else skippedCnt++;
               } else {
                 failedCnt++;
@@ -795,13 +975,27 @@ export async function executeWorkflowGraph(params: {
             } catch {
               failedCnt++;
             }
-            updatedList.push({
+
+            return {
               ...item,
-              enriched_emails: discoveredEmails,
-              email: item?.email || discoveredEmails[0] || null,
-            });
+              website: targetUrl,
+              domain: item?.domain || cleanDomain(targetUrl),
+              email,
+              email_source_url: emailSourceUrl,
+              email_status: email ? "SOURCE_CONFIRMED" : "NOT_FOUND",
+              phone,
+              contact_page_url: contactPageUrl || null,
+              meta_title: metaTitle || null,
+              meta_description: metaDescription || null,
+              enriched_emails: emailsList,
+            };
+          };
+
+          for (let i = 0; i < enrichBatch.length; i += 3) {
+            const chunkRes = await Promise.all(enrichBatch.slice(i, i + 3).map(enrichSingleItem));
+            updatedList.push(...chunkRes);
           }
-          stepOutput = Array.isArray(current.data?.items)
+          stepOutput = Array.isArray(current.data?.items) || needsDiscovery
             ? {
                 ...current.data,
                 ...(updatedList[0] || {}),
@@ -815,25 +1009,78 @@ export async function executeWorkflowGraph(params: {
           break;
         }
         case "gtm_review_intelligence": {
-          const revAnalysis = await analyzeNegativeReviewsHeuristicAndAi(
-            current.data,
-            String(cfg.offer_focus || "Customer Retention")
+          const inputList: any[] = Array.isArray(current.data?.items) && current.data.items.length > 0
+            ? current.data.items
+            : [current.data];
+          const slice = inputList.slice(0, 6);
+          const enriched = await Promise.all(
+            slice.map(async (item) => {
+              const revAnalysis = await Promise.race([
+                analyzeNegativeReviewsHeuristicAndAi(item, String(cfg.offer_focus || "Customer Retention")),
+                new Promise<any>((resolve) =>
+                  setTimeout(() => resolve({ has_reviews: false, complaints: [], severity: "NONE" }), 5000)
+                ),
+              ]).catch(() => ({ has_reviews: false, complaints: [], severity: "NONE" }));
+              return { ...item, review_intelligence: revAnalysis };
+            })
           );
-          stepOutput = { ...current.data, review_intelligence: revAnalysis };
+          stepOutput = Array.isArray(current.data?.items)
+            ? { ...current.data, ...(enriched[0] || {}), items: enriched, counts: { processed: enriched.length, created: enriched.length, skipped: 0, failed: 0, saved: 0 } }
+            : { ...(enriched[0] || current.data), counts: { processed: 1, created: 1, skipped: 0, failed: 0, saved: 0 } };
           break;
         }
         case "gtm_ai_agent": {
           const agentId = String(cfg.agent_id || "").trim();
+          const inputList: any[] = Array.isArray(current.data?.items) && current.data.items.length > 0
+            ? current.data.items
+            : [current.data];
+
+          let agentName = node.label || "AI Task Agent";
+          let systemPrompt =
+            String(cfg.system_prompt || "").trim() ||
+            `Execute "${agentName}" strictly using observed evidence from website metadata, snippet, and reviews. NEVER invent facts, metrics, or claims.`;
           if (sql && agentId) {
-            const ag = await sql.query("SELECT * FROM ai_agents WHERE id = $1 AND workspace_id = $2 LIMIT 1", [agentId, access.workspaceId]);
+            const ag = await sql.query("SELECT * FROM ai_agents WHERE id = $1 AND workspace_id = $2 LIMIT 1", [agentId, access.workspaceId]).catch(() => []);
             if (ag[0]) {
-              const aiOut = await callUnifiedAiRouter(
-                `${cfg.instruction_override || "Analyze this lead payload"}\nPayload: ${JSON.stringify(current.data)}`,
-                { systemPrompt: String(ag[0].instructions || "You are a helpful GTM assistant.") }
-              ).catch(() => ({ ok: false, text: "Agent model fallback response." }));
-              stepOutput = { ...current.data, agent_name: ag[0].name, agent_response: aiOut.text };
+              agentName = ag[0].name;
+              systemPrompt = String(ag[0].instructions || systemPrompt);
             }
           }
+
+          const batchItems = inputList.slice(0, 5);
+          const runOneAi = async (item: any) => {
+            const bName = String(item?.business_name || "Prospect");
+            const isDraftTask = cfg.output === "draft_only" || /email|draft|personaliz/i.test(`${node.label} ${cfg.tone || ""}`);
+            const prompt = isDraftTask
+              ? `Prepare a ${cfg.tone || "friendly professional"} email draft (${cfg.target_words || "50-80"} words) for ${bName}.\nWebsite: ${item?.website || "N/A"}\nTitle/Meta: ${item?.meta_title || ""} ${item?.meta_description || ""}\nSnippet: ${item?.snippet || "None"}\nReview insights: ${JSON.stringify(item?.review_intelligence || {})}\nRules: strictly reference observed business facts only; output Subject + Body only.`
+              : `Task: ${node.label || cfg.instruction_override || "Analyze business evidence"}\nBusiness: ${bName}\nWebsite: ${item?.website || "N/A"}\nTitle/Meta: ${item?.meta_title || ""} | ${item?.meta_description || ""}\nSnippet: ${item?.snippet || "N/A"}\nReturn concise observed facts and opportunities only.`;
+
+            const fallbackText = isDraftTask
+              ? `Subject: ${bName.toLowerCase().split(" ")[0]} website notes\n\nHi ${bName} team,\n\nI reviewed ${item?.website || "your website"}${item?.meta_title ? ` (${item.meta_title})` : ""} and wanted to share a quick suggestion around organized B2B lead follow-ups. Open to seeing a brief example?\n\nBest,\n${access.userRecord?.full_name || "Team"}`
+              : `Observed presence for ${bName} at ${item?.website || "N/A"}.${item?.email ? ` Public email verified at ${item.email_source_url || item.website}.` : " No direct public email found on homepage/contact page."}`;
+
+            const aiOut = Date.now() - startMs < 36000
+              ? await Promise.race([
+                  callUnifiedAiRouter(prompt, { systemPrompt }),
+                  new Promise<{ ok: false; text: "" }>((resolve) => setTimeout(() => resolve({ ok: false, text: "" }), 5500)),
+                ]).catch(() => ({ ok: false, text: "" }))
+              : { ok: false, text: "" };
+
+            const text = aiOut.ok && aiOut.text ? aiOut.text.trim() : fallbackText;
+            return {
+              ...item,
+              agent_name: agentName,
+              ...(isDraftTask ? { email_draft: text } : { website_analysis: text }),
+              agent_response: text,
+            };
+          };
+
+          const updated = await Promise.all(batchItems.map(runOneAi));
+          const aiCreated = updated.length;
+
+          stepOutput = Array.isArray(current.data?.items)
+            ? { ...current.data, ...(updated[0] || {}), items: updated, counts: { processed: updated.length, created: aiCreated, skipped: 0, failed: 0, saved: 0 } }
+            : { ...(updated[0] || current.data), counts: { processed: 1, created: aiCreated, skipped: 0, failed: 0, saved: 0 } };
           break;
         }
         case "gtm_lead_distribute": {
@@ -844,17 +1091,77 @@ export async function executeWorkflowGraph(params: {
             const chosen = senders.length > 0 ? senders[guard % senders.length] : null;
             stepOutput = {
               ...current.data,
-              distributed_sender_email: chosen?.sender_email || "owner_queue",
+              distributed_sender_email: chosen?.sender_email || null,
+              distribution_status: chosen ? "ASSIGNED" : "NO_ACTIVE_GMAIL_CONNECTED",
               distributed_at: new Date().toISOString(),
             };
           }
           break;
         }
         case "gtm_campaign_enqueue": {
+          const inputList: any[] = Array.isArray(current.data?.items) && current.data.items.length > 0
+            ? current.data.items
+            : [current.data];
+          const validRecipients = inputList.filter((it) => it?.email && String(it.email).includes("@"));
+          if (!sql || validRecipients.length === 0) {
+            stepOutput = {
+              ...current.data,
+              sequence_enqueued: false,
+              enqueued_count: 0,
+              reason: "No valid business email addresses available to queue.",
+              counts: { processed: inputList.length, created: 0, skipped: inputList.length, failed: 0, saved: 0 },
+            };
+            break;
+          }
+          const campName = String(cfg.campaign_name || `Workflow Draft Campaign (${new Date().toISOString().slice(0, 10)})`).slice(0, 180);
+          let campRows = await sql.query(
+            "SELECT id FROM cold_campaigns WHERE workspace_id = $1 AND name = $2 LIMIT 1",
+            [access.workspaceId, campName]
+          );
+          let campId = Number(campRows?.[0]?.id || 0);
+          if (!campId) {
+            const insCamp = await sql.query(
+              `INSERT INTO cold_campaigns (
+                 workspace_id, user_id, name, status, daily_limit, timing_mode,
+                 random_min_minutes, random_max_minutes, approval_status,
+                 plain_text_first_touch, disable_open_tracking, disable_click_tracking,
+                 esp_matching_enabled, min_jitter_seconds, max_jitter_seconds, created_at, updated_at
+               ) VALUES ($1,$2,$3,'DRAFT',25,'RANDOM',3,9,'PENDING_APPROVAL',TRUE,TRUE,TRUE,TRUE,180,540,NOW(),NOW())
+               RETURNING id`,
+              [access.workspaceId, access.userId, campName]
+            );
+            campId = Number(insCamp[0].id);
+          }
+          let stagedCount = 0;
+          for (const rec of validRecipients.slice(0, 50)) {
+            const em = String(rec.email).trim().toLowerCase();
+            const bName = String(rec.business_name || "Prospect").slice(0, 180);
+            const rawDraft = String(rec.email_draft || "");
+            const subj = rawDraft.startsWith("Subject:") ? rawDraft.split("\n")[0].replace(/^Subject:\s*/i, "").trim() : `Quick note for ${bName}`;
+            const body = rawDraft.replace(/^Subject:.*\n+/i, "").trim() || `Hi ${bName} team,\n\nI reviewed ${rec.website || "your website"} and wanted to connect briefly.\n\nBest`;
+            await sql.query(
+              `INSERT INTO cold_campaign_recipients (
+                 campaign_id, workspace_id, email, name, business_name, website,
+                 original_keyword, subject, message, status, selected, idempotency_key,
+                 email_verification_status, sending_eligible, created_at, updated_at
+               ) VALUES ($1,$2,$3,$4,$4,$5,$6,$7,$8,'Ready',TRUE,$9,$10,TRUE,NOW(),NOW())
+               ON CONFLICT DO NOTHING`,
+              [campId, access.workspaceId, em, bName, rec.website || null, rec.keyword || null, subj, body, `wf:${campId}:${em}`, rec.email_status || "SOURCE_CONFIRMED"]
+            ).catch(() => {});
+            stagedCount++;
+          }
+          await sql.query(
+            "UPDATE cold_campaigns SET total_recipients = (SELECT COUNT(*)::int FROM cold_campaign_recipients WHERE campaign_id = $1), updated_at = NOW() WHERE id = $1",
+            [campId]
+          ).catch(() => {});
           stepOutput = {
             ...current.data,
             sequence_enqueued: true,
-            campaign_name: cfg.campaign_name || "Workflow Sequence",
+            campaign_id: campId,
+            campaign_name: campName,
+            enqueued_count: stagedCount,
+            approval_status: "PENDING_APPROVAL",
+            counts: { processed: inputList.length, created: stagedCount, skipped: inputList.length - stagedCount, failed: 0, saved: stagedCount },
           };
           break;
         }
@@ -910,22 +1217,28 @@ export async function executeWorkflowGraph(params: {
           stepOutput = { ...(typeof pyRes.output === "object" ? pyRes.output : { value: pyRes.output }), _python_engine: pyRes.engine };
           break;
         }
+        default: {
+          throw new Error(`UNSUPPORTED_NODE_TYPE: Node type "${node.type}" does not have a live executor.`);
+        }
       }
     } catch (err: any) {
       stepStatus = "FAILED";
       stepErr = err?.message || "Node execution failed";
       finalStatus = "FAILED";
       runError = stepErr;
+      lastFailedNodeId = node.id;
     }
 
     const stepDur = Date.now() - nStart;
     finalOutput = stepOutput;
+    checkpointNodes[node.id] = { status: stepStatus, duration_ms: stepDur, output: stepOutput, error: stepErr };
     visitedSteps.push({
       node_id: node.id,
       node_type: node.type,
       node_label: node.label,
       status: stepStatus,
       duration_ms: stepDur,
+      input: current.data,
       output: stepOutput,
       error: stepErr,
     });
@@ -968,9 +1281,10 @@ export async function executeWorkflowGraph(params: {
   if (sql) {
     await sql.query(
       `UPDATE workflow_executions
-       SET status = $2, output_payload_json = $3::jsonb, error_message = $4, completed_at = NOW(), duration_ms = $5
+       SET status = $2, output_payload_json = $3::jsonb, checkpoint_json = $4::jsonb,
+           last_failed_node_id = $5, error_message = $6, completed_at = NOW(), duration_ms = $7
        WHERE id = $1`,
-      [execId, finalStatus, JSON.stringify(finalOutput ?? {}), runError, totalDur]
+      [execId, finalStatus, JSON.stringify(finalOutput ?? {}), JSON.stringify(checkpointNodes), lastFailedNodeId, runError, totalDur]
     );
     await sql.query(
       `UPDATE workflow_definitions

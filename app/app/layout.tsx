@@ -11,7 +11,7 @@ import {
   Shield, Users2, SlidersHorizontal, Activity, LogOut,
   Menu, X, Sparkles, Bell, CheckCircle2, Mail, Send,
   Briefcase, History, CreditCard, Receipt, MessageCircle, AlertCircle, MapPin, RefreshCw, StopCircle,
-  BarChart3, FileSignature, Layers, Lock, Building2, Split, GitBranch, Bot, Plug, MailCheck, MessageSquareWarning, Crown, FileSpreadsheet
+  BarChart3, FileSignature, Layers, Lock, Building2, Split, GitBranch, Bot, Plug, MailCheck, MessageSquareWarning, Crown, FileSpreadsheet, Megaphone
 } from "lucide-react";
 
 interface NavItem {
@@ -171,6 +171,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     { name: "Saved Leads", href: "/app/saved-leads", icon: Database },
     { name: "Search History", href: "/app/history", icon: History },
     { name: "CRM Pipeline", href: "/app/crm", icon: Layers },
+    { name: "AI GTM Autopilot", href: "/app/autopilot", icon: Bot },
     { name: "Automation Center", href: "/app/automation", icon: RefreshCw },
     { name: "Visual Workflows", href: "/app/workflows", icon: GitBranch },
     { name: "AI Agent Builder", href: "/app/agents", icon: Bot },
@@ -179,6 +180,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     { name: "Gmail Health", href: "/app/gmail-health", icon: MailCheck },
     { name: "Cold Email", href: "/app/outreach", icon: Send },
     { name: "Campaign Studio", href: "/app/cold-campaigns", icon: Mail },
+    { name: "Inbound Studio", href: "/app/inbound", icon: Megaphone },
     { name: "Signature Studio", href: "/app/signatures", icon: FileSignature },
     { name: "Lead Distributor", href: "/app/admin/lead-distribution", icon: Split },
     { name: "Integrations & API", href: "/app/integrations", icon: Plug },
@@ -222,6 +224,8 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   const searchShortcuts = [
     { title: "Dashboard Overview", subtitle: "Command center and real workspace metrics", url: "/app", badge: "DASHBOARD" },
     { title: "Business Profile", subtitle: "Voice and text business setup wizard for smart matching", url: "/app/business-profile", badge: "PROFILE" },
+    { title: "AI GTM Autopilot", subtitle: "End-to-end campaign planning, website audits, scoring, replies & daily report", url: "/app/autopilot", badge: "AUTOPILOT" },
+    { title: "Inbound Growth Studio", subtitle: "AI Content Studio, Free Audit Lead Magnet & Official WhatsApp Hub", url: "/app/inbound", badge: "INBOUND" },
     { title: "Automation Control Center", subtitle: "Unified GTM pipeline queue, strict email verification & campaign approvals", url: "/app/automation", badge: "AUTOMATION" },
     { title: "Find Leads", subtitle: "Extract public commercial contacts across countries & cities", url: "/app/leads", badge: "SEARCH" },
     { title: "Google Maps Leads", subtitle: "Live local Places search with website email & phone extraction", url: "/app/google-maps", badge: "MAPS" },

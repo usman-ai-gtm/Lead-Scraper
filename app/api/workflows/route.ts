@@ -6,6 +6,8 @@ import { requireV3Feature } from "@/lib/v3-entitlements";
 import {
   WORKFLOW_NODE_CATALOG,
   getDefaultWorkflowTemplates,
+  getNodeCatalogMeta,
+  normalizeWorkflowNodeType,
   validateWorkflowGraphForEntitlements,
 } from "@/lib/workflow-engine";
 
@@ -43,7 +45,8 @@ export async function GET(req: Request) {
       [gate.access.workspaceId]
     ),
     sql.query(
-      `SELECT we.id, we.workflow_id, wd.name AS workflow_name, we.trigger_source, we.status, we.duration_ms, we.started_at, we.completed_at, we.error_message
+      `SELECT we.id, we.workflow_id, wd.name AS workflow_name, we.trigger_source, we.status, we.duration_ms,
+              we.started_at, we.completed_at, we.error_message, we.last_failed_node_id, we.checkpoint_json
        FROM workflow_executions we
        LEFT JOIN workflow_definitions wd ON wd.id = we.workflow_id
        WHERE we.workspace_id = $1
@@ -74,9 +77,16 @@ export async function POST(req: Request) {
   const body = await req.json().catch(() => ({}));
   const name = String(body.name || "").trim().slice(0, 160);
   const description = String(body.description || "").trim().slice(0, 500);
-  const nodes = Array.isArray(body.nodes) ? body.nodes : [];
+  const rawNodes = Array.isArray(body.nodes) ? body.nodes : [];
+  const nodes = rawNodes.map((n: any) => {
+    const canonical = normalizeWorkflowNodeType(n?.type || "");
+    const meta = getNodeCatalogMeta(canonical);
+    return { ...n, type: canonical, category: n?.category || meta?.category || "GTM" };
+  });
   const edges = Array.isArray(body.edges) ? body.edges : [];
-  const isActive = Boolean(body.is_active);
+  const rawStatus = String(body.status || (body.is_active ? "ACTIVE" : "DRAFT")).toUpperCase();
+  const status = ["DRAFT", "ACTIVE", "PAUSED", "DISABLED"].includes(rawStatus) ? rawStatus : "DRAFT";
+  const isActive = status === "ACTIVE";
   const triggerType = String(body.trigger_type || "MANUAL").toUpperCase();
 
   if (!name) {
@@ -92,7 +102,7 @@ export async function POST(req: Request) {
         blocked_node_type: graphValidation.blockedNodeType,
         missing_feature: graphValidation.missingFeature,
       },
-      { status: 403 }
+      { status: graphValidation.missingFeature ? 403 : 400 }
     );
   }
 
@@ -116,8 +126,8 @@ export async function POST(req: Request) {
   const wfId = `wf_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`;
   const inserted = await sql.query(
     `INSERT INTO workflow_definitions (
-       id, workspace_id, owner_user_id, name, description, trigger_type, is_active, current_version, nodes_json, edges_json
-     ) VALUES ($1, $2, $3, $4, $5, $6, $7, 1, $8::jsonb, $9::jsonb)
+       id, workspace_id, owner_user_id, name, description, trigger_type, is_active, status, current_version, nodes_json, edges_json
+     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 1, $9::jsonb, $10::jsonb)
      RETURNING *`,
     [
       wfId,
@@ -127,6 +137,7 @@ export async function POST(req: Request) {
       description,
       triggerType,
       isActive,
+      status,
       JSON.stringify(nodes),
       JSON.stringify(edges),
     ]
