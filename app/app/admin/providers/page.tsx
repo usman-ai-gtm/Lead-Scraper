@@ -389,7 +389,7 @@ export default function AdminProvidersPage() {
               <h2 className="text-sm font-bold text-white">Automated Owner API Health Monitor</h2>
             </div>
             <p className="text-[11px] text-slate-400 mt-0.5">
-              Scheduled server-side health checks across configured Search, AI, and Registry APIs with instant Owner failure alerts.
+              Scheduled server-side health checks across configured Search, AI, and Registry APIs with instant Owner failure alerts. Built-in Vercel Cron runs once daily automatically; 1h / 2h intervals work via external CRON_SECRET ping or Vercel Pro.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
