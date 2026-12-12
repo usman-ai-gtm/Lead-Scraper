@@ -762,8 +762,6 @@ export async function resolveAuthoritativeV3Access(tokenUser: any): Promise<Auth
     const activeClientSet = new Set((privGrantRows || []).map((r: any) => String(r.feature_key)));
     const applyDynamicAlias = (fk: string, allow: boolean) => {
       features[fk] = allow;
-      if (fk === "business_contact_enrichment_studio") features.contact_enrichment = allow;
-      if (fk === "contact_enrichment") features.business_contact_enrichment_studio = allow;
       if (fk === "lead_distribution_studio") features.lead_distribution = allow;
       if (fk === "lead_distribution") features.lead_distribution_studio = allow;
       if (fk === "cold_email") features.email_campaigns = allow;
@@ -781,7 +779,7 @@ export async function resolveAuthoritativeV3Access(tokenUser: any): Promise<Auth
         applyDynamicAlias(fk, false);
       } else if (
         lvl === "MASTER_OWNER_ONLY" &&
-        ["google_maps_research_studio", "google_sheets_mail_merge", "owner_live_research_studio"].includes(fk)
+        ["google_maps_research_studio", "google_sheets_mail_merge", "owner_live_research_studio", "business_contact_enrichment_studio"].includes(fk)
       ) {
         applyDynamicAlias(fk, false);
       }

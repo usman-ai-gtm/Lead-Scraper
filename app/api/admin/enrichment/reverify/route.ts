@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import {
   getEnrichmentSql,
-  verifyWorkspaceToolOrOwnerAccess,
+  verifyStrictEnrichmentOwner,
   recomputeEnrichmentBatchStats,
 } from "@/lib/enrichment-auth";
 import {
@@ -21,7 +21,7 @@ export const dynamic = "force-dynamic";
  * that already have a known website URL (capped at 5 items per serverless call).
  */
 export async function POST(req: Request) {
-  const auth = await verifyWorkspaceToolOrOwnerAccess(req, "contact_enrichment", "business_contact_enrichment_studio");
+  const auth = await verifyStrictEnrichmentOwner(req);
   if (!auth.ok) return NextResponse.json({ detail: auth.detail }, { status: auth.status });
 
   let body: any = {};

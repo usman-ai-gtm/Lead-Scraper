@@ -180,7 +180,6 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     { name: "Cold Email", href: "/app/outreach", icon: Send },
     { name: "Campaign Studio", href: "/app/cold-campaigns", icon: Mail },
     { name: "Signature Studio", href: "/app/signatures", icon: FileSignature },
-    { name: "Contact Enrichment", href: "/app/admin/business-enrichment", icon: Building2 },
     { name: "Lead Distributor", href: "/app/admin/lead-distribution", icon: Split },
     { name: "Integrations & API", href: "/app/integrations", icon: Plug },
     { name: "Agency Workspaces", href: "/app/workspaces", icon: Building2 },
@@ -198,9 +197,10 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       : []),
   ];
 
-  // Research Tools (Owner-only by default, dynamically shareable via Private Features)
+  // Research Tools (strictly Master Owner)
   const ownerResearchNav: NavItem[] = isTrueMasterOwner
     ? [
+      { name: "Business Contact Enrichment Studio", href: "/app/admin/business-enrichment", icon: Building2 },
       { name: "Google Maps Research Studio", href: "/app/admin/maps-research", icon: MapPin },
       { name: "Google Sheets Mail Merge", href: "/app/admin/mail-merge", icon: FileSpreadsheet },
       { name: "Live Research Studio", href: "/app/owner-research", icon: Lock },
@@ -229,11 +229,11 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     { title: "Search History", subtitle: "Reopen past search snapshots cleanly organized by date & time", url: "/app/history", badge: "HISTORY" },
     { title: "Email Accounts", subtitle: "Connect Gmail OAuth account for cold email outreach", url: "/app/accounts", badge: "GMAIL" },
     { title: "Cold Email Outreach", subtitle: "Dispatch personalized business emails via connected Gmail API", url: "/app/outreach", badge: "OUTREACH" },
-    { title: "Contact Enrichment", subtitle: "Visit business websites to extract verified contacts & evidence", url: "/app/admin/business-enrichment", badge: "WORKSPACE" },
     { title: "Lead Distributor", subtitle: "Split verified email leads cleanly across outbound sender accounts", url: "/app/admin/lead-distribution", badge: "WORKSPACE" },
     { title: "AI Assistant", subtitle: "Multilingual B2B sales and growth consultation", url: "/app/assistant", badge: "ASSISTANT" },
     { title: "Usage & Subscription", subtitle: "Active plan details, quotas, expiry countdown & upgrades", url: "/app/subscription", badge: "BILLING" },
     ...(isTrueMasterOwner ? [
+      { title: "Business Contact Enrichment Studio", subtitle: "Research Tools: Enrich 30k+ Google Maps URLs via official website crawl & verification", url: "/app/admin/business-enrichment", badge: "OWNER TOOL" },
       { title: "Google Maps Research Studio", subtitle: "Research Tools: Keyword automation & full Maps URL collector", url: "/app/admin/maps-research", badge: "OWNER TOOL" },
       { title: "Google Sheets Mail Merge", subtitle: "Research Tools: Transactional CUT into Google Sheets for Gmail Mail Merge", url: "/app/admin/mail-merge", badge: "OWNER TOOL" },
       { title: "Client Accounts", subtitle: "Manage client workspaces, Monthly/Yearly plans, and limits", url: "/app/admin/clients", badge: "OWNER ADMIN" },

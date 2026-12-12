@@ -285,27 +285,19 @@ export default function BusinessContactEnrichmentStudioPage() {
 
   useEffect(() => {
     if (authLoading) return;
-      const hasFeatureAccess =
-        isTrueMasterOwner ||
-        Boolean((user as any)?.features?.contact_enrichment) ||
-        Boolean((user as any)?.features?.business_contact_enrichment_studio);
-      if (!hasFeatureAccess) {
-        setForbidden(true);
-        setInitialLoading(false);
-        return;
-      }
-      if (!hasLoadedRef.current) {
-        hasLoadedRef.current = true;
-        void loadStudio(undefined, false);
-      }
-    }, [authLoading, user?.id, isTrueMasterOwner]);
+    if (!isTrueMasterOwner) {
+      setForbidden(true);
+      setInitialLoading(false);
+      return;
+    }
+    if (!hasLoadedRef.current) {
+      hasLoadedRef.current = true;
+      void loadStudio(undefined, false);
+    }
+  }, [authLoading, user?.id, isTrueMasterOwner]);
 
-    useEffect(() => {
-      const hasFeatureAccess =
-        isTrueMasterOwner ||
-        Boolean((user as any)?.features?.contact_enrichment) ||
-        Boolean((user as any)?.features?.business_contact_enrichment_studio);
-      if (initialLoading || forbidden || !hasFeatureAccess) return;
+  useEffect(() => {
+    if (initialLoading || forbidden || !isTrueMasterOwner) return;
     const t = setInterval(() => {
       if (typeof document !== "undefined" && !document.hidden && !importing) {
         void loadStudio(undefined, true);
@@ -902,7 +894,7 @@ export default function BusinessContactEnrichmentStudioPage() {
     );
   }
 
-  if (forbidden || (!isTrueMasterOwner && !(user as any)?.features?.contact_enrichment && !(user as any)?.features?.business_contact_enrichment_studio)) {
+  if (forbidden || !isTrueMasterOwner) {
     return (
       <div className="p-8 max-w-xl mx-auto mt-16 rounded-2xl border border-rose-500/30 bg-rose-500/10 text-center space-y-3">
         <Lock className="h-10 w-10 text-rose-400 mx-auto" />
@@ -1119,8 +1111,7 @@ export default function BusinessContactEnrichmentStudioPage() {
         </div>
       )}
 
-      {/* STEP 3 — LOCAL CHROME + WEBSITE ENRICHMENT WORKER BRIDGE (MASTER OWNER ONLY) */}
-      {isTrueMasterOwner && (
+      {/* STEP 3 — LOCAL CHROME + WEBSITE ENRICHMENT WORKER BRIDGE */}
       <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2.5">
@@ -1210,7 +1201,6 @@ export default function BusinessContactEnrichmentStudioPage() {
           </div>
         )}
       </div>
-      )}
 
       {/* ACTIVE BATCH WORKSPACE */}
       {activeBatch ? (
