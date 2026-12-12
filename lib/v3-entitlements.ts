@@ -57,7 +57,8 @@ export type V3FeatureKey =
   | "agency_workspace_management"
   | "cross_workspace_reporting"
   | "client_level_quotas"
-  | "google_maps_research_studio";
+  | "google_maps_research_studio"
+  | "google_sheets_mail_merge";
 
 export type V3QuotaKey =
   | "active_workflows"
@@ -94,6 +95,16 @@ export const OFFICIAL_PLAN_PRICES: Record<
     PKR: { amount: 19999, display: "PKR 19,999+", startingFrom: true },
     USD: { amount: 99, display: "$99+", startingFrom: true },
   },
+};
+
+export const OFFICIAL_YEARLY_PRICES: Record<
+  OfficialPlanKey,
+  { amount: number; display: string; monthlyEquivalent: string; savingsText: string; startingFrom?: boolean }
+> = {
+  STARTER: { amount: 80, display: "$80", monthlyEquivalent: "$9/mo", savingsText: "Save $28/yr vs monthly ($108/yr)" },
+  PROFESSIONAL: { amount: 177, display: "$177", monthlyEquivalent: "$19/mo", savingsText: "Save $51/yr vs monthly ($228/yr)" },
+  BUSINESS: { amount: 440, display: "$440", monthlyEquivalent: "$49/mo", savingsText: "Save $148/yr vs monthly ($588/yr)" },
+  AGENCY: { amount: 890, display: "$890+", monthlyEquivalent: "$99+/mo", savingsText: "Save $298+/yr vs monthly ($1,188+/yr)", startingFrom: true },
 };
 
 export const OFFICIAL_DEFAULT_QUOTAS: Record<V3PlanKey, Record<V3QuotaKey, number>> = {
@@ -373,16 +384,24 @@ export async function getPlanCatalog(options?: { includeLegacy?: boolean }) {
     ]);
 
     const priceMap = new Map<string, any>();
+    const intervalPriceMap = new Map<string, { monthly: Record<string, any>; yearly: Record<string, any> }>();
     for (const p of prices || []) {
       const k = String(p.plan_key);
-      if (!priceMap.has(k)) priceMap.set(k, {});
-      priceMap.get(k)[String(p.currency)] = {
-        currency: p.currency,
+      const cur = String(p.currency || "USD").toUpperCase();
+      const iv = String(p.billing_interval || "monthly").toLowerCase() === "yearly" ? "yearly" : "monthly";
+      if (!intervalPriceMap.has(k)) intervalPriceMap.set(k, { monthly: {}, yearly: {} });
+      const entry = {
+        currency: cur,
         amount: Number(p.amount),
         display_price: p.display_price,
-        billing_interval: p.billing_interval,
+        billing_interval: iv,
         is_starting_from: Boolean(p.is_starting_from),
       };
+      intervalPriceMap.get(k)![iv][cur] = entry;
+      if (!priceMap.has(k)) priceMap.set(k, {});
+      if (iv === "monthly" || !priceMap.get(k)[cur]) {
+        priceMap.get(k)[cur] = entry;
+      }
     }
 
     const pfMap = new Map<string, Record<string, boolean>>();
@@ -408,21 +427,36 @@ export async function getPlanCatalog(options?: { includeLegacy?: boolean }) {
       releaseFlags[String(f.flag_key)] = Boolean(f.is_enabled);
     }
 
-    const mappedPlans = (plans || []).map((pl: any) => ({
-      plan_key: pl.plan_key,
-      name: pl.name,
-      tagline: pl.tagline,
-      description: pl.description,
-      inherits_plan_key: pl.inherits_plan_key,
-      is_active_offering: Boolean(pl.is_active_offering),
-      is_legacy: Boolean(pl.is_legacy),
-      is_visible_public: Boolean(pl.is_visible_public),
-      badge_text: pl.badge_text,
-      sort_order: Number(pl.sort_order),
-      prices: priceMap.get(pl.plan_key) || {},
-      features: pfMap.get(pl.plan_key) || {},
-      quotas: qMap.get(pl.plan_key) || {},
-    }));
+    const mappedPlans = (plans || []).map((pl: any) => {
+      const yearlyMeta = OFFICIAL_YEARLY_PRICES[pl.plan_key as OfficialPlanKey];
+      const ivMap = intervalPriceMap.get(pl.plan_key) || { monthly: {}, yearly: {} };
+      if (!ivMap.yearly.USD && yearlyMeta) {
+        ivMap.yearly.USD = {
+          currency: "USD",
+          amount: yearlyMeta.amount,
+          display_price: yearlyMeta.display,
+          billing_interval: "yearly",
+          is_starting_from: Boolean(yearlyMeta.startingFrom),
+        };
+      }
+      return {
+        plan_key: pl.plan_key,
+        name: pl.name,
+        tagline: pl.tagline,
+        description: pl.description,
+        inherits_plan_key: pl.inherits_plan_key,
+        is_active_offering: Boolean(pl.is_active_offering),
+        is_legacy: Boolean(pl.is_legacy),
+        is_visible_public: Boolean(pl.is_visible_public),
+        badge_text: pl.badge_text,
+        sort_order: Number(pl.sort_order),
+        prices: priceMap.get(pl.plan_key) || {},
+        prices_by_interval: ivMap,
+        yearly_meta: yearlyMeta || null,
+        features: pfMap.get(pl.plan_key) || {},
+        quotas: qMap.get(pl.plan_key) || {},
+      };
+    });
 
     return {
       plans: mappedPlans,
@@ -446,7 +480,15 @@ function buildFallbackPlanCatalog(includeLegacy: boolean) {
     .filter((d) => includeLegacy || !d.legacy)
     .map((d) => {
       const off = OFFICIAL_PLAN_PRICES[d.plan_key as OfficialPlanKey];
+      const yr = OFFICIAL_YEARLY_PRICES[d.plan_key as OfficialPlanKey];
       const q = OFFICIAL_DEFAULT_QUOTAS[d.plan_key];
+      const monthlyPrices = {
+        PKR: { currency: "PKR", amount: off.PKR.amount, display_price: off.PKR.display, billing_interval: "monthly", is_starting_from: Boolean(off.PKR.startingFrom) },
+        USD: { currency: "USD", amount: off.USD.amount, display_price: off.USD.display, billing_interval: "monthly", is_starting_from: Boolean(off.USD.startingFrom) },
+      };
+      const yearlyPrices = {
+        USD: { currency: "USD", amount: yr.amount, display_price: yr.display, billing_interval: "yearly", is_starting_from: Boolean(yr.startingFrom) },
+      };
       return {
         plan_key: d.plan_key,
         name: d.name,
@@ -458,10 +500,9 @@ function buildFallbackPlanCatalog(includeLegacy: boolean) {
         is_visible_public: true,
         badge_text: d.badge,
         sort_order: d.sort,
-        prices: {
-          PKR: { currency: "PKR", amount: off.PKR.amount, display_price: off.PKR.display, billing_interval: "monthly", is_starting_from: Boolean(off.PKR.startingFrom) },
-          USD: { currency: "USD", amount: off.USD.amount, display_price: off.USD.display, billing_interval: "monthly", is_starting_from: Boolean(off.USD.startingFrom) },
-        },
+        prices: monthlyPrices,
+        prices_by_interval: { monthly: monthlyPrices, yearly: yearlyPrices },
+        yearly_meta: yr,
         features: getDefaultFeatureSetForPlan(d.plan_key),
         quotas: Object.fromEntries(Object.entries(q).map(([k, v]) => [k, { limit: v, label: k.replace(/_/g, " "), unit: "count" }])),
       };
@@ -710,13 +751,48 @@ export async function resolveAuthoritativeV3Access(tokenUser: any): Promise<Auth
     }
   }
 
-  // Dual Gate on Google Maps Research Studio: strictly Master Owner unless BOTH global release switch AND plan/override allow
-  if (!isMasterOwner) {
-    if (!releaseFlags.google_maps_research_studio_enabled) {
-      features.google_maps_research_studio = false;
+  // Dynamic Private Features & Client Access Sharing Resolution (Part 2)
+  if (!isMasterOwner && !isRevokedOrSuspended && !isExpired) {
+    const [privRows, privGrantRows] = await Promise.all([
+      sql.query("SELECT feature_key, access_level FROM private_features").catch(() => []),
+      sql
+        .query("SELECT feature_key FROM private_feature_access WHERE user_id = $1 AND is_active = TRUE", [userId])
+        .catch(() => []),
+    ]);
+    const activeClientSet = new Set((privGrantRows || []).map((r: any) => String(r.feature_key)));
+    const applyDynamicAlias = (fk: string, allow: boolean) => {
+      features[fk] = allow;
+      if (fk === "business_contact_enrichment_studio") features.contact_enrichment = allow;
+      if (fk === "contact_enrichment") features.business_contact_enrichment_studio = allow;
+      if (fk === "lead_distribution_studio") features.lead_distribution = allow;
+      if (fk === "lead_distribution") features.lead_distribution_studio = allow;
+      if (fk === "cold_email") features.email_campaigns = allow;
+      if (fk === "automation_center") features.workflow_builder = features.workflow_builder || allow;
+    };
+
+    for (const pf of privRows || []) {
+      const fk = String(pf.feature_key);
+      const lvl = String(pf.access_level || "MASTER_OWNER_ONLY").toUpperCase();
+      if (lvl === "ALL_CLIENTS" && !isLocked) {
+        applyDynamicAlias(fk, true);
+      } else if (lvl === "SELECTED_CLIENTS" && activeClientSet.has(fk) && !isLocked) {
+        applyDynamicAlias(fk, true);
+      } else if (lvl === "DISABLED") {
+        applyDynamicAlias(fk, false);
+      } else if (
+        lvl === "MASTER_OWNER_ONLY" &&
+        ["google_maps_research_studio", "google_sheets_mail_merge", "owner_live_research_studio"].includes(fk)
+      ) {
+        applyDynamicAlias(fk, false);
+      }
     }
-  } else {
+  } else if (isMasterOwner) {
     features.google_maps_research_studio = true;
+    features.google_sheets_mail_merge = true;
+    features.owner_live_research_studio = true;
+    features.business_contact_enrichment_studio = true;
+    features.lead_distribution_studio = true;
+    features.automation_center = true;
   }
 
   // Resolve effective quotas & current usage

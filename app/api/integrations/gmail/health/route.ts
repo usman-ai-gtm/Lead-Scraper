@@ -36,7 +36,9 @@ export async function GET(req: Request) {
     if (sql) {
       try {
         workspaceMailboxes = await sql.query(
-          `SELECT id, sender_email, health_status, last_error, is_active, last_refreshed_at, revoked_at
+          `SELECT id, sender_email, health_status, last_error, is_active, last_refreshed_at, revoked_at,
+                  COALESCE(sent_today, 0)::int AS sent_today,
+                  COALESCE(daily_limit, 10)::int AS daily_limit
            FROM email_accounts
            WHERE workspace_id = $1 AND is_active = 1
            ORDER BY id DESC`,
@@ -78,6 +80,7 @@ export async function GET(req: Request) {
     oauthMode: platformSettings.oauthMode,
     consoleLinks: GOOGLE_CLOUD_CONSOLE_LINKS,
     activeMailboxCount: workspaceMailboxes.length,
+    accounts: workspaceMailboxes,
     diagnostic,
   });
 }

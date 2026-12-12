@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import crypto from "crypto";
-import { verifyStrictEnrichmentOwner, getEnrichmentSql } from "@/lib/enrichment-auth";
+import { verifyWorkspaceToolOrOwnerAccess, getEnrichmentSql } from "@/lib/enrichment-auth";
 import { buildEnrichmentWhereSql, normalizeEnrichmentFilterKey } from "@/lib/enrichment-filters";
 import {
   distributeLeadsAcrossSenders,
@@ -50,7 +50,7 @@ function buildSenderSlotsFromInput(rawSenders: any[], fallbackCount: number): Se
       senderEmail: s.sender_email ? String(s.sender_email).trim().toLowerCase() : null,
     }));
   }
-  const n = Math.max(1, Math.min(50, Math.floor(Number(fallbackCount) || 1)));
+  const n = Math.max(1, Math.min(500, Math.floor(Number(fallbackCount) || 1)));
   return Array.from({ length: n }, (_, idx) => ({
     slot: idx + 1,
     label: `Gmail_${idx + 1}`,
@@ -102,7 +102,7 @@ async function persistDistributedItemsChunked(sql: any, distributionId: string, 
 
 export async function GET(req: Request) {
   try {
-    const auth = await verifyStrictEnrichmentOwner(req);
+    const auth = await verifyWorkspaceToolOrOwnerAccess(req, "lead_distribution", "lead_distribution_studio");
     if (!auth.ok || !auth.ownerUser) {
       return NextResponse.json({ detail: auth.detail || "Forbidden" }, { status: auth.status });
     }
@@ -122,8 +122,8 @@ export async function GET(req: Request) {
         .query(
           `SELECT id, sender_email, sender_name, account_name, health_status, daily_limit, is_active, created_at
            FROM email_accounts
-           WHERE workspace_id = $1 AND COALESCE(health_status, 'NOT_CONNECTED') != 'DISCONNECTED' AND is_active = 1
-           ORDER BY id ASC`,
+           WHERE workspace_id = $1
+           ORDER BY is_active DESC, id ASC`,
           [workspaceId]
         )
         .catch(() => []),
@@ -155,8 +155,16 @@ export async function GET(req: Request) {
     const gmailAccounts = [];
     for (const acc of gmailAccountsRaw) {
       const sentTodayUtc = await getNeonEmailsSentTodayUtc(workspaceId, acc.sender_email);
+      const rawHealth = String(acc.health_status || "").toUpperCase();
+      const senderHealthLabel =
+        rawHealth.includes("REVOKED") || rawHealth.includes("EXPIRED")
+          ? "Revoked"
+          : acc.is_active === 1 && (rawHealth === "CONNECTED" || rawHealth === "ACTIVE" || !rawHealth)
+          ? "Active"
+          : "Inactive";
       gmailAccounts.push({
         ...acc,
+        sender_health_label: senderHealthLabel,
         sent_today_utc: sentTodayUtc,
       });
     }
@@ -209,7 +217,7 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   try {
-    const auth = await verifyStrictEnrichmentOwner(req);
+    const auth = await verifyWorkspaceToolOrOwnerAccess(req, "lead_distribution", "lead_distribution_studio");
     if (!auth.ok || !auth.ownerUser) {
       return NextResponse.json({ detail: auth.detail || "Forbidden" }, { status: auth.status });
     }

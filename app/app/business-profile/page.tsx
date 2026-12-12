@@ -9,7 +9,7 @@ import {
   BUSINESS_PROFILE_CHATGPT_INSTRUCTION,
   MissingProfileQuestion,
   computeProfileFollowUpQuestions,
-} from "@/lib/business-profile-ai";
+} from "@/lib/business-profile-constants";
 import { ChatGptVoiceFallback } from "@/components/voice/ChatGptVoiceFallback";
 import {
   Briefcase, Sparkles, Building2, Globe, Target,

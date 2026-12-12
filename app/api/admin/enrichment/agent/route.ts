@@ -4,6 +4,10 @@ import {
   verifyStrictEnrichmentOwner,
   recomputeEnrichmentBatchStats,
 } from "@/lib/enrichment-auth";
+import {
+  computeEmailUniquenessMetadata,
+  generatePersonalizedColdEmail,
+} from "@/lib/enrichment-intelligence";
 
 export const dynamic = "force-dynamic";
 
@@ -274,10 +278,60 @@ export async function POST(req: Request) {
     const reviewSourceUrl = body.review_source_url ? String(body.review_source_url).trim().slice(0, 1000) : null;
     const opportunityAnalysis = body.opportunity_analysis ? String(body.opportunity_analysis).trim().slice(0, 1500) : null;
     const recommendedModules = Array.isArray(body.recommended_modules) ? body.recommended_modules.slice(0, 8) : [];
-    const personalizedSubject = body.personalized_subject ? String(body.personalized_subject).trim().slice(0, 300) : null;
-    const personalizedBody = body.personalized_body ? String(body.personalized_body).trim().slice(0, 4000) : null;
-    const personalizationConfidence = String(body.personalization_confidence || (personalizedSubject && personalizedBody ? "High" : "Pending")).slice(0, 40);
+    let personalizedSubject = body.personalized_subject ? String(body.personalized_subject).trim().slice(0, 300) : null;
+    let personalizedBody = body.personalized_body ? String(body.personalized_body).trim().slice(0, 4000) : null;
+    let personalizationConfidence = String(body.personalization_confidence || (personalizedSubject && personalizedBody ? "High" : "Pending")).slice(0, 40);
     const hasReviewInsights = Boolean(reviewNegativeCount > 0 || reviewThemes.length > 0 || reviewSummary);
+
+    // Part 9: Batch-wide Email Uniqueness & Similarity Safeguard
+    let emailUniquenessHash: string | null = null;
+    let subjectUniquenessHash: string | null = null;
+    let subjectSimilarityScore = 0;
+    let bodySimilarityScore = 0;
+    let uniquenessStatus: string | null = null;
+    let generationAttempts = Math.max(0, Number(body.generation_attempts || (personalizedBody ? 1 : 0)));
+
+    if (personalizedSubject && personalizedBody) {
+      const priorDrafts = await sql
+        .query(
+          `SELECT personalized_subject AS subject, personalized_body AS body, email_uniqueness_hash
+           FROM enrichment_items
+           WHERE batch_id = $1 AND id <> $2 AND personalized_body IS NOT NULL
+           ORDER BY updated_at DESC
+           LIMIT 35`,
+          [batchId, itemId]
+        )
+        .catch(() => []);
+
+      let meta = computeEmailUniquenessMetadata(personalizedSubject, personalizedBody, priorDrafts || []);
+      if (meta.uniqueness_status === "NEEDS_REGENERATION") {
+        const regen = generatePersonalizedColdEmail(
+          {
+            businessName: businessName || "",
+            category: category || "",
+            city: city || "",
+            country: country || "",
+            websiteDomain: websiteDomain || "",
+            reviewNegativeCount,
+            reviewThemes,
+            variantSeed: itemId % 97,
+          },
+          priorDrafts || []
+        );
+        personalizedSubject = regen.personalized_subject;
+        personalizedBody = regen.personalized_body;
+        personalizationConfidence = regen.personalization_confidence;
+        meta = computeEmailUniquenessMetadata(personalizedSubject, personalizedBody, priorDrafts || []);
+        generationAttempts += Number(regen.generation_attempts || 1);
+      }
+
+      emailUniquenessHash = meta.email_uniqueness_hash;
+      subjectUniquenessHash = meta.subject_uniqueness_hash;
+      subjectSimilarityScore = meta.subject_similarity_score;
+      bodySimilarityScore = meta.body_similarity_score;
+      uniquenessStatus = meta.uniqueness_status;
+    }
+
     const hasPersonalizedEmail = Boolean(personalizedSubject && personalizedBody);
 
     await sql.query(
@@ -332,9 +386,15 @@ export async function POST(req: Request) {
            personalization_confidence = $46,
            has_review_insights = $47,
            has_personalized_email = $48,
+           email_uniqueness_hash = $49,
+           subject_uniqueness_hash = $50,
+           subject_similarity_score = $51,
+           body_similarity_score = $52,
+           uniqueness_status = $53,
+           generation_attempts = $54,
            extracted_at = NOW(),
            updated_at = NOW()
-       WHERE id = $49 AND batch_id = $50 AND owner_user_id = $51`,
+       WHERE id = $55 AND batch_id = $56 AND owner_user_id = $57`,
       [
         jobStatus,
         lastError,
@@ -384,6 +444,12 @@ export async function POST(req: Request) {
         personalizationConfidence,
         hasReviewInsights,
         hasPersonalizedEmail,
+        emailUniquenessHash,
+        subjectUniquenessHash,
+        subjectSimilarityScore,
+        bodySimilarityScore,
+        uniquenessStatus,
+        generationAttempts,
         itemId,
         batchId,
         ownerId,

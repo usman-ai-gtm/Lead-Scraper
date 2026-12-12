@@ -236,9 +236,15 @@ export async function upsertPaymentMethod(input: {
       hasBankDetailsConfigured(detailsClean)
   );
   const isActive = Boolean(input.is_active);
+  if (!accountHolder) {
+    throw new Error("Account Holder Name is required.");
+  }
+  if (!accountId && !wallet && !link && !detailsClean?.receiving_number && !detailsClean?.iban) {
+    throw new Error("Account Number / Identifier is required.");
+  }
   if (isActive && !hasDetail) {
     throw new Error(
-      "Cannot mark a payment method Active without configuring at least one real receiving detail (Bank details, Account ID/IBAN, Wallet address, Payment link, or QR image)."
+      "Cannot mark a payment method Active without configuring at least one real receiving detail."
     );
   }
 
@@ -699,40 +705,60 @@ export async function reviewPaymentSubmission(
   const {
     OFFICIAL_PLAN_ORDER,
     OFFICIAL_PLAN_PRICES,
+    OFFICIAL_YEARLY_PRICES,
     OFFICIAL_DEFAULT_QUOTAS,
     getDefaultFeatureSetForPlan,
   } = await import("@/lib/v3-entitlements");
 
   if (OFFICIAL_PLAN_ORDER.includes(reqPlan as any)) {
     const v3Key = reqPlan as "STARTER" | "PROFESSIONAL" | "BUSINESS" | "AGENCY";
-    const billingCurrency = String(sub.billing_currency || sub.currency || "USD").toUpperCase() === "PKR" ? "PKR" : "USD";
+    const billingInterval =
+      String(sub.billing_interval || "").toLowerCase() === "yearly" || Number(sub.custom_duration_value) === 365
+        ? "yearly"
+        : "monthly";
+    const billingCurrency =
+      billingInterval === "yearly"
+        ? "USD"
+        : String(sub.billing_currency || sub.currency || "USD").toUpperCase() === "PKR"
+        ? "PKR"
+        : "USD";
     const quotedAmount =
       sub.quoted_amount != null
         ? Number(sub.quoted_amount)
+        : billingInterval === "yearly"
+        ? OFFICIAL_YEARLY_PRICES[v3Key].amount
         : billingCurrency === "PKR"
         ? OFFICIAL_PLAN_PRICES[v3Key].PKR.amount
         : finalPrice;
     const defaults = OFFICIAL_DEFAULT_QUOTAS[v3Key];
     const v3Features = getDefaultFeatureSetForPlan(v3Key);
-    const v3Label = sub.plan_label || `${v3Key.charAt(0) + v3Key.slice(1).toLowerCase()} (${OFFICIAL_PLAN_PRICES[v3Key][billingCurrency].display}/mo)`;
+    const v3Label =
+      sub.plan_label ||
+      `${v3Key.charAt(0) + v3Key.slice(1).toLowerCase()} (${
+        billingInterval === "yearly"
+          ? `${OFFICIAL_YEARLY_PRICES[v3Key].display}/yr`
+          : `${OFFICIAL_PLAN_PRICES[v3Key][billingCurrency].display}/mo`
+      })`;
+    const durationDays = billingInterval === "yearly" ? 365 : 30;
 
     await sql.query(
       `INSERT INTO customer_subscriptions (
          user_id, workspace_id, plan_key, billing_currency, billing_amount, billing_interval,
          status, is_legacy, activated_at, expires_at, activated_by_user_id, notes, updated_at
-       ) VALUES ($1, $2, $3, $4, $5, 'monthly', 'ACTIVE', FALSE, NOW(), NOW() + INTERVAL '30 days', $6, $7, NOW())
+       ) VALUES ($1, $2, $3, $4, $5, $8, 'ACTIVE', FALSE, NOW(), NOW() + ($9 || ' days')::interval, $6, $7, NOW())
        ON CONFLICT (user_id) DO UPDATE SET
          plan_key = EXCLUDED.plan_key,
          billing_currency = EXCLUDED.billing_currency,
          billing_amount = EXCLUDED.billing_amount,
+         billing_interval = EXCLUDED.billing_interval,
          status = 'ACTIVE',
          is_legacy = FALSE,
          activated_at = NOW(),
-         expires_at = NOW() + INTERVAL '30 days',
+         expires_at = EXCLUDED.expires_at,
          activated_by_user_id = EXCLUDED.activated_by_user_id,
          notes = EXCLUDED.notes,
          updated_at = NOW()`,
-      [client.id, client.workspace_id, v3Key, billingCurrency, quotedAmount, admin.id, adminNotes || `Approved payment #${submissionId}`]
+      [client.id, client.workspace_id, v3Key, billingCurrency, quotedAmount, admin.id, adminNotes || `Approved payment #${submissionId}`, billingInterval, String(durationDays)]
     );
 
     await sql.query(
@@ -744,7 +770,7 @@ export async function reviewPaymentSubmission(
            plan = $2::varchar,
            plan_type = $3::text,
            plan_label = $4::text,
-           custom_duration_value = 30,
+           custom_duration_value = $10,
            custom_duration_unit = 'days',
            custom_price_usd = $5,
            max_leads_quota = $6,
@@ -753,7 +779,7 @@ export async function reviewPaymentSubmission(
            features_json = $8::jsonb,
            subscription_status = 'ACTIVE',
            subscription_start = NOW(),
-           subscription_expires_at = NOW() + INTERVAL '30 days',
+           subscription_expires_at = NOW() + ($11 || ' days')::interval,
            subscription_notes = COALESCE($9, subscription_notes),
            updated_at = NOW()::text
        WHERE id = $1`,
@@ -762,11 +788,13 @@ export async function reviewPaymentSubmission(
         v3Key,
         v3Key,
         v3Label,
-        billingCurrency === "USD" ? quotedAmount : OFFICIAL_PLAN_PRICES[v3Key].USD.amount,
+        billingInterval === "yearly" ? quotedAmount : billingCurrency === "USD" ? quotedAmount : OFFICIAL_PLAN_PRICES[v3Key].USD.amount,
         defaults.monthly_leads,
         defaults.daily_emails,
         JSON.stringify(v3Features),
         adminNotes || `Approved payment proof #${submissionId}`,
+        durationDays,
+        String(durationDays),
       ]
     );
 

@@ -120,7 +120,11 @@ export default function MasterOwnerLeadDistributionPage() {
 
   useEffect(() => {
     if (authLoading) return;
-    if (!user || !isTrueMasterOwner) {
+    const hasFeatureAccess =
+      isTrueMasterOwner ||
+      Boolean((user as any)?.features?.lead_distribution) ||
+      Boolean((user as any)?.features?.lead_distribution_studio);
+    if (!user || !hasFeatureAccess) {
       setForbidden(true);
       setLoading(false);
       return;
@@ -295,7 +299,7 @@ export default function MasterOwnerLeadDistributionPage() {
     );
   }
 
-  if (forbidden || !isTrueMasterOwner) {
+  if (forbidden || (!isTrueMasterOwner && !(user as any)?.features?.lead_distribution && !(user as any)?.features?.lead_distribution_studio)) {
     return (
       <div className="p-8 max-w-xl mx-auto mt-16 rounded-2xl border border-rose-500/30 bg-rose-500/10 text-center space-y-3">
         <Lock className="h-10 w-10 text-rose-400 mx-auto" />
@@ -486,37 +490,77 @@ export default function MasterOwnerLeadDistributionPage() {
           </div>
 
           {gmailAccounts.length > 0 ? (
-            <div className="max-h-44 overflow-y-auto space-y-1.5 pr-1">
-              {gmailAccounts.map((acc) => {
-                const aid = Number(acc.id);
-                const checked = selectedAccountIds.includes(aid);
-                return (
-                  <label
-                    key={aid}
-                    className={`flex items-center justify-between p-2.5 rounded-xl border text-xs cursor-pointer ${
-                      checked
-                        ? "border-emerald-500/50 bg-emerald-500/10 text-white"
-                        : "border-slate-800 bg-slate-950/50 text-slate-400"
-                    }`}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="text-slate-400">
+                  {gmailAccounts.filter((a) => a.sender_health_label === "Active").length} Active •{" "}
+                  {gmailAccounts.filter((a) => a.sender_health_label !== "Active").length} Inactive / Revoked
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSelectedAccountIds(
+                        gmailAccounts.filter((a) => a.sender_health_label === "Active").map((a) => Number(a.id))
+                      )
+                    }
+                    className="text-emerald-400 hover:underline font-semibold cursor-pointer"
                   >
-                    <span className="flex items-center gap-2">
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={(e) =>
-                          setSelectedAccountIds((prev) =>
-                            e.target.checked ? [...prev, aid] : prev.filter((x) => x !== aid)
-                          )
-                        }
-                      />
-                      <span className="font-mono">{acc.sender_email}</span>
-                    </span>
-                    <span className="text-[10px] font-mono text-slate-400">
-                      {acc.sent_today_utc ?? 0}/{acc.daily_limit ?? 500} sent today
-                    </span>
-                  </label>
-                );
-              })}
+                    Select Active Only
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedAccountIds([])}
+                    className="text-slate-400 hover:text-white cursor-pointer"
+                  >
+                    Clear
+                  </button>
+                </div>
+              </div>
+              <div className="max-h-44 overflow-y-auto space-y-1.5 pr-1">
+                {gmailAccounts.map((acc) => {
+                  const aid = Number(acc.id);
+                  const checked = selectedAccountIds.includes(aid);
+                  const hLabel = acc.sender_health_label || (acc.is_active === 1 ? "Active" : "Inactive");
+                  return (
+                    <label
+                      key={aid}
+                      className={`flex items-center justify-between p-2.5 rounded-xl border text-xs cursor-pointer ${
+                        checked
+                          ? "border-emerald-500/50 bg-emerald-500/10 text-white"
+                          : "border-slate-800 bg-slate-950/50 text-slate-400"
+                      }`}
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) =>
+                            setSelectedAccountIds((prev) =>
+                              e.target.checked ? [...prev, aid] : prev.filter((x) => x !== aid)
+                            )
+                          }
+                        />
+                        <span className="font-mono truncate">{acc.sender_email}</span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${
+                            hLabel === "Active"
+                              ? "bg-emerald-500/15 text-emerald-300"
+                              : hLabel === "Revoked"
+                              ? "bg-rose-500/15 text-rose-300"
+                              : "bg-amber-500/15 text-amber-300"
+                          }`}
+                        >
+                          {hLabel}
+                        </span>
+                      </span>
+                      <span className="text-[10px] font-mono text-slate-400 shrink-0 ml-2">
+                        {acc.sent_today_utc ?? 0}/{acc.daily_limit ?? 500} sent today
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
             </div>
           ) : (
             <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200">
@@ -531,9 +575,9 @@ export default function MasterOwnerLeadDistributionPage() {
             <input
               type="number"
               min={0}
-              max={50}
+              max={500}
               value={customSlotCount}
-              onChange={(e) => setCustomSlotCount(Math.max(0, Math.min(50, Number(e.target.value) || 0)))}
+              onChange={(e) => setCustomSlotCount(Math.max(0, Math.min(500, Number(e.target.value) || 0)))}
               className="w-20 px-2.5 py-1.5 rounded-lg border border-slate-700 bg-slate-950 text-xs text-white font-mono"
             />
           </div>
@@ -607,7 +651,20 @@ export default function MasterOwnerLeadDistributionPage() {
                     }
                     className="flex-1 inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-amber-500 hover:text-slate-950 text-[11px] font-bold text-white cursor-pointer"
                   >
-                    <Download className="h-3 w-3" /> {a.label}.xlsx
+                    <Download className="h-3 w-3" /> XLSX
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void handleDownloadFile(
+                        activeDist.id,
+                        { type: "slot", slot: a.slot, format: "csv" },
+                        `${a.label}_${activeDist.id}.csv`
+                      )
+                    }
+                    className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-700 hover:bg-slate-800 text-[11px] font-semibold text-slate-200 cursor-pointer"
+                  >
+                    CSV
                   </button>
                   <button
                     type="button"

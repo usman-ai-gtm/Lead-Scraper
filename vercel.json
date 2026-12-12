@@ -5,6 +5,10 @@
     {
       "path": "/api/cold-campaigns/worker",
       "schedule": "0 0 * * *"
+    },
+    {
+      "path": "/api/admin/providers/health-monitor",
+      "schedule": "0 * * * *"
     }
   ]
 }

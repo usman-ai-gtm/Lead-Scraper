@@ -130,7 +130,10 @@ function SubscriptionPageInner() {
     qpPlanRaw === "STARTER" || qpPlanRaw === "PROFESSIONAL" || qpPlanRaw === "BUSINESS" || qpPlanRaw === "AGENCY"
       ? qpPlanRaw
       : "PROFESSIONAL";
-  const initialCurrency: "PKR" | "USD" = String(searchParams.get("currency") || "USD").toUpperCase() === "PKR" ? "PKR" : "USD";
+  const initialInterval: "monthly" | "yearly" =
+    String(searchParams.get("interval") || "monthly").toLowerCase() === "yearly" ? "yearly" : "monthly";
+  const initialCurrency: "PKR" | "USD" =
+    initialInterval === "yearly" ? "USD" : String(searchParams.get("currency") || "USD").toUpperCase() === "PKR" ? "PKR" : "USD";
 
   const [loading, setLoading] = useState(true);
   const [nowTick, setNowTick] = useState<number>(Date.now());
@@ -161,8 +164,13 @@ function SubscriptionPageInner() {
     planKey: initialPlanKey,
     planName: initialPlanKey.charAt(0) + initialPlanKey.slice(1).toLowerCase(),
     currency: initialCurrency,
-    amount: initialCurrency === "PKR" ? (initialPlanKey === "STARTER" ? 1499 : initialPlanKey === "BUSINESS" ? 8999 : initialPlanKey === "AGENCY" ? 19999 : 3999) : (initialPlanKey === "STARTER" ? 9 : initialPlanKey === "BUSINESS" ? 49 : initialPlanKey === "AGENCY" ? 99 : 19),
-    displayPrice: initialCurrency === "PKR" ? "PKR 3,999" : "$19",
+    billingInterval: initialInterval,
+    amount: initialInterval === "yearly"
+      ? (initialPlanKey === "STARTER" ? 80 : initialPlanKey === "BUSINESS" ? 440 : initialPlanKey === "AGENCY" ? 890 : 177)
+      : initialCurrency === "PKR"
+      ? (initialPlanKey === "STARTER" ? 1499 : initialPlanKey === "BUSINESS" ? 8999 : initialPlanKey === "AGENCY" ? 19999 : 3999)
+      : (initialPlanKey === "STARTER" ? 9 : initialPlanKey === "BUSINESS" ? 49 : initialPlanKey === "AGENCY" ? 99 : 19),
+    displayPrice: initialInterval === "yearly" ? "$177" : initialCurrency === "PKR" ? "PKR 3,999" : "$19",
     isStartingFrom: initialPlanKey === "AGENCY",
     quotas: {},
   });
@@ -339,6 +347,7 @@ function SubscriptionPageInner() {
       formData.append("file", proofFile);
       formData.append("username", displayUsername);
       formData.append("requested_plan", v3Selection.planKey);
+      formData.append("billing_interval", v3Selection.billingInterval);
       formData.append("currency", v3Selection.currency);
       formData.append("payment_method_id", String(activeMethod.id));
       formData.append("payment_method_name", activeMethod.name);
@@ -400,7 +409,7 @@ function SubscriptionPageInner() {
   const selectedCurrencyMeta = findCurrencyMeta(v3Selection.currency);
   const orderSelection = {
     plan: v3Selection.planKey,
-    planLabel: `${v3Selection.planName} (${v3Selection.displayPrice}/mo)`,
+    planLabel: `${v3Selection.planName} (${v3Selection.displayPrice}/${v3Selection.billingInterval === "yearly" ? "yr" : "mo"})`,
     currency: v3Selection.currency,
     priceUsd: v3Selection.currency === "USD" ? v3Selection.amount : 0,
     convertedAmount: v3Selection.amount,
@@ -416,7 +425,7 @@ function SubscriptionPageInner() {
   const activeFeaturesList = Object.entries(liveProfile?.features || {}).filter(([, val]) => Boolean(val));
 
   const formatPayableText = () =>
-    `${v3Selection.displayPrice} / month (${v3Selection.currency})`;
+    `${v3Selection.displayPrice} / ${v3Selection.billingInterval === "yearly" ? "year" : "month"} (${v3Selection.currency})`;
 
   const renderSelectedMethodDetails = (m: PaymentMethodItem) => {
     const bd = m.details_json || {};
@@ -893,6 +902,7 @@ function SubscriptionPageInner() {
         <V3PlanSelector
           initialPlan={initialPlanKey}
           initialCurrency={initialCurrency}
+          initialInterval={initialInterval}
           activePlanKey={planTypeUpper}
           onSelect={(sel) => setV3Selection(sel)}
           renderCta={() => (

@@ -504,6 +504,12 @@ async function processSingleItem(page, item, batchConfig) {
         personalized_subject: emailDraft.personalized_subject,
         personalized_body: emailDraft.personalized_body,
         personalization_confidence: emailDraft.personalization_confidence,
+        email_uniqueness_hash: emailDraft.email_uniqueness_hash,
+        subject_uniqueness_hash: emailDraft.subject_uniqueness_hash,
+        subject_similarity_score: emailDraft.subject_similarity_score,
+        body_similarity_score: emailDraft.body_similarity_score,
+        uniqueness_status: emailDraft.uniqueness_status,
+        generation_attempts: emailDraft.generation_attempts || 1,
       },
     };
   } catch (err) {

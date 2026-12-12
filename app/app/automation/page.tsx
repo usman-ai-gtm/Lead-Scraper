@@ -58,6 +58,8 @@ export default function AutomationControlCenterPage() {
   const [previewSummary, setPreviewSummary] = useState<any>(null);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [jobFilter, setJobFilter] = useState<string>("ALL");
+  const [autoRunning, setAutoRunning] = useState(false);
+  const [autoRunAbortRef] = useState<{ aborted: boolean }>({ aborted: false });
 
   // Edit Draft Modal State
   const [editingDraft, setEditingDraft] = useState<any>(null);
@@ -150,9 +152,13 @@ export default function AutomationControlCenterPage() {
         setNotice(`Validated ${json.valid_count} unique keyword(s), ${json.duplicates_removed} duplicate(s) removed.`);
       } else {
         setPreviewSummary(null);
-        setSelectedRunId(json.run?.id || null);
+        const newRunId = json.run?.id || null;
+        setSelectedRunId(newRunId);
         setNotice(`Created run ${json.run?.name}. ${json.local_chrome_notice || ""}`);
         await loadData();
+        if (executionMode === "CLOUD" && newRunId) {
+          void runCloudQueueLoop(newRunId);
+        }
       }
     } finally {
       setSubmitting(false);
@@ -162,6 +168,10 @@ export default function AutomationControlCenterPage() {
   const handleRunControl = async (runId: string, action: string) => {
     setError("");
     setNotice("");
+    if (action === "pause" || action === "cancel" || action === "stop") {
+      autoRunAbortRef.aborted = true;
+      setAutoRunning(false);
+    }
     const res = await fetch(`/api/automation/runs/${encodeURIComponent(runId)}`, {
       method: "POST",
       headers: authHeaders(),
@@ -174,6 +184,53 @@ export default function AutomationControlCenterPage() {
     }
     setNotice(`Run updated (${action}).`);
     await loadData();
+    if (action === "resume" || action === "start" || action === "retry_failed") {
+      const targetRun = json.run || (data.runs || []).find((r: any) => r.id === runId);
+      if (targetRun?.execution_mode !== "LOCAL_CHROME") {
+        void runCloudQueueLoop(runId);
+      }
+    }
+  };
+
+  const runCloudQueueLoop = async (targetRunId?: string | null) => {
+    const runToStep = targetRunId || selectedRunId;
+    if (autoRunning) return;
+    autoRunAbortRef.aborted = false;
+    setAutoRunning(true);
+    setError("");
+    let ticks = 0;
+    let totalDone = 0;
+    let totalFail = 0;
+    try {
+      while (!autoRunAbortRef.aborted && ticks < 25) {
+        ticks++;
+        const res = await fetch("/api/automation/worker/tick", {
+          method: "POST",
+          headers: authHeaders(),
+          body: JSON.stringify({ max_jobs: 3, run_id: runToStep || undefined }),
+        });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          setError(json?.detail || "Cloud batch runner failed.");
+          break;
+        }
+        const claimed = Number(json.claimed_count || 0);
+        totalDone += Number(json.completed_count || 0);
+        totalFail += Number(json.failed_count || 0);
+        await loadData();
+        if (claimed === 0) break;
+        const failedMsgs = (json.jobs || []).filter((j: any) => j.status === "FAILED" && j.error).map((j: any) => j.error);
+        if (failedMsgs.length > 0 && totalDone === 0) {
+          setError(`Job reported error: ${failedMsgs[0]}`);
+        }
+        await new Promise((r) => setTimeout(r, 600));
+      }
+      setNotice(
+        `Cloud queue runner finished (${totalDone} completed, ${totalFail} failed${autoRunAbortRef.aborted ? ", stopped by user" : ""}).`
+      );
+    } finally {
+      setAutoRunning(false);
+    }
   };
 
   const handleWorkerTick = async () => {
@@ -191,7 +248,8 @@ export default function AutomationControlCenterPage() {
         setError(json?.detail || "Batch execution tick failed.");
         return;
       }
-      setNotice(`Processed ${json.claimed_count || 0} job(s): ${json.completed_count || 0} completed, ${json.retrying_count || 0} retrying, ${json.failed_count || 0} failed.`);
+      const firstErr = (json.jobs || []).find((j: any) => j.error)?.error;
+      setNotice(`Processed ${json.claimed_count || 0} job(s): ${json.completed_count || 0} completed, ${json.retrying_count || 0} retrying, ${json.failed_count || 0} failed.${firstErr ? ` Error: ${firstErr}` : ""}`);
       await loadData();
     } finally {
       setSubmitting(false);
@@ -299,21 +357,42 @@ export default function AutomationControlCenterPage() {
             Upload keywords once, run durable background jobs with checkpoint recovery, strictly verify emails, and approve outbound copy before sending.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {autoRunning ? (
+            <button
+              type="button"
+              onClick={() => {
+                autoRunAbortRef.aborted = true;
+                setAutoRunning(false);
+              }}
+              className="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+            >
+              <Pause className="h-3.5 w-3.5" /> Stop Auto-Runner
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void runCloudQueueLoop(selectedRunId)}
+              disabled={submitting}
+              className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              <Play className="h-3.5 w-3.5" /> Run Full Cloud Queue
+            </button>
+          )}
           <button
             type="button"
             onClick={() => void handleWorkerTick()}
-            disabled={submitting}
+            disabled={submitting || autoRunning}
             className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
           >
-            <Play className="h-3.5 w-3.5" /> Process Next Cloud Batch
+            <Play className="h-3.5 w-3.5" /> Step 1 Batch
           </button>
           <button
             type="button"
             onClick={() => void loadData()}
             className="px-3 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] border border-white/10 text-xs font-semibold text-slate-200 flex items-center gap-1.5 cursor-pointer"
           >
-            <RefreshCw className="h-3.5 w-3.5" /> Refresh
+            <RefreshCw className={`h-3.5 w-3.5 ${autoRunning ? "animate-spin text-blue-400" : ""}`} /> Refresh
           </button>
         </div>
       </div>
@@ -334,7 +413,12 @@ export default function AutomationControlCenterPage() {
       {/* Honest Runtime Boundary Banner */}
       <div className="rounded-2xl border border-blue-500/20 bg-blue-500/[0.06] p-4 text-xs text-slate-300 grid grid-cols-1 md:grid-cols-2 gap-3">
         <div>
-          <span className="font-bold text-blue-300">Cloud Pipeline Worker:</span> Keyword discovery, website contact extraction, DNS/MX checks, 3-layer email drafting &amp; CRM syncing continue in Neon + configured cloud workers without your browser staying open.
+          <span className="font-bold text-blue-300">Cloud Queue Execution:</span>{" "}
+          {(data.workers || []).some((w: any) => w.worker_kind === "CLOUD_WORKER" && w.last_heartbeat_at && Date.now() - new Date(w.last_heartbeat_at).getTime() < 120000)
+            ? "Dedicated background worker is ONLINE and claiming queued runs continuously."
+            : autoRunning
+            ? "Browser Live Auto-Runner is actively stepping your queued jobs until completion or pause."
+            : "No always-on external cloud daemon is connected right now — click Queue Automation Run or Run Full Cloud Queue to process batches automatically while this session runs."}
         </div>
         <div>
           <span className="font-bold text-amber-300">Local Chrome Agent Boundary:</span> Interactive Google Maps browser capture runs ONLY when your Windows PC, Chrome, and local agent are powered on and connected.

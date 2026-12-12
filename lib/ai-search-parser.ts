@@ -10,6 +10,7 @@ import {
   classifyUseCaseIntent,
   resolveGeoSpec,
 } from "@/lib/b2b-verticals";
+import { resolveProviderKey } from "@/lib/provider-credentials";
 
 export interface SearchIntentResult {
   raw_query: string;
@@ -32,10 +33,8 @@ export interface SearchIntentResult {
   used_business_profile?: boolean;
 }
 
-function getGeminiApiKey(): string | null {
-  const key = process.env.GEMINI_API_KEY || "";
-  if (!key || key.startsWith("your_") || key.length < 10) return null;
-  return key.trim();
+async function getGeminiApiKey(): Promise<string | null> {
+  return resolveProviderKey("gemini", "GEMINI_API_KEY");
 }
 
 const INLINE_LOCATION_PATTERNS: Array<{ pattern: RegExp; city: string; country: string }> = [
@@ -284,7 +283,7 @@ export async function interpretSearchIntent(
   explicitFocus?: string
 ): Promise<SearchIntentResult> {
   const fallback = heuristicSearchIntent(query, explicitCountry, explicitCity, businessProfile, explicitFocus);
-  const apiKey = getGeminiApiKey();
+  const apiKey = await getGeminiApiKey();
 
   // Short clear queries work fastest and most deterministically via vertical classifier
   const wordCount = (query || "").trim().split(/\s+/).filter(Boolean).length;
@@ -345,7 +344,7 @@ Respond strictly with valid JSON:
     const timeout = setTimeout(() => controller.abort(), 3800);
 
     const res = await fetch(
-      "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent",
       {
         method: "POST",
         headers: {

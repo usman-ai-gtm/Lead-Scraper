@@ -23,6 +23,12 @@ export interface PersonalizedEmailResult {
   personalized_subject: string;
   personalized_body: string;
   personalization_confidence: "High" | "Medium" | "Low";
+  email_uniqueness_hash: string;
+  subject_uniqueness_hash: string;
+  subject_similarity_score: number;
+  body_similarity_score: number;
+  uniqueness_status: "UNIQUE_VERIFIED" | "UNIQUE_WITH_VARIANT" | "NEEDS_REGENERATION";
+  generation_attempts: number;
 }
 
 export function analyzeGoogleMapsReviewsHonest(
@@ -36,6 +42,15 @@ export function analyzeGoogleMapsReviewsHonest(
   }
 ): ReviewAnalysisResult;
 
-export function generatePersonalizedColdEmail(ctx: Record<string, any>): PersonalizedEmailResult;
+export function generatePersonalizedColdEmail(
+  ctx: Record<string, any>,
+  existingSamples?: Array<{ subject?: string; body?: string; email_uniqueness_hash?: string }>
+): PersonalizedEmailResult;
+export function computeEmailUniquenessMetadata(
+  subject: string,
+  body: string,
+  existingSamples?: Array<{ subject?: string; body?: string; email_uniqueness_hash?: string }>
+): Omit<PersonalizedEmailResult, "personalized_subject" | "personalized_body" | "personalization_confidence" | "generation_attempts">;
+export function computeTrigramJaccardSimilarity(a: string, b: string): number;
 export function sanitizeSnippet(raw: unknown): string;
 export function parseNumericRating(rawRating: unknown): number | null;

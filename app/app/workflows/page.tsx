@@ -56,15 +56,13 @@ export default function WorkflowsStudioPage() {
   const [zoom, setZoom] = useState<number>(1);
 
   // Run & feedback state
+  const [inputMode, setInputMode] = useState<"keywords" | "json">("keywords");
+  const [keywordsBatchText, setKeywordsBatchText] = useState("dental clinics in austin tx");
   const [testInputText, setTestInputText] = useState(
     JSON.stringify(
       {
-        business_name: "BluePeak Dental",
-        email: "contact@bluepeak.example",
-        website: "https://example.com",
-        country: "United States",
-        rating: 3.5,
-        reviews_text: "Patients reported long wait times and broken booking portal.",
+        keywords: ["dental clinics in austin tx"],
+        country_code: "us",
       },
       null,
       2
@@ -238,12 +236,25 @@ export default function WorkflowsStudioPage() {
         return;
       }
       let parsedInput: any = {};
-      try {
-        parsedInput = JSON.parse(testInputText || "{}");
-      } catch {
-        setStatusMsg({ type: "err", text: "Test JSON input is invalid JSON syntax." });
-        setRunning(false);
-        return;
+      if (inputMode === "keywords") {
+        const kws = keywordsBatchText
+          .split(/\r?\n/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        if (kws.length === 0) {
+          setStatusMsg({ type: "err", text: "Enter at least one keyword (or switch to Raw JSON mode) before running." });
+          setRunning(false);
+          return;
+        }
+        parsedInput = { keywords: kws, country_code: "us" };
+      } else {
+        try {
+          parsedInput = JSON.parse(testInputText || "{}");
+        } catch {
+          setStatusMsg({ type: "err", text: "Test JSON input is invalid JSON syntax." });
+          setRunning(false);
+          return;
+        }
       }
       const res = await fetch(`/api/workflows/${wfId}/execute`, {
         method: "POST",
@@ -287,12 +298,16 @@ export default function WorkflowsStudioPage() {
     try {
       const txt = await file.text();
       const parsed = JSON.parse(txt);
+      if (!Array.isArray(parsed.nodes) || !Array.isArray(parsed.edges)) {
+        setStatusMsg({ type: "err", text: "Invalid workflow JSON: missing required nodes or edges arrays." });
+        return;
+      }
       setActiveId(null);
-      setWfName(parsed.name || "Imported Workflow");
-      setWfDesc(parsed.description || "");
-      setNodes(Array.isArray(parsed.nodes) ? parsed.nodes : []);
-      setEdges(Array.isArray(parsed.edges) ? parsed.edges : []);
-      setStatusMsg({ type: "ok", text: "JSON workflow loaded into editor. Click Save to validate entitlements & persist." });
+      setWfName(String(parsed.name || "Imported Workflow"));
+      setWfDesc(String(parsed.description || ""));
+      setNodes(parsed.nodes);
+      setEdges(parsed.edges);
+      setStatusMsg({ type: "ok", text: `Imported ${parsed.nodes.length} nodes & ${parsed.edges.length} edges. Click Save to validate entitlements & persist.` });
     } catch {
       setStatusMsg({ type: "err", text: "Invalid JSON workflow file." });
     }
@@ -785,14 +800,64 @@ export default function WorkflowsStudioPage() {
             )}
           </div>
 
-          <div className="rounded-2xl border border-white/10 bg-[#0d121f] p-4 space-y-2">
-            <div className="text-[11px] font-bold uppercase text-slate-400">Test Run Input Payload (JSON)</div>
-            <textarea
-              rows={5}
-              value={testInputText}
-              onChange={(e) => setTestInputText(e.target.value)}
-              className="w-full rounded-lg border border-white/10 bg-black/50 px-2.5 py-1.5 text-[11px] font-mono text-slate-200"
-            />
+          <div className="rounded-2xl border border-white/10 bg-[#0d121f] p-4 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-[11px] font-bold uppercase text-slate-400">Run Input Payload</div>
+              <div className="flex rounded-lg border border-white/10 bg-black/40 p-0.5 text-[10px]">
+                <button
+                  type="button"
+                  onClick={() => setInputMode("keywords")}
+                  className={`px-2 py-0.5 rounded font-semibold cursor-pointer ${inputMode === "keywords" ? "bg-blue-600 text-white" : "text-slate-400"}`}
+                >
+                  Keywords / CSV
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setInputMode("json")}
+                  className={`px-2 py-0.5 rounded font-semibold cursor-pointer ${inputMode === "json" ? "bg-blue-600 text-white" : "text-slate-400"}`}
+                >
+                  Raw JSON
+                </button>
+              </div>
+            </div>
+            {inputMode === "keywords" ? (
+              <div className="space-y-2">
+                <textarea
+                  rows={4}
+                  value={keywordsBatchText}
+                  onChange={(e) => setKeywordsBatchText(e.target.value)}
+                  placeholder={"Enter search keywords (one per line):\ndental clinics in austin tx\nmarketing agencies in chicago"}
+                  className="w-full rounded-lg border border-white/10 bg-black/50 px-2.5 py-1.5 text-[11px] font-mono text-slate-200"
+                />
+                <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] text-[10px] text-slate-300 cursor-pointer">
+                  <Upload className="h-3 w-3 text-blue-400" />
+                  <span>Load CSV / TXT Keywords</span>
+                  <input
+                    type="file"
+                    accept=".csv,.txt"
+                    className="hidden"
+                    onChange={async (e) => {
+                      const f = e.target.files?.[0];
+                      if (!f) return;
+                      const txt = await f.text();
+                      const lines = txt
+                        .split(/\r?\n/)
+                        .map((l) => l.split(",")[0].replace(/^"|"$/g, "").trim())
+                        .filter((l) => l && l.toLowerCase() !== "keyword");
+                      setKeywordsBatchText(lines.join("\n"));
+                      setStatusMsg({ type: "ok", text: `Loaded ${lines.length} keyword(s) from ${f.name}` });
+                    }}
+                  />
+                </label>
+              </div>
+            ) : (
+              <textarea
+                rows={5}
+                value={testInputText}
+                onChange={(e) => setTestInputText(e.target.value)}
+                className="w-full rounded-lg border border-white/10 bg-black/50 px-2.5 py-1.5 text-[11px] font-mono text-slate-200"
+              />
+            )}
           </div>
 
           {webhookToken && (
@@ -856,6 +921,18 @@ export default function WorkflowsStudioPage() {
                       <span className={st.status === "SUCCESS" ? "text-emerald-400" : "text-rose-400"}>{st.status}</span>
                     </div>
                     <div className="text-[10px] text-slate-500">{st.node_type} • {st.duration_ms}ms</div>
+                    {st.output?.counts && (
+                      <div className="flex flex-wrap gap-1 text-[9px] font-mono">
+                        <span className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">proc:{st.output.counts.processed ?? 0}</span>
+                        <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">new:{st.output.counts.created ?? 0}</span>
+                        <span className="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300">saved:{st.output.counts.saved ?? 0}</span>
+                        <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300">skip:{st.output.counts.skipped ?? 0}</span>
+                        {(st.output.counts.failed ?? 0) > 0 && (
+                          <span className="px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300">fail:{st.output.counts.failed}</span>
+                        )}
+                      </div>
+                    )}
+                    {st.error && <div className="text-[10px] text-rose-300">{st.error}</div>}
                     <pre className="text-[10px] text-slate-300 bg-black/60 p-1.5 rounded max-h-24 overflow-auto">
                       {JSON.stringify(st.output, null, 2)}
                     </pre>

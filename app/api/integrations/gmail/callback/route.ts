@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { saveNeonGmailAccount, getNeonSql, isNeonConfigured, logAccountAudit } from "@/lib/neon-db";
-import { createJwtToken, verifyOAuthState, verifyClientActiveSubscription } from "@/lib/serverless-auth";
+import { createJwtToken, verifyOAuthState, verifyClientActiveSubscription, isAuthorizedOwner } from "@/lib/serverless-auth";
 import { classifyGoogleOAuthError } from "@/lib/google-oauth-diagnostics";
 import { resolveWorkspaceGmailOAuthCredentials } from "@/lib/platform-settings-db";
 
@@ -389,6 +389,27 @@ export async function GET(request: Request) {
         return NextResponse.redirect(
           `${appBase}/app/accounts?status=error&error_code=subscription_inactive&message=${encodeURIComponent(subGate.message || "Active subscription required to connect Gmail.")}`
         );
+      }
+    }
+
+    // Enforce max 1 active Gmail account on non-owner client workspaces (deactivates previous mailbox on reconnect/replace)
+    let isClientAccount = true;
+    if (sqlCheck) {
+      const ownerRowsCheck = await sqlCheck
+        .query("SELECT id, email, role, account_type FROM users WHERE id = $1 LIMIT 1", [userId])
+        .catch(() => []);
+      if (ownerRowsCheck?.[0] && isAuthorizedOwner(ownerRowsCheck[0])) {
+        isClientAccount = false;
+      }
+      if (isClientAccount) {
+        await sqlCheck
+          .query(
+            `UPDATE email_accounts
+             SET is_active = 0, health_status = 'REPLACED', updated_at = NOW()
+             WHERE workspace_id = $1 AND LOWER(sender_email) <> LOWER($2) AND is_active = 1`,
+            [authoritativeWsId, profileEmail]
+          )
+          .catch(() => {});
       }
     }
 

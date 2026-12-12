@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
-import { getCurrentUserFromRequest, verifyClientActiveSubscription, signOAuthState } from "@/lib/serverless-auth";
+import { getCurrentUserFromRequest, verifyClientActiveSubscription, signOAuthState, isAuthorizedOwner } from "@/lib/serverless-auth";
 import { resolveWorkspaceGmailOAuthCredentials } from "@/lib/platform-settings-db";
+import { getNeonSql, isNeonConfigured } from "@/lib/neon-db";
 
 function getExactRedirectUri(request: Request): string {
   if (process.env.GOOGLE_GMAIL_REDIRECT_URI) {
@@ -26,6 +27,30 @@ export async function GET(request: Request) {
   const userId = Number(subCheck.userRecord?.id || currentUser.id) || 1;
 
   const reqUrl = new URL(request.url);
+  const allowReplace = reqUrl.searchParams.get("replace") === "1";
+
+  // Enforce max 1 connected Gmail account on normal customer workspaces unless replacing explicitly
+  if (!isAuthorizedOwner(subCheck.userRecord || currentUser) && !allowReplace && isNeonConfigured()) {
+    const sql = getNeonSql();
+    if (sql) {
+      const activeRows = await sql
+        .query(
+          "SELECT COUNT(*)::int AS cnt, MIN(sender_email) AS email FROM email_accounts WHERE workspace_id = $1 AND is_active = 1 AND health_status = 'CONNECTED'",
+          [workspaceId]
+        )
+        .catch(() => [{ cnt: 0 }]);
+      if (Number(activeRows?.[0]?.cnt || 0) >= 1) {
+        return NextResponse.json(
+          {
+            error: `Client workspaces support 1 connected Gmail account (${(activeRows[0] as any).email || "already connected"}). Disconnect it first before connecting a different Gmail address.`,
+            single_gmail_limit: true,
+          },
+          { status: 409 }
+        );
+      }
+    }
+  }
+
   const preferParam = reqUrl.searchParams.get("oauth_source");
   const forceSource = preferParam === "shared" ? "shared" : preferParam === "customer" ? "customer" : undefined;
   const creds = await resolveWorkspaceGmailOAuthCredentials(workspaceId, forceSource);

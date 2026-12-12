@@ -168,7 +168,7 @@ function EmailAccountsContent() {
     }
   }, [searchParams]);
 
-  const handleConnectGmail = async (sourceOverride?: "shared" | "customer") => {
+  const handleConnectGmail = async (sourceOverride?: "shared" | "customer", replaceCurrent?: boolean) => {
     const isPreview = (user as any)?.account_type === "FREE_PREVIEW" || user?.status === "PREVIEW_ONLY";
     if (isPreview) {
       setToastType("error");
@@ -182,7 +182,10 @@ function EmailAccountsContent() {
     }
     setConnecting(true);
     try {
-      const qs = sourceOverride ? `?oauth_source=${sourceOverride}` : "";
+      const qsParams = new URLSearchParams();
+      if (sourceOverride) qsParams.set("oauth_source", sourceOverride);
+      if (replaceCurrent) qsParams.set("replace", "1");
+      const qs = qsParams.toString() ? `?${qsParams.toString()}` : "";
       const res = await fetch(`/api/integrations/gmail/url${qs}`, {
         headers: getAuthHeaders(),
       });
@@ -499,14 +502,26 @@ function EmailAccountsContent() {
                   <Send className="h-3.5 w-3.5" />
                   <span>Send Test Email</span>
                 </button>
-                <button
-                  onClick={() => handleConnectGmail()}
-                  disabled={connecting}
-                  className="px-3 py-2 text-xs font-semibold text-slate-200 bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 rounded-xl transition-all flex items-center gap-1.5"
-                >
-                  <Mail className="h-3.5 w-3.5 text-blue-400" />
-                  <span>+ Connect Another Gmail</span>
-                </button>
+                {(user?.role === "SUPER_ADMIN" || (user as any)?.account_type === "MASTER_OWNER") ? (
+                  <button
+                    onClick={() => handleConnectGmail()}
+                    disabled={connecting}
+                    className="px-3 py-2 text-xs font-semibold text-slate-200 bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 rounded-xl transition-all flex items-center gap-1.5"
+                  >
+                    <Mail className="h-3.5 w-3.5 text-blue-400" />
+                    <span>+ Connect Another Gmail</span>
+                  </button>
+                ) : (
+                  <button
+                    onClick={() => handleConnectGmail(undefined, true)}
+                    disabled={connecting}
+                    className="px-3 py-2 text-xs font-semibold text-slate-200 bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 rounded-xl transition-all flex items-center gap-1.5"
+                    title="Client workspaces support 1 active Gmail account at a time"
+                  >
+                    <Mail className="h-3.5 w-3.5 text-blue-400" />
+                    <span>Switch / Replace Gmail (1 Max)</span>
+                  </button>
+                )}
                 <button
                   onClick={() => handleDisconnect()}
                   disabled={disconnecting}

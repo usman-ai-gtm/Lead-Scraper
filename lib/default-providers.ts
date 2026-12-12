@@ -76,7 +76,7 @@ export const USMAN_DEFAULT_29_PROVIDERS: DefaultProvider[] = [
     providerKey: "gemini",
     name: "Gemini AI Studio",
     category: "AI Model / LLM",
-    model: "gemini-3.5-flash-lite",
+    model: "gemini-2.5-flash-lite",
     envVar: "GEMINI_API_KEY",
     description: "Primary NLP search query parser and email personalizer",
     defaultPriority: 1,

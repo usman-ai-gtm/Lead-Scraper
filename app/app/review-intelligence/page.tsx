@@ -76,8 +76,13 @@ export default function ReviewIntelligencePage() {
 
       {result && (
         <div className="rounded-2xl border border-white/10 bg-[#0d121f] p-5 space-y-4 text-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-base font-bold text-white">{result.business_name}</span>
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <span className="text-base font-bold text-white">{result.business_name}</span>
+              <span className="ml-2 text-[10px] px-2 py-0.5 rounded bg-blue-500/15 text-blue-300 border border-blue-500/20">
+                Source: Supplied Review / Evidence Input
+              </span>
+            </div>
             <span className="px-2.5 py-1 rounded-full bg-rose-500/20 text-rose-300 font-bold">{result.severity}</span>
           </div>
           <div className="space-y-2">

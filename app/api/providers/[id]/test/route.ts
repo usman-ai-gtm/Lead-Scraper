@@ -86,6 +86,7 @@ export async function POST(req: Request, { params }: { params: { id: string } })
   let status = "CONNECTED";
   let detailMsg = "";
   let remainingQuota = "";
+  let discoveredModels: string[] = [];
 
   try {
     switch (pKey) {
@@ -165,7 +166,24 @@ export async function POST(req: Request, { params }: { params: { id: string } })
         const res = await fetch(
           `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(secretKey)}`
         );
-        status = res.ok ? "CONNECTED" : `HTTP_${res.status}`;
+        if (res.ok) {
+          status = "CONNECTED";
+          const d = await res.json().catch(() => null);
+          const allModels = Array.isArray(d?.models) ? d.models : [];
+          discoveredModels = allModels
+            .filter(
+              (m: any) =>
+                Array.isArray(m?.supportedGenerationMethods) &&
+                m.supportedGenerationMethods.includes("generateContent")
+            )
+            .map((m: any) => String(m.name || "").replace(/^models\//, ""))
+            .filter(Boolean)
+            .slice(0, 20);
+        } else {
+          status = `HTTP_${res.status}`;
+          const errD = await res.json().catch(() => null);
+          detailMsg = String(errD?.error?.message || `HTTP ${res.status}`);
+        }
         break;
       }
 
@@ -317,6 +335,7 @@ export async function POST(req: Request, { params }: { params: { id: string } })
     status,
     latency_ms: latency,
     remaining_quota: remainingQuota || undefined,
+    ...(discoveredModels.length > 0 ? { models: discoveredModels } : {}),
     message: `${pName} health check: ${status}${detailMsg ? ` (${detailMsg})` : ""}`,
   });
 }

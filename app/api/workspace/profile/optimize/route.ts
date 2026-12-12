@@ -1,14 +1,11 @@
 import { NextResponse } from "next/server";
 import { getCurrentUserFromRequest, verifyClientActiveSubscription } from "@/lib/serverless-auth";
+import { resolveProviderKey } from "@/lib/provider-credentials";
 
 export const dynamic = "force-dynamic";
 
-function getGeminiApiKey(): string | null {
-  const key = process.env.GEMINI_API_KEY || "";
-  if (!key || key.startsWith("your_") || key.length < 10) {
-    return null;
-  }
-  return key.trim();
+async function getGeminiApiKey(): Promise<string | null> {
+  return resolveProviderKey("gemini", "GEMINI_API_KEY");
 }
 
 export async function POST(req: Request) {
@@ -33,7 +30,7 @@ export async function POST(req: Request) {
       additional_instructions,
     } = body;
 
-    const apiKey = getGeminiApiKey();
+    const apiKey = await getGeminiApiKey();
 
     if (!apiKey) {
       // Smart Rule-based Fallback when Gemini API key is not configured
@@ -77,7 +74,7 @@ Provide your response in JSON format with exactly these four string keys:
 }
 Output strictly valid JSON only. Do not invent fake claims, fake awards, or hallucinated facts.`;
 
-    const models = ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-flash-latest"];
+    const models = ["gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-flash-latest"];
     let resultJson: any = null;
     let modelUsed = "";
 

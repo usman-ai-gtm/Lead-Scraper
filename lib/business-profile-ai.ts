@@ -8,6 +8,8 @@
  * Never exposes internal model IDs or secrets to clients.
  */
 
+import { resolveProviderKey } from "@/lib/provider-credentials";
+
 export const BUSINESS_PROFILE_CHATGPT_INSTRUCTION = `You are helping me complete my business profile for a professional B2B business lead-generation platform.
 
 I may describe my business in Urdu, Hindi, Punjabi, Arabic, German, English, Chinese, or another language.
@@ -157,10 +159,8 @@ export interface ExtractedBusinessProfile {
   warning?: string;
 }
 
-function getAiKey(): string | null {
-  const k = (process.env.GEMINI_API_KEY || "").trim();
-  if (!k || k.startsWith("your_") || k.length < 10) return null;
-  return k;
+async function getAiKey(): Promise<string | null> {
+  return resolveProviderKey("gemini", "GEMINI_API_KEY");
 }
 
 export function isRtlLanguage(langOrText: string): boolean {
@@ -398,7 +398,7 @@ export async function understandBusinessInput(params: {
 }): Promise<ExtractedBusinessProfile> {
   const cleanText = String(params.text || "").trim();
   const hasAudio = Boolean(params.audioBase64 && params.audioBase64.length > 100);
-  const apiKey = getAiKey();
+  const apiKey = await getAiKey();
 
   if (!cleanText && !hasAudio) {
     return {
@@ -472,7 +472,7 @@ Respond strictly in valid JSON with this exact schema:
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 14000);
     const res = await fetch(
-      "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent",
       {
         method: "POST",
         signal: controller.signal,

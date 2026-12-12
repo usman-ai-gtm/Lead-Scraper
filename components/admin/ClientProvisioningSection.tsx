@@ -241,6 +241,71 @@ export function ClientProvisioningSection() {
     preserveFeatures: false,
   });
 
+  // Official Monthly / Yearly Plan Assignment Modal State
+  const [assignPlanTarget, setAssignPlanTarget] = useState<ClientAccount | null>(null);
+  const [assignPlanForm, setAssignPlanForm] = useState({
+    planKey: "STARTER" as "STARTER" | "PROFESSIONAL" | "BUSINESS" | "AGENCY",
+    billingInterval: "monthly" as "monthly" | "yearly",
+    currency: "USD" as "USD" | "PKR",
+    customAmount: "",
+    notes: "",
+  });
+
+  const openAssignPlanModal = (c: ClientAccount) => {
+    const curPlan = String(c.raw_plan || c.plan_type || c.plan || "STARTER").toUpperCase();
+    const mappedKey = (["STARTER", "PROFESSIONAL", "BUSINESS", "AGENCY"].includes(curPlan) ? curPlan : "STARTER") as
+      | "STARTER"
+      | "PROFESSIONAL"
+      | "BUSINESS"
+      | "AGENCY";
+    setAssignPlanTarget(c);
+    setAssignPlanForm({
+      planKey: mappedKey,
+      billingInterval: "monthly",
+      currency: "USD",
+      customAmount: "",
+      notes: "",
+    });
+  };
+
+  const handleConfirmAssignOfficialPlan = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!assignPlanTarget) return;
+    const cid = assignPlanTarget.id;
+    setActionLoadingId(cid);
+    setError(null);
+    try {
+      const res = await api.post<{ status: string; client?: any; message?: string; detail?: string }>(
+        `/admin/clients/${cid}/subscription`,
+        {
+          action: "ASSIGN_OFFICIAL_PLAN",
+          plan_key: assignPlanForm.planKey,
+          billing_interval: assignPlanForm.billingInterval,
+          billing_currency: assignPlanForm.billingInterval === "yearly" ? "USD" : assignPlanForm.currency,
+          ...(assignPlanForm.customAmount.trim() !== "" ? { custom_amount: Number(assignPlanForm.customAmount) } : {}),
+          ...(assignPlanForm.notes.trim() ? { notes: assignPlanForm.notes.trim() } : {}),
+        }
+      );
+      if (!res || res.status !== "success") {
+        throw new Error(res?.detail || res?.message || "Failed to assign official plan.");
+      }
+      const verified = await verifyClientMutationInDb(
+        cid,
+        (fresh) => String(fresh.plan_type || fresh.plan || "").toUpperCase() === assignPlanForm.planKey
+      );
+      setAssignPlanTarget(null);
+      await fetchClients();
+      setSuccessMsg(
+        `Verified in DB: Client #${cid} assigned ${verified.plan_label || verified.plan} (${assignPlanForm.billingInterval}).`
+      );
+      setTimeout(() => setSuccessMsg(null), 5000);
+    } catch (err: any) {
+      setError(err?.message || "Failed to assign official plan");
+    } finally {
+      setActionLoadingId(null);
+    }
+  };
+
   // Re-verify persisted DB state before ever displaying Owner Success notice (Part C #10)
   const verifyClientMutationInDb = async (
     clientId: number,
@@ -406,9 +471,9 @@ export function ClientProvisioningSection() {
   const activePaid = clients.filter((c) => c.status === "ACTIVE").length;
   const lockedPaid = clients.filter((c) => c.status === "LOCKED" || c.status === "SUSPENDED").length;
   const expiredPaid = clients.filter((c) => c.status === "EXPIRED").length;
-  const lifetimePaid = clients.filter((c) => String(c.raw_plan || c.plan_type || "").toUpperCase() === "LIFETIME").length;
-  const annualPaid = clients.filter((c) => String(c.raw_plan || c.plan_type || "").toUpperCase() === "ANNUAL").length;
-  const basicPaid = clients.filter((c) => String(c.raw_plan || c.plan_type || "").toUpperCase() === "BASIC").length;
+  const starterPaid = clients.filter((c) => ["STARTER", "BASIC", "LEGACY_BASIC"].includes(String(c.raw_plan || c.plan_type || c.plan || "").toUpperCase())).length;
+  const proPaid = clients.filter((c) => String(c.raw_plan || c.plan_type || c.plan || "").toUpperCase() === "PROFESSIONAL").length;
+  const scalePaid = clients.filter((c) => ["BUSINESS", "AGENCY"].includes(String(c.raw_plan || c.plan_type || c.plan || "").toUpperCase())).length;
   const customPaid = clients.filter((c) => String(c.raw_plan || c.plan_type || "").toUpperCase() === "CUSTOM").length;
   const totalPreview = previewClients.length;
 
@@ -582,7 +647,7 @@ export function ClientProvisioningSection() {
     const fallbackUnit: DurationUnit = isExtend
       ? "hours"
       : ((c.custom_duration_unit as DurationUnit) || "days") === "lifetime"
-      ? "lifetime"
+      ? "months"
       : ((c.custom_duration_unit as DurationUnit) || "days");
     setEditingCustomClient(c);
     setEditCustomForm({
@@ -1124,7 +1189,6 @@ export function ClientProvisioningSection() {
                         { label: "30 Days", v: 30, u: "days" as DurationUnit },
                         { label: "1 Month", v: 1, u: "months" as DurationUnit },
                         { label: "1 Year", v: 1, u: "years" as DurationUnit },
-                        { label: "Lifetime", v: 1, u: "lifetime" as DurationUnit },
                       ].map((p) => {
                         const active =
                           createForm.durationUnit === p.u &&
@@ -1182,7 +1246,6 @@ export function ClientProvisioningSection() {
                         <option value="weeks">Weeks</option>
                         <option value="months">Months (30d)</option>
                         <option value="years">Years (365d)</option>
-                        <option value="lifetime">Lifetime (No Expiry)</option>
                       </select>
                     </div>
                     <div className="text-[10px] font-mono text-slate-400">
@@ -1382,15 +1445,15 @@ export function ClientProvisioningSection() {
           <div className="text-lg font-extrabold text-emerald-400 font-mono">{activePaid}</div>
           <div className="text-[9px] text-emerald-500/80">Active access</div>
         </div>
-        <div className="p-3 rounded-xl bg-blue-500/10 border border-blue-500/20">
-          <div className="text-[10px] uppercase font-semibold text-blue-400">Basic ($25)</div>
-          <div className="text-lg font-extrabold text-blue-400 font-mono">{basicPaid}</div>
-          <div className="text-[9px] text-blue-500/80">30-day term</div>
+        <div className="p-3 rounded-xl bg-sky-500/10 border border-sky-500/20">
+          <div className="text-[10px] uppercase font-semibold text-sky-400">Starter</div>
+          <div className="text-lg font-extrabold text-sky-400 font-mono">{starterPaid}</div>
+          <div className="text-[9px] text-sky-500/80">$9/mo · $80/yr</div>
         </div>
         <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/20">
-          <div className="text-[10px] uppercase font-semibold text-amber-300">Annual ($100/Yr)</div>
-          <div className="text-lg font-extrabold text-amber-300 font-mono">{annualPaid}</div>
-          <div className="text-[9px] text-amber-400/80">1-Year Pro + Maps ({lifetimePaid} legacy)</div>
+          <div className="text-[10px] uppercase font-semibold text-amber-300">Pro / Business / Agency</div>
+          <div className="text-lg font-extrabold text-amber-300 font-mono">{proPaid + scalePaid}</div>
+          <div className="text-[9px] text-amber-400/80">$19–$99+/mo tiers</div>
         </div>
         <div className="p-3 rounded-xl bg-purple-500/10 border border-purple-500/20">
           <div className="text-[10px] uppercase font-semibold text-purple-300">Custom Plans</div>
@@ -1595,11 +1658,13 @@ export function ClientProvisioningSection() {
                             >
                               {isCustom
                                 ? c.plan_label || "Custom Plan"
-                                : String(c.raw_plan || c.plan_type || "").toUpperCase() === "ANNUAL"
-                                ? "Annual ($100/Yr)"
-                                : isLifetime
-                                ? "Lifetime (Legacy)"
-                                : "Basic ($25/30d)"}
+                                : String(c.raw_plan || c.plan_type || c.plan || "").toUpperCase() === "AGENCY"
+                                ? c.plan_label || "Agency ($99+/mo)"
+                                : String(c.raw_plan || c.plan_type || c.plan || "").toUpperCase() === "BUSINESS"
+                                ? c.plan_label || "Business ($49/mo)"
+                                : String(c.raw_plan || c.plan_type || c.plan || "").toUpperCase() === "PROFESSIONAL"
+                                ? c.plan_label || "Professional ($19/mo)"
+                                : c.plan_label || "Starter ($9/mo)"}
                             </span>
                             <div className="flex items-center gap-1 flex-wrap text-[9px] font-mono">
                               <span
@@ -1627,11 +1692,9 @@ export function ClientProvisioningSection() {
                           <td className="py-3 px-3 text-[11px]">
                             {isLifetime ? (
                               <div>
-                                <span className="text-amber-400 font-bold flex items-center gap-1">
-                                  <Crown className="h-3.5 w-3.5 text-amber-400" />
-                                  Lifetime Access — No Expiry
+                                <span className="text-slate-300 font-semibold">
+                                  No Expiry Recorded
                                 </span>
-                                <div className="text-[10px] text-slate-400 mt-0.5">Expiry: Permanent / Never</div>
                               </div>
                             ) : isExpired ? (
                               <div>
@@ -1694,24 +1757,14 @@ export function ClientProvisioningSection() {
                           {/* Action Buttons */}
                           <td className="py-3 px-3 text-right">
                             <div className="inline-flex items-center gap-1.5 flex-wrap justify-end">
-                              {/* Activate Basic ($25 / 30 Days) */}
+                              {/* Assign Official Plan (Starter / Professional / Business / Agency) */}
                               <button
-                                onClick={() => handleSubscriptionAction(c.id, "ACTIVATE_BASIC")}
+                                onClick={() => openAssignPlanModal(c)}
                                 disabled={actionLoadingId === c.id}
-                                className="px-2 py-1 text-[10px] font-bold text-white bg-blue-600 hover:bg-blue-500 rounded shadow-sm disabled:opacity-40 cursor-pointer"
-                                title="Set / Renew 30-Day Basic Plan ($25)"
+                                className="px-2.5 py-1 text-[10px] font-bold text-white bg-blue-600 hover:bg-blue-500 rounded shadow-sm disabled:opacity-40 cursor-pointer"
+                                title="Assign Starter, Professional, Business, or Agency plan (Monthly / Yearly)"
                               >
-                                $25 Basic
-                              </button>
-
-                              {/* Upgrade to Annual Pro ($100 / Year) */}
-                              <button
-                                onClick={() => handleSubscriptionAction(c.id, "ACTIVATE_ANNUAL")}
-                                disabled={actionLoadingId === c.id}
-                                className="px-2 py-1 text-[10px] font-bold text-black bg-gradient-to-r from-amber-400 to-yellow-500 hover:from-amber-300 hover:to-yellow-400 rounded shadow-sm disabled:opacity-40 cursor-pointer"
-                                title="Upgrade / Renew Annual Pro Plan ($100 / 1 Year)"
-                              >
-                                $100/Yr Pro
+                                Assign Plan
                               </button>
 
                               {/* Custom Plan Configurator */}
@@ -1995,12 +2048,8 @@ export function ClientProvisioningSection() {
                       </td>
                       <td className="py-3 px-3 text-slate-400 font-mono">{iq.email || "N/A"}</td>
                       <td className="py-3 px-3">
-                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded border ${
-                          iq.plan === "LIFETIME"
-                            ? "text-amber-300 bg-amber-500/10 border-amber-500/20"
-                            : "text-blue-400 bg-blue-500/10 border-blue-500/20"
-                        }`}>
-                          {iq.plan === "ANNUAL" || iq.plan === "LIFETIME" ? "$100/Yr Pro" : "$25 Basic"}
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded border text-blue-400 bg-blue-500/10 border-blue-500/20">
+                          {iq.plan_label || iq.plan || "Starter"}
                         </span>
                       </td>
                       <td className="py-3 px-3 text-slate-400">
@@ -2457,7 +2506,6 @@ export function ClientProvisioningSection() {
                 { label: "+30 Days", v: 30, u: "days" as DurationUnit },
                 { label: "+1 Month", v: 1, u: "months" as DurationUnit },
                 { label: "+1 Year", v: 1, u: "years" as DurationUnit },
-                { label: "Lifetime", v: 1, u: "lifetime" as DurationUnit },
               ].map((p) => {
                 const active =
                   editCustomForm.durationUnit === p.u &&
@@ -2558,7 +2606,6 @@ export function ClientProvisioningSection() {
                   <option value="weeks">Weeks</option>
                   <option value="months">Months</option>
                   <option value="years">Years</option>
-                  <option value="lifetime">Lifetime</option>
                 </select>
               </div>
             </div>
@@ -2750,6 +2797,171 @@ export function ClientProvisioningSection() {
             );
           }}
         />
+      )}
+
+      {/* ========================================================================= */}
+      {/* 12. ASSIGN OFFICIAL PLAN MODAL (MONTHLY / YEARLY)                         */}
+      {/* ========================================================================= */}
+      {assignPlanTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
+          <form
+            onSubmit={handleConfirmAssignOfficialPlan}
+            className="w-full max-w-lg rounded-2xl border border-white/15 bg-[#0c1017] p-6 space-y-4 text-xs"
+          >
+            <div className="flex items-center justify-between border-b border-white/10 pb-3">
+              <div>
+                <h3 className="text-base font-bold text-white">
+                  Assign Subscription Plan — {assignPlanTarget.username} (#{assignPlanTarget.id})
+                </h3>
+                <p className="text-[11px] text-slate-400">
+                  Immediately updates plan, quotas, entitlements, expiry, and customer dashboard in Neon DB.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAssignPlanTarget(null)}
+                className="text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="inline-flex rounded-xl border border-white/10 bg-black/40 p-1">
+                <button
+                  type="button"
+                  onClick={() => setAssignPlanForm((p) => ({ ...p, billingInterval: "monthly" }))}
+                  className={`px-3 py-1 rounded-lg text-xs font-bold cursor-pointer ${
+                    assignPlanForm.billingInterval === "monthly" ? "bg-blue-600 text-white" : "text-slate-400"
+                  }`}
+                >
+                  Monthly (30d)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAssignPlanForm((p) => ({ ...p, billingInterval: "yearly", currency: "USD" }))}
+                  className={`px-3 py-1 rounded-lg text-xs font-bold cursor-pointer ${
+                    assignPlanForm.billingInterval === "yearly" ? "bg-amber-500 text-slate-950" : "text-slate-400"
+                  }`}
+                >
+                  Yearly (365d)
+                </button>
+              </div>
+
+              {assignPlanForm.billingInterval === "monthly" && (
+                <div className="inline-flex rounded-xl border border-white/10 bg-black/40 p-1">
+                  <button
+                    type="button"
+                    onClick={() => setAssignPlanForm((p) => ({ ...p, currency: "USD" }))}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer ${
+                      assignPlanForm.currency === "USD" ? "bg-blue-600 text-white" : "text-slate-400"
+                    }`}
+                  >
+                    USD
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAssignPlanForm((p) => ({ ...p, currency: "PKR" }))}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer ${
+                      assignPlanForm.currency === "PKR" ? "bg-emerald-600 text-white" : "text-slate-400"
+                    }`}
+                  >
+                    PKR
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {(
+                [
+                  {
+                    key: "STARTER" as const,
+                    name: "Starter",
+                    price: assignPlanForm.billingInterval === "yearly" ? "$80 / year" : assignPlanForm.currency === "PKR" ? "PKR 1,499 / mo" : "$9 / mo",
+                    sub: "2 workflows · 2.5k leads/mo · 50 emails/d",
+                  },
+                  {
+                    key: "PROFESSIONAL" as const,
+                    name: "Professional",
+                    price: assignPlanForm.billingInterval === "yearly" ? "$177 / year" : assignPlanForm.currency === "PKR" ? "PKR 3,999 / mo" : "$19 / mo",
+                    sub: "10 workflows · Enrichment · 15k leads/mo · 200 emails/d",
+                  },
+                  {
+                    key: "BUSINESS" as const,
+                    name: "Business",
+                    price: assignPlanForm.billingInterval === "yearly" ? "$440 / year" : assignPlanForm.currency === "PKR" ? "PKR 8,999 / mo" : "$49 / mo",
+                    sub: "50 workflows · AI Agents · Review Intel · Distribution",
+                  },
+                  {
+                    key: "AGENCY" as const,
+                    name: "Agency / Enterprise",
+                    price: assignPlanForm.billingInterval === "yearly" ? "$890+ / year" : assignPlanForm.currency === "PKR" ? "PKR 19,999+ / mo" : "$99+ / mo",
+                    sub: "200 workflows · 25 workspaces · Custom limits",
+                  },
+                ]
+              ).map((tier) => (
+                <button
+                  key={tier.key}
+                  type="button"
+                  onClick={() => setAssignPlanForm((p) => ({ ...p, planKey: tier.key }))}
+                  className={`p-3 rounded-xl border text-left transition cursor-pointer ${
+                    assignPlanForm.planKey === tier.key
+                      ? "border-blue-500 bg-blue-500/15"
+                      : "border-white/10 bg-white/[0.03] hover:border-white/25"
+                  }`}
+                >
+                  <div className="font-bold text-white flex justify-between">
+                    <span>{tier.name}</span>
+                    <span className="text-emerald-300 font-mono">{tier.price}</span>
+                  </div>
+                  <div className="text-[10px] text-slate-400 mt-1">{tier.sub}</div>
+                </button>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] text-slate-300 mb-1">Custom Negotiated Amount (Optional)</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  value={assignPlanForm.customAmount}
+                  onChange={(e) => setAssignPlanForm((p) => ({ ...p, customAmount: e.target.value }))}
+                  placeholder="Leave blank for standard tier price"
+                  className="w-full rounded-xl border border-white/10 bg-[#121824] px-3 py-2 text-white font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-300 mb-1">Audit Note (Optional)</label>
+                <input
+                  type="text"
+                  value={assignPlanForm.notes}
+                  onChange={(e) => setAssignPlanForm((p) => ({ ...p, notes: e.target.value }))}
+                  placeholder="Assigned via Owner Console"
+                  className="w-full rounded-xl border border-white/10 bg-[#121824] px-3 py-2 text-white"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-white/10">
+              <button
+                type="button"
+                onClick={() => setAssignPlanTarget(null)}
+                className="px-4 py-2 rounded-xl bg-white/5 text-slate-300 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={actionLoadingId === assignPlanTarget.id}
+                className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold cursor-pointer disabled:opacity-40"
+              >
+                {actionLoadingId === assignPlanTarget.id ? "Applying..." : `Confirm ${assignPlanForm.planKey} (${assignPlanForm.billingInterval})`}
+              </button>
+            </div>
+          </form>
+        </div>
       )}
     </div>
   );

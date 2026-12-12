@@ -53,8 +53,8 @@ export default function AdminPaymentsPage() {
   // Review / Approve / Reject / More Info Confirmation Modal
   const [reviewSub, setReviewSub] = useState<any | null>(null);
   const [reviewAction, setReviewAction] = useState<"APPROVE" | "REJECT" | "MORE_INFO_REQUIRED">("APPROVE");
-  const [reviewPlan, setReviewPlan] = useState<"BASIC" | "ANNUAL" | "CUSTOM">("BASIC");
-  const [reviewPrice, setReviewPrice] = useState<string>("25");
+  const [reviewPlan, setReviewPlan] = useState<"STARTER" | "PROFESSIONAL" | "BUSINESS" | "AGENCY" | "CUSTOM">("STARTER");
+  const [reviewPrice, setReviewPrice] = useState<string>("9");
   const [reviewNotes, setReviewNotes] = useState<string>("");
   const [reviewCustomUnit, setReviewCustomUnit] = useState<string>("hours");
   const [reviewCustomVal, setReviewCustomVal] = useState<number>(1);
@@ -169,9 +169,13 @@ export default function AdminPaymentsPage() {
     setReviewSub(sub);
     setReviewAction(mode);
     setReviewConfirmedFunds(false);
-    const reqP = String(sub.requested_plan || "BASIC").toUpperCase();
-    setReviewPlan(reqP === "ANNUAL" || reqP === "LIFETIME" ? "ANNUAL" : reqP === "CUSTOM" ? "CUSTOM" : "BASIC");
-    setReviewPrice(String(sub.agreed_price_usd ?? (reqP === "ANNUAL" || reqP === "LIFETIME" ? 100 : 25)));
+    const reqP = String(sub.requested_plan_key || sub.requested_plan || "STARTER").toUpperCase();
+    const normalizedPlan = ["STARTER", "PROFESSIONAL", "BUSINESS", "AGENCY", "CUSTOM"].includes(reqP)
+      ? (reqP as "STARTER" | "PROFESSIONAL" | "BUSINESS" | "AGENCY" | "CUSTOM")
+      : "STARTER";
+    setReviewPlan(normalizedPlan);
+    const defaultUsd = normalizedPlan === "PROFESSIONAL" ? 19 : normalizedPlan === "BUSINESS" ? 49 : normalizedPlan === "AGENCY" ? 99 : 9;
+    setReviewPrice(String(sub.agreed_price_usd ?? defaultUsd));
     setReviewNotes(sub.admin_notes || "");
     const u = String(sub.custom_duration_unit || "hours").toLowerCase();
     const v = Number(sub.custom_duration_value) || 1;
@@ -261,16 +265,36 @@ export default function AdminPaymentsPage() {
 
   const handleSaveMethod = async (e: React.FormEvent) => {
     e.preventDefault();
+    const methodName = String(methodForm.name || "").trim();
+    const holderName = String(methodForm.account_holder_name || "").trim();
+    const accountNum = String(methodForm.account_identifier || "").trim();
+    if (!methodName || !holderName || !accountNum) {
+      setMsg({
+        text: "Please enter Payment Method / Bank Name, Account Holder Name, and Account Number.",
+        type: "error",
+      });
+      return;
+    }
     setSavingMethod(true);
     setMsg(null);
     try {
       const payload = {
         ...methodForm,
-        details_json: methodForm.details_json || null,
+        name: methodName,
+        account_holder_name: holderName,
+        account_identifier: accountNum,
+        details_json: {
+          ...(methodForm.details_json || {}),
+          bank_name: methodForm.details_json?.method_type === "bank_transfer" ? methodName : methodForm.details_json?.bank_name || "",
+          beneficiary_name: holderName,
+          account_number: accountNum,
+          iban: String(methodForm.details_json?.iban || "").trim() || null,
+          supported_currency: methodForm.currency,
+        },
       };
       const res = await api.post<any>("/admin/payments/methods", payload);
       setMsg({
-        text: `Payment method '${res?.method?.name || methodForm.name}' saved & verified.`,
+        text: `Payment method '${res?.method?.name || methodName}' saved cleanly.`,
         type: "success",
       });
       setMethodForm(emptyMethodForm);
@@ -729,33 +753,74 @@ export default function AdminPaymentsPage() {
               </div>
 
               <form onSubmit={handleSaveMethod} className="space-y-3 text-xs">
+                <p className="text-[11px] text-slate-400">
+                  Required: Payment Method / Bank Name, Account Holder Name, and Account Number. Optional: IBAN &amp; Additional Instructions.
+                </p>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                  <div className="sm:col-span-1">
-                    <label className="block font-semibold text-slate-300 mb-1">Method Name *</label>
+                  <div>
+                    <label className="block font-semibold text-slate-300 mb-1">Payment Method / Bank Name *</label>
                     <input
                       type="text"
                       required
                       value={methodForm.name}
                       onChange={(e) => setMethodForm({ ...methodForm, name: e.target.value })}
-                      placeholder="Meezan Bank / Payoneer"
+                      placeholder="e.g. Meezan Bank / Easypaisa"
                       className="w-full rounded-xl border border-white/10 bg-[#121824] px-3 py-2 text-white"
                     />
                   </div>
                   <div>
-                    <label className="block font-semibold text-slate-300 mb-1">Region *</label>
+                    <label className="block font-semibold text-slate-300 mb-1">Account Holder Name *</label>
                     <input
                       type="text"
                       required
+                      value={methodForm.account_holder_name || ""}
+                      onChange={(e) => setMethodForm({ ...methodForm, account_holder_name: e.target.value })}
+                      placeholder="Full account holder name"
+                      className="w-full rounded-xl border border-white/10 bg-[#121824] px-3 py-2 text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-300 mb-1">Account Number *</label>
+                    <input
+                      type="text"
+                      required
+                      value={methodForm.account_identifier || ""}
+                      onChange={(e) => setMethodForm({ ...methodForm, account_identifier: e.target.value })}
+                      placeholder="Account number / Mobile / Wallet"
+                      className="w-full rounded-xl border border-white/10 bg-[#121824] px-3 py-2 text-white font-mono"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <div>
+                    <label className="block font-semibold text-slate-300 mb-1">IBAN (Optional)</label>
+                    <input
+                      type="text"
+                      value={methodForm.details_json?.iban || ""}
+                      onChange={(e) =>
+                        setMethodForm({
+                          ...methodForm,
+                          details_json: { ...methodForm.details_json, iban: e.target.value },
+                        })
+                      }
+                      placeholder="PK00MEZN..."
+                      className="w-full rounded-xl border border-white/10 bg-[#121824] px-3 py-2 text-white font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-300 mb-1">Region</label>
+                    <input
+                      type="text"
                       value={methodForm.region}
                       onChange={(e) => setMethodForm({ ...methodForm, region: e.target.value })}
                       className="w-full rounded-xl border border-white/10 bg-[#121824] px-3 py-2 text-white"
                     />
                   </div>
                   <div>
-                    <label className="block font-semibold text-slate-300 mb-1">Currency *</label>
+                    <label className="block font-semibold text-slate-300 mb-1">Currency</label>
                     <input
                       type="text"
-                      required
                       value={methodForm.currency}
                       onChange={(e) => setMethodForm({ ...methodForm, currency: e.target.value.toUpperCase() })}
                       className="w-full rounded-xl border border-white/10 bg-[#121824] px-3 py-2 text-white font-mono"
@@ -763,202 +828,8 @@ export default function AdminPaymentsPage() {
                   </div>
                 </div>
 
-                {/* Structured Bank Transfer Fields Section */}
-                <div className="p-3.5 rounded-xl bg-white/[0.02] border border-white/10 space-y-2.5">
-                  <div className="text-[11px] font-bold text-blue-300 uppercase tracking-wider">
-                    Structured Bank Details (Meezan Bank / Wire Transfers — Only Filled Fields Display)
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    <div>
-                      <label className="block text-[10px] text-slate-400 mb-1">Bank Name</label>
-                      <input
-                        type="text"
-                        value={methodForm.details_json?.bank_name || ""}
-                        onChange={(e) =>
-                          setMethodForm({
-                            ...methodForm,
-                            details_json: { ...methodForm.details_json, bank_name: e.target.value },
-                          })
-                        }
-                        placeholder="e.g. Meezan Bank / Mercury"
-                        className="w-full rounded-lg border border-white/10 bg-[#121824] px-2.5 py-1.5 text-white"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[10px] text-slate-400 mb-1">Beneficiary / Account Holder</label>
-                      <input
-                        type="text"
-                        value={methodForm.details_json?.beneficiary_name || ""}
-                        onChange={(e) =>
-                          setMethodForm({
-                            ...methodForm,
-                            details_json: { ...methodForm.details_json, beneficiary_name: e.target.value },
-                          })
-                        }
-                        className="w-full rounded-lg border border-white/10 bg-[#121824] px-2.5 py-1.5 text-white"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[10px] text-slate-400 mb-1">Receiving Number / Raast ID</label>
-                      <input
-                        type="text"
-                        value={methodForm.details_json?.receiving_number || ""}
-                        onChange={(e) =>
-                          setMethodForm({
-                            ...methodForm,
-                            details_json: { ...methodForm.details_json, receiving_number: e.target.value },
-                          })
-                        }
-                        placeholder="e.g. 03072074354 (if not IBAN)"
-                        className="w-full rounded-lg border border-white/10 bg-[#121824] px-2.5 py-1.5 text-white font-mono"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[10px] text-slate-400 mb-1">Bank Account Number</label>
-                      <input
-                        type="text"
-                        value={methodForm.details_json?.account_number || ""}
-                        onChange={(e) =>
-                          setMethodForm({
-                            ...methodForm,
-                            details_json: { ...methodForm.details_json, account_number: e.target.value },
-                          })
-                        }
-                        className="w-full rounded-lg border border-white/10 bg-[#121824] px-2.5 py-1.5 text-white font-mono"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[10px] text-slate-400 mb-1">IBAN</label>
-                      <input
-                        type="text"
-                        value={methodForm.details_json?.iban || ""}
-                        onChange={(e) =>
-                          setMethodForm({
-                            ...methodForm,
-                            details_json: { ...methodForm.details_json, iban: e.target.value },
-                          })
-                        }
-                        className="w-full rounded-lg border border-white/10 bg-[#121824] px-2.5 py-1.5 text-white font-mono"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[10px] text-slate-400 mb-1">Branch Information</label>
-                      <input
-                        type="text"
-                        value={methodForm.details_json?.branch_info || ""}
-                        onChange={(e) =>
-                          setMethodForm({
-                            ...methodForm,
-                            details_json: { ...methodForm.details_json, branch_info: e.target.value },
-                          })
-                        }
-                        className="w-full rounded-lg border border-white/10 bg-[#121824] px-2.5 py-1.5 text-white"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[10px] text-slate-400 mb-1">SWIFT / BIC</label>
-                      <input
-                        type="text"
-                        value={methodForm.details_json?.swift_bic || ""}
-                        onChange={(e) =>
-                          setMethodForm({
-                            ...methodForm,
-                            details_json: { ...methodForm.details_json, swift_bic: e.target.value },
-                          })
-                        }
-                        className="w-full rounded-lg border border-white/10 bg-[#121824] px-2.5 py-1.5 text-white font-mono"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[10px] text-slate-400 mb-1">Supported Receiving Currency</label>
-                      <input
-                        type="text"
-                        value={methodForm.details_json?.supported_currency || ""}
-                        onChange={(e) =>
-                          setMethodForm({
-                            ...methodForm,
-                            details_json: { ...methodForm.details_json, supported_currency: e.target.value.toUpperCase() },
-                          })
-                        }
-                        placeholder="PKR / USD"
-                        className="w-full rounded-lg border border-white/10 bg-[#121824] px-2.5 py-1.5 text-white font-mono"
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                {/* Standard Non-Bank Fields (Easypaisa, JazzCash, NayaPay, Payoneer, Binance) */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <div>
-                    <label className="block font-semibold text-slate-300 mb-1">Account Holder / Beneficiary</label>
-                    <input
-                      type="text"
-                      value={methodForm.account_holder_name || ""}
-                      onChange={(e) => setMethodForm({ ...methodForm, account_holder_name: e.target.value })}
-                      className="w-full rounded-xl border border-white/10 bg-[#121824] px-3 py-2 text-white"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-semibold text-slate-300 mb-1">Mobile Number / Payoneer Email</label>
-                    <input
-                      type="text"
-                      value={methodForm.account_identifier || ""}
-                      onChange={(e) => setMethodForm({ ...methodForm, account_identifier: e.target.value })}
-                      className="w-full rounded-xl border border-white/10 bg-[#121824] px-3 py-2 text-white font-mono"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-semibold text-slate-300 mb-1">Wallet Address (Binance Crypto)</label>
-                    <input
-                      type="text"
-                      value={methodForm.wallet_address || ""}
-                      onChange={(e) => setMethodForm({ ...methodForm, wallet_address: e.target.value })}
-                      className="w-full rounded-xl border border-white/10 bg-[#121824] px-3 py-2 text-white font-mono"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-semibold text-slate-300 mb-1">Crypto Network (e.g. TRC20)</label>
-                    <input
-                      type="text"
-                      value={methodForm.details_json?.network || ""}
-                      onChange={(e) =>
-                        setMethodForm({
-                          ...methodForm,
-                          details_json: { ...methodForm.details_json, network: e.target.value.toUpperCase() },
-                        })
-                      }
-                      placeholder="TRC20"
-                      className="w-full rounded-xl border border-white/10 bg-[#121824] px-3 py-2 text-white font-mono"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-semibold text-slate-300 mb-1">Network Warning (If Crypto)</label>
-                    <input
-                      type="text"
-                      value={methodForm.details_json?.warning_text || ""}
-                      onChange={(e) =>
-                        setMethodForm({
-                          ...methodForm,
-                          details_json: { ...methodForm.details_json, warning_text: e.target.value },
-                        })
-                      }
-                      placeholder="Send funds only using the TRC20 network..."
-                      className="w-full rounded-xl border border-white/10 bg-[#121824] px-3 py-2 text-white"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-semibold text-slate-300 mb-1">QR Code Image (&lt;512KB)</label>
-                    <input
-                      type="file"
-                      accept="image/png,image/jpeg,image/webp"
-                      onChange={(e) => handleQrFileSelect(e.target.files?.[0])}
-                      className="w-full rounded-xl border border-white/10 bg-[#121824] px-2.5 py-1.5 text-slate-300"
-                    />
-                  </div>
-                </div>
-
                 <div>
-                  <label className="block font-semibold text-slate-300 mb-1">Customer Payment Instructions</label>
+                  <label className="block font-semibold text-slate-300 mb-1">Additional Instructions (Optional)</label>
                   <textarea
                     rows={2}
                     value={methodForm.instructions || ""}
@@ -1310,15 +1181,19 @@ export default function AdminPaymentsPage() {
                     <select
                       value={reviewPlan}
                       onChange={(e) => {
-                        const val = e.target.value as "BASIC" | "ANNUAL" | "CUSTOM";
+                        const val = e.target.value as "STARTER" | "PROFESSIONAL" | "BUSINESS" | "AGENCY" | "CUSTOM";
                         setReviewPlan(val);
-                        if (val === "BASIC") setReviewPrice("25");
-                        if (val === "ANNUAL") setReviewPrice("100");
+                        if (val === "STARTER") setReviewPrice("9");
+                        else if (val === "PROFESSIONAL") setReviewPrice("19");
+                        else if (val === "BUSINESS") setReviewPrice("49");
+                        else if (val === "AGENCY") setReviewPrice("99");
                       }}
                       className="w-full rounded-xl border border-white/10 bg-[#121824] px-3 py-2 text-white"
                     >
-                      <option value="BASIC">Basic Plan (30 Days • Maps Excluded)</option>
-                      <option value="ANNUAL">Annual Pro ($100 / Year • Maps Included)</option>
+                      <option value="STARTER">Starter ($9/mo or $80/yr)</option>
+                      <option value="PROFESSIONAL">Professional ($19/mo or $177/yr)</option>
+                      <option value="BUSINESS">Business ($49/mo or $440/yr)</option>
+                      <option value="AGENCY">Agency / Enterprise ($99+/mo or $890+/yr)</option>
                       <option value="CUSTOM">Custom Plan</option>
                     </select>
                   </div>

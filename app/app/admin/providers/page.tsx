@@ -4,7 +4,6 @@ import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { api } from "@/lib/api";
 import { AIProvider } from "@/lib/types";
-import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import {
   SlidersHorizontal, RefreshCw, CheckCircle2,
   Zap, Key, ShieldCheck, Activity, ArrowLeft,
@@ -29,6 +28,20 @@ export default function AdminProvidersPage() {
   const [serperKeyInput, setSerperKeyInput] = useState("");
   const [savingSerper, setSavingSerper] = useState(false);
 
+  // Automated Health Monitor Schedule & Logs
+  const [monitorConfig, setMonitorConfig] = useState<any>(null);
+  const [monitorLogs, setMonitorLogs] = useState<any[]>([]);
+  const [runningMonitor, setRunningMonitor] = useState(false);
+  const [savingMonitorCfg, setSavingMonitorCfg] = useState(false);
+
+  const fetchMonitorData = async () => {
+    try {
+      const res = await api.get<any>("/admin/providers/health-monitor");
+      if (res?.config) setMonitorConfig(res.config);
+      if (Array.isArray(res?.logs)) setMonitorLogs(res.logs);
+    } catch {}
+  };
+
   const fetchProviders = async () => {
     setLoading(true);
     try {
@@ -44,7 +57,46 @@ export default function AdminProvidersPage() {
 
   useEffect(() => {
     fetchProviders();
+    fetchMonitorData();
   }, []);
+
+  const handleSaveMonitorConfig = async (updates: {
+    check_interval_minutes?: number;
+    is_enabled?: boolean;
+    notify_on_failure?: boolean;
+  }) => {
+    setSavingMonitorCfg(true);
+    try {
+      const res = await api.post<any>("/admin/providers/health-monitor", {
+        action: "update_config",
+        check_interval_minutes: updates.check_interval_minutes ?? monitorConfig?.check_interval_minutes ?? 60,
+        is_enabled: updates.is_enabled ?? monitorConfig?.is_enabled ?? true,
+        notify_on_failure: updates.notify_on_failure ?? monitorConfig?.notify_on_failure ?? true,
+      });
+      if (res?.config) setMonitorConfig(res.config);
+      setToastMsg("Automated API health monitoring schedule updated.");
+    } catch (e: any) {
+      setToastMsg(e?.message || "Failed to save monitor schedule");
+    } finally {
+      setSavingMonitorCfg(false);
+    }
+  };
+
+  const handleRunAutomatedSweep = async () => {
+    setRunningMonitor(true);
+    try {
+      const res = await api.post<any>("/admin/providers/health-monitor", { action: "run_now" });
+      setToastMsg(
+        `Automated health sweep complete: ${res?.checked_count || 0} checked, ${(res?.failures || []).length} issue(s) flagged.`
+      );
+      fetchProviders();
+      fetchMonitorData();
+    } catch (e: any) {
+      setToastMsg(e?.message || "Health sweep failed");
+    } finally {
+      setRunningMonitor(false);
+    }
+  };
 
   const handleTestPing = async (id: number) => {
     setTestingId(id);
@@ -82,9 +134,10 @@ export default function AdminProvidersPage() {
     setSavingGemini(true);
     try {
       await api.post("/providers", {
-        provider_id: 2, // Gemini AI Studio
+        provider_id: geminiProvider?.id || 6, // Gemini AI Studio
+        provider_key: "gemini",
         api_key: geminiKeyInput.trim(),
-        model_name: "gemini-3.5-flash-lite",
+        model_name: geminiProvider?.model_name || "gemini-2.5-flash-lite",
       });
       setToastMsg("Google Gemini API Key securely stored and activated!");
       setGeminiKeyInput("");
@@ -99,23 +152,16 @@ export default function AdminProvidersPage() {
   const handleDiscoverGeminiModels = async () => {
     setDiscoveringGemini(true);
     try {
-      // Find Gemini provider
-      const res = await api.post<any>("/providers/2/test");
+      const targetId = geminiProvider?.id || 6;
+      const res = await api.post<any>(`/providers/${targetId}/test`);
       if (res && res.status === "CONNECTED") {
-        setGeminiModels([
-          "gemini-2.5-flash",
-          "gemini-2.5-pro",
-          "gemini-flash-latest",
-          "gemini-flash-lite-latest",
-          "gemini-pro-latest",
-          "gemini-2.5-flash-lite",
-          "gemini-3.5-flash",
-          "gemini-3.5-flash-lite",
-          "deep-research-pro-preview"
-        ]);
-        setToastMsg(`Google Gemini Live: 50 models discovered (${res.latency_ms}ms)`);
+        const liveModels = Array.isArray(res.models) && res.models.length > 0
+          ? res.models
+          : ["gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-2.5-pro"];
+        setGeminiModels(liveModels);
+        setToastMsg(`Google Gemini Live: ${liveModels.length} compatible models verified (${res.latency_ms}ms)`);
       } else {
-        setToastMsg(`Gemini test returned: ${res?.status || "ERROR"}`);
+        setToastMsg(`Gemini test returned: ${res?.status || "ERROR"}${res?.message ? ` — ${res.message}` : ""}`);
       }
     } catch (e: any) {
       setToastMsg("Model discovery failed. Check Gemini API key.");
@@ -144,8 +190,8 @@ export default function AdminProvidersPage() {
     }
   };
 
-  const geminiProvider = providers.find((p) => p.id === 3 || p.provider_name?.toLowerCase().includes("gemini"));
-  const serperProvider = providers.find((p) => p.id === 1 || p.provider_name?.toLowerCase().includes("serper"));
+  const geminiProvider = providers.find((p) => (p as any).provider_key === "gemini" || p.id === 6 || p.provider_name?.toLowerCase().includes("gemini"));
+  const serperProvider = providers.find((p) => (p as any).provider_key === "serper" || p.id === 1 || p.provider_name?.toLowerCase().includes("serper"));
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto pb-16">
@@ -183,7 +229,6 @@ export default function AdminProvidersPage() {
         </div>
 
         <div className="flex items-center gap-2">
-          <ThemeToggle />
           <button
             onClick={handleTestAll}
             disabled={testingAll || loading}
@@ -333,6 +378,122 @@ export default function AdminProvidersPage() {
             <span className="text-[10px] text-slate-500">Google Organic Web Queries</span>
           </div>
         </div>
+      </div>
+
+      {/* Owner Automated API Health Monitoring Section */}
+      <div className="p-5 rounded-2xl border border-white/[0.08] bg-[#0c1017] space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2">
+              <ShieldCheck className="h-4 w-4 text-emerald-400" />
+              <h2 className="text-sm font-bold text-white">Automated Owner API Health Monitor</h2>
+            </div>
+            <p className="text-[11px] text-slate-400 mt-0.5">
+              Scheduled server-side health checks across configured Search, AI, and Registry APIs with instant Owner failure alerts.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={monitorConfig?.check_interval_minutes || 60}
+              disabled={savingMonitorCfg}
+              onChange={(e) => handleSaveMonitorConfig({ check_interval_minutes: Number(e.target.value) })}
+              className="rounded-lg border border-white/10 bg-[#070b12] px-2.5 py-1.5 text-xs text-white focus:border-blue-500 focus:outline-none"
+            >
+              <option value={60}>Every 1 Hour (60m)</option>
+              <option value={120}>Every 2 Hours (120m)</option>
+              <option value={1440}>Daily (24 Hours)</option>
+            </select>
+            <button
+              type="button"
+              disabled={savingMonitorCfg}
+              onClick={() => handleSaveMonitorConfig({ is_enabled: !(monitorConfig?.is_enabled ?? true) })}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-all ${
+                monitorConfig?.is_enabled !== false
+                  ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                  : "border-slate-500/30 bg-white/5 text-slate-400"
+              }`}
+            >
+              {monitorConfig?.is_enabled !== false ? "Schedule: Active" : "Schedule: Paused"}
+            </button>
+            <button
+              type="button"
+              onClick={handleRunAutomatedSweep}
+              disabled={runningMonitor}
+              className="px-3 py-1.5 rounded-lg text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-500 flex items-center gap-1.5 disabled:opacity-50"
+            >
+              <Activity className={`h-3.5 w-3.5 ${runningMonitor ? "animate-pulse" : ""}`} />
+              <span>{runningMonitor ? "Running Sweep..." : "Run Scheduled Sweep Now"}</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-4 text-[11px] text-slate-400 border-t border-white/[0.06] pt-3">
+          <span>
+            Last Sweep:{" "}
+            <strong className="text-slate-200">
+              {monitorConfig?.last_run_at ? new Date(monitorConfig.last_run_at).toLocaleString() : "Not yet run"}
+            </strong>
+          </span>
+          <span>
+            Next Due:{" "}
+            <strong className="text-slate-200">
+              {monitorConfig?.next_run_at ? new Date(monitorConfig.next_run_at).toLocaleString() : "Next cron cycle"}
+            </strong>
+          </span>
+          {monitorConfig?.last_summary_json && (
+            <span className="font-mono text-[10px] text-slate-300">
+              Healthy: {monitorConfig.last_summary_json.Healthy || 0} • Quota Exhausted:{" "}
+              {monitorConfig.last_summary_json["Quota Exhausted"] || 0} • Auth Failed:{" "}
+              {monitorConfig.last_summary_json["Authentication Failed"] || 0} • Unavailable:{" "}
+              {monitorConfig.last_summary_json["Provider Unavailable"] || 0}
+            </span>
+          )}
+        </div>
+
+        {monitorLogs.length > 0 && (
+          <div className="overflow-x-auto max-h-56 overflow-y-auto rounded-xl border border-white/[0.06]">
+            <table className="w-full text-left text-[11px]">
+              <thead className="bg-white/[0.03] text-slate-400 uppercase text-[10px]">
+                <tr>
+                  <th className="px-3 py-2">Provider</th>
+                  <th className="px-3 py-2">Status</th>
+                  <th className="px-3 py-2">HTTP</th>
+                  <th className="px-3 py-2">Latency</th>
+                  <th className="px-3 py-2">Source</th>
+                  <th className="px-3 py-2">Checked At</th>
+                  <th className="px-3 py-2">Detail</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/[0.05] text-slate-300">
+                {monitorLogs.slice(0, 15).map((log) => (
+                  <tr key={log.id} className="hover:bg-white/[0.02]">
+                    <td className="px-3 py-1.5 font-semibold text-white">{log.provider_name}</td>
+                    <td className="px-3 py-1.5">
+                      <span
+                        className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                          log.status === "Healthy"
+                            ? "bg-emerald-500/15 text-emerald-300"
+                            : log.status === "Quota Exhausted"
+                            ? "bg-amber-500/15 text-amber-300"
+                            : "bg-rose-500/15 text-rose-300"
+                        }`}
+                      >
+                        {log.status}
+                      </span>
+                    </td>
+                    <td className="px-3 py-1.5 font-mono text-slate-400">{log.http_status || "—"}</td>
+                    <td className="px-3 py-1.5 font-mono text-slate-400">{log.latency_ms}ms</td>
+                    <td className="px-3 py-1.5 font-mono text-[10px] text-slate-400">{log.checked_by}</td>
+                    <td className="px-3 py-1.5 text-slate-400">
+                      {log.checked_at ? new Date(log.checked_at).toLocaleString() : "—"}
+                    </td>
+                    <td className="px-3 py-1.5 text-slate-400 max-w-xs truncate">{log.detail || "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
 
       {/* Full 29 Providers Grid */}

@@ -119,3 +119,37 @@ export async function logPrivateFeatureAudit(params: {
     ]
   );
 }
+
+export async function listPrivateFeaturesWithGrants(): Promise<{
+  features: any[];
+  grants: any[];
+  auditLogs: any[];
+}> {
+  if (!isNeonConfigured()) {
+    return { features: [], grants: [], auditLogs: [] };
+  }
+  const sql = getNeonSql()!;
+  const [features, grants, auditLogs] = await Promise.all([
+    sql.query("SELECT * FROM private_features ORDER BY id ASC").catch(() => []),
+    sql
+      .query(
+        `SELECT pfa.*, u.email, u.username, u.full_name, u.account_type::text AS account_type, u.plan::text AS plan
+         FROM private_feature_access pfa
+         JOIN users u ON u.id = pfa.user_id
+         WHERE pfa.is_active = true
+         ORDER BY pfa.updated_at DESC, pfa.id DESC`
+      )
+      .catch(() => []),
+    sql
+      .query(
+        `SELECT l.*, au.email AS actor_email, tu.email AS target_email
+         FROM private_feature_audit_logs l
+         LEFT JOIN users au ON au.id = l.actor_user_id
+         LEFT JOIN users tu ON tu.id = l.target_user_id
+         ORDER BY l.created_at DESC, l.id DESC
+         LIMIT 60`
+      )
+      .catch(() => []),
+  ]);
+  return { features: features || [], grants: grants || [], auditLogs: auditLogs || [] };
+}

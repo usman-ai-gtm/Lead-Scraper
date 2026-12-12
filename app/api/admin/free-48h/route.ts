@@ -76,16 +76,25 @@ export async function POST(req: Request) {
     const apiKey = String(body.api_key || "").trim();
     if (!apiKey) return NextResponse.json({ detail: "API key required" }, { status: 400 });
     const encrypted = encryptProviderSecret(apiKey);
+    const masked = maskApiKey(apiKey);
     await sql.query(
-      `INSERT INTO owner_provider_credentials (provider_key, api_key_encrypted, is_enabled, updated_at)
-       VALUES ('gemini', $1, true, NOW())
+      `INSERT INTO owner_provider_credentials (
+         provider_key, provider_name, category, model_name, env_var_name,
+         api_key_encrypted, masked_key, is_enabled, priority, health_status, updated_at
+       ) VALUES (
+         'gemini', 'Gemini AI Studio', 'AI Model / LLM', 'gemini-2.5-flash', 'GEMINI_API_KEY',
+         $1, $2, true, 6, 'CONFIGURED', NOW()
+       )
        ON CONFLICT (provider_key) DO UPDATE SET
          api_key_encrypted = EXCLUDED.api_key_encrypted,
+         masked_key = EXCLUDED.masked_key,
+         model_name = COALESCE(NULLIF(owner_provider_credentials.model_name, ''), EXCLUDED.model_name),
+         env_var_name = COALESCE(owner_provider_credentials.env_var_name, EXCLUDED.env_var_name),
          is_enabled = true,
          updated_at = NOW()`,
-      [encrypted]
+      [encrypted, masked]
     );
-    return NextResponse.json({ saved: true, masked_key: maskApiKey(apiKey) });
+    return NextResponse.json({ saved: true, masked_key: masked });
   }
 
   if (body.action === "test_gemini_key") {

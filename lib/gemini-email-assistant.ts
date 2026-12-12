@@ -8,6 +8,8 @@
  * 4. Strict anti-hallucination: never invents people's names, meetings, or unverified claims.
  */
 
+import { resolveProviderKey } from "@/lib/provider-credentials";
+
 export interface SenderProfile {
   company_name: string;
   sender_name: string;
@@ -64,10 +66,8 @@ export interface GeneratedEmailDraft {
   recognized_instruction?: string;
 }
 
-function getAiApiKey(): string | null {
-  const key = process.env.GEMINI_API_KEY || "";
-  if (!key || key.startsWith("your_") || key.length < 10) return null;
-  return key.trim();
+async function getAiApiKey(): Promise<string | null> {
+  return resolveProviderKey("gemini", "GEMINI_API_KEY");
 }
 
 export async function testGeminiAssistantConnection(): Promise<{
@@ -76,7 +76,7 @@ export async function testGeminiAssistantConnection(): Promise<{
   model: string;
   message: string;
 }> {
-  const apiKey = getAiApiKey();
+  const apiKey = await getAiApiKey();
   if (!apiKey) {
     return {
       ok: false,
@@ -88,7 +88,7 @@ export async function testGeminiAssistantConnection(): Promise<{
 
   try {
     const res = await fetch(
-      "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent",
       {
         method: "POST",
         headers: {
@@ -140,7 +140,7 @@ export async function generatePersonalizedEmail(
   sender: SenderProfile,
   options?: EmailAssistantOptions
 ): Promise<GeneratedEmailDraft> {
-  const apiKey = getAiApiKey();
+  const apiKey = await getAiApiKey();
   if (!apiKey) {
     throw new Error("Smart outreach assistant is not configured on the server.");
   }
@@ -300,7 +300,7 @@ export async function generateFollowupEmail(
   sender: SenderProfile,
   options?: { businessProfile?: any | null; outputLanguage?: string; tone?: string }
 ): Promise<GeneratedEmailDraft> {
-  const apiKey = getAiApiKey();
+  const apiKey = await getAiApiKey();
   if (!apiKey) {
     throw new Error("Smart outreach assistant is not configured on the server.");
   }

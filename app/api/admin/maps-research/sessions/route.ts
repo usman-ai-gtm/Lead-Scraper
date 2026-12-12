@@ -49,14 +49,18 @@ export async function GET(req: Request) {
     (s: any) => s.status === "RUNNING" || s.status === "PAUSED"
   ) || null;
 
+  const isActualOwner =
+    String(auth.ownerUser.role || "").toUpperCase() === "SUPER_ADMIN" ||
+    String(auth.ownerUser.account_type || "").toUpperCase() === "MASTER_OWNER";
   return NextResponse.json({
     sessions,
     active_session: targetId ? sessions.find((s: any) => s.id === targetId) || null : null,
     items,
     urls,
     recoverable_session: recoverable,
-    agent_status: agentStatus,
-    agent_token: issueMasterAgentToken(auth.ownerUser, agentStatus.token_version),
+    agent_status: isActualOwner ? agentStatus : null,
+    agent_token: isActualOwner ? issueMasterAgentToken(auth.ownerUser, agentStatus.token_version) : null,
+    is_master_owner: isActualOwner,
   });
 }
 

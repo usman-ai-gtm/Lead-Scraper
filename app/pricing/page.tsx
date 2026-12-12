@@ -12,7 +12,11 @@ export default function PricingPage() {
   const [selected, setSelected] = useState<V3PlanSelection | null>(null);
 
   const buildOrderQuery = (sel: V3PlanSelection) => {
-    const params = new URLSearchParams({ plan: sel.planKey, currency: sel.currency });
+    const params = new URLSearchParams({
+      plan: sel.planKey,
+      currency: sel.currency,
+      interval: sel.billingInterval,
+    });
     return `/app/subscription?${params.toString()}`;
   };
 
@@ -47,7 +51,7 @@ export default function PricingPage() {
               const targetUrl = buildOrderQuery(sel);
               const signupHref = `/signup?next=${encodeURIComponent(targetUrl)}`;
               const waText = encodeURIComponent(
-                `Hello Usman AI GTM, I selected ${sel.planName} (${sel.displayPrice}/mo ${sel.currency}) and want to activate my workspace.`
+                `Hello Usman AI GTM, I selected ${sel.planName} (${sel.displayPrice}/${sel.billingInterval === "yearly" ? "yr" : "mo"} ${sel.currency}) and want to activate my workspace.`
               );
               return (
                 <div className="flex flex-wrap items-center gap-3">

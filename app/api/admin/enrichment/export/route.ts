@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getEnrichmentSql, verifyStrictEnrichmentOwner } from "@/lib/enrichment-auth";
+import { getEnrichmentSql, verifyWorkspaceToolOrOwnerAccess } from "@/lib/enrichment-auth";
 import {
   buildEnrichmentWhereSql,
   ENRICHMENT_FILTERS,
@@ -28,7 +28,7 @@ function chunkUint8Stream(bytes: Uint8Array, chunkSize = 65536): ReadableStream<
 }
 
 export async function GET(req: Request) {
-  const auth = await verifyStrictEnrichmentOwner(req);
+  const auth = await verifyWorkspaceToolOrOwnerAccess(req, "contact_enrichment", "business_contact_enrichment_studio");
   if (!auth.ok) return NextResponse.json({ detail: auth.detail }, { status: auth.status });
 
   const url = new URL(req.url);

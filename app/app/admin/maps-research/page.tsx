@@ -110,7 +110,8 @@ export default function GoogleMapsResearchStudioPage() {
   // Load ONLY once when auth settles (never re-trigger on 3s AuthProvider refreshUser ticks!)
   useEffect(() => {
     if (authLoading) return;
-    if (!user || !isTrueMasterOwner) {
+    const hasMapsAccess = isTrueMasterOwner || Boolean((user as any)?.features?.google_maps_research_studio);
+    if (!user || !hasMapsAccess) {
       setForbidden(true);
       setInitialLoading(false);
       return;
@@ -123,7 +124,8 @@ export default function GoogleMapsResearchStudioPage() {
 
   // Silent live connection & queue polling while Studio is open (never triggers initialLoading spinner)
   useEffect(() => {
-    if (initialLoading || forbidden || !isTrueMasterOwner) return;
+    const hasMapsAccess = isTrueMasterOwner || Boolean((user as any)?.features?.google_maps_research_studio);
+    if (initialLoading || forbidden || !hasMapsAccess) return;
     const t = setInterval(() => {
       if (typeof document !== "undefined" && !document.hidden) {
         void loadStudio(selectedSessionIdRef.current, true);
@@ -268,7 +270,7 @@ export default function GoogleMapsResearchStudioPage() {
     );
   }
 
-  if (forbidden || !isTrueMasterOwner) {
+  if (forbidden || (!isTrueMasterOwner && !(user as any)?.features?.google_maps_research_studio)) {
     return (
       <div className="p-8 max-w-xl mx-auto">
         <div className="rounded-2xl border border-rose-500/30 bg-rose-500/10 p-6 text-rose-200 flex items-start gap-3">
@@ -316,11 +318,11 @@ export default function GoogleMapsResearchStudioPage() {
           <span className="text-[10px] font-bold uppercase tracking-wider text-amber-400 bg-amber-500/10 px-2.5 py-0.5 rounded border border-amber-500/30">
             Master Owner Only — Google Maps URL Extractor
           </span>
-          <h1 className="text-2xl font-extrabold text-slate-900 dark:text-white mt-1 flex items-center gap-2">
-            <MapPin className="h-6 w-6 text-amber-500" />
+          <h1 className="text-2xl font-extrabold text-white mt-1 flex items-center gap-2">
+            <MapPin className="h-6 w-6 text-amber-400" />
             Google Maps Research Studio
           </h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+          <p className="text-xs text-slate-400 mt-0.5">
             Queue single or batch keywords with exact geographical context, collect all permitted canonical Google Maps listing URLs via your local Chrome browser, and export one Excel sheet per keyword.
           </p>
         </div>
@@ -328,13 +330,13 @@ export default function GoogleMapsResearchStudioPage() {
         <div className="flex flex-wrap gap-2">
           <button
             onClick={() => void loadStudio(activeSession?.id, true)}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-white/10 bg-white/[0.03] text-slate-200 text-xs font-semibold hover:bg-white/[0.08] cursor-pointer"
           >
             <RefreshCw className="h-4 w-4" /> Refresh Status
           </button>
           <button
             onClick={() => void handleAuthorizedDownload("/api/admin/maps-research/template?format=csv", "google_maps_keyword_template.csv")}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-white/10 bg-white/[0.03] text-slate-200 text-xs font-semibold hover:bg-white/[0.08] cursor-pointer"
           >
             <Download className="h-4 w-4" /> Export Keyword Template (.csv)
           </button>
@@ -380,7 +382,7 @@ export default function GoogleMapsResearchStudioPage() {
       )}
 
       {/* Step-by-Step Windows Local Chrome Automation Bridge */}
-      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-5 space-y-3">
+      <div className="rounded-2xl border border-white/10 bg-[#0d121f] p-5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2 font-bold text-sm">
             <Chrome className="h-5 w-5 text-sky-500" />
@@ -435,13 +437,13 @@ export default function GoogleMapsResearchStudioPage() {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <form
           onSubmit={handleAddSingleKeyword}
-          className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-5 space-y-3"
+          className="rounded-2xl border border-white/10 bg-[#0d121f] p-5 space-y-3"
         >
-          <h2 className="text-sm font-bold flex items-center gap-2">
-            <Plus className="h-4 w-4 text-amber-500" />
+          <h2 className="text-sm font-bold text-white flex items-center gap-2">
+            <Plus className="h-4 w-4 text-amber-400" />
             Method 1: Add Single Keyword
           </h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
+          <p className="text-xs text-slate-400">
             Include geographical context directly in the keyword (searched verbatim in Google Maps).
           </p>
           <div className="flex gap-2">
@@ -451,21 +453,21 @@ export default function GoogleMapsResearchStudioPage() {
               value={singleKeyword}
               onChange={(e) => setSingleKeyword(e.target.value)}
               required
-              className="flex-1 px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent text-xs"
+              className="flex-1 px-3 py-2 rounded-xl border border-white/10 bg-black/40 text-xs text-white"
             />
             <button
               type="submit"
               disabled={importing}
-              className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-xs"
+              className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs cursor-pointer"
             >
               Add to Queue
             </button>
           </div>
         </form>
 
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-5 space-y-3">
-          <h2 className="text-sm font-bold flex items-center gap-2">
-            <Upload className="h-4 w-4 text-amber-500" />
+        <div className="rounded-2xl border border-white/10 bg-[#0d121f] p-5 space-y-3">
+          <h2 className="text-sm font-bold text-white flex items-center gap-2">
+            <Upload className="h-4 w-4 text-amber-400" />
             Method 2: Multiple Keywords (Paste Lines or Upload CSV/XLSX)
           </h2>
           <div className="flex flex-wrap gap-2 items-center">
@@ -474,13 +476,13 @@ export default function GoogleMapsResearchStudioPage() {
               placeholder="Session Name (optional)"
               value={batchName}
               onChange={(e) => setBatchName(e.target.value)}
-              className="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent text-xs flex-1 min-w-[180px]"
+              className="px-3 py-1.5 rounded-xl border border-white/10 bg-black/40 text-xs text-white flex-1 min-w-[180px]"
             />
             <input
               type="file"
               accept=".csv,.xlsx,.xls"
               onChange={(e) => void handleFileSelect(e.target.files?.[0] || null)}
-              className="text-xs"
+              className="text-xs text-slate-300"
             />
           </div>
           <textarea
@@ -488,7 +490,7 @@ export default function GoogleMapsResearchStudioPage() {
             placeholder={"Paste one keyword per line:\nAppointment setting agency in Philadelphia PA\nAppointment setting agency in Portland"}
             value={pasteKeywords}
             onChange={(e) => setPasteKeywords(e.target.value)}
-            className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent text-xs"
+            className="w-full px-3 py-2 rounded-xl border border-white/10 bg-black/40 text-xs text-white"
           />
           <div className="flex flex-wrap items-center justify-between gap-2">
             <button
@@ -580,9 +582,9 @@ export default function GoogleMapsResearchStudioPage() {
           </div>
 
           {/* Per-Keyword Queue Table */}
-          <div className="overflow-x-auto max-h-72 border border-slate-200 dark:border-slate-800 rounded-xl">
+          <div className="overflow-x-auto max-h-72 border border-white/10 rounded-xl">
             <table className="w-full text-xs text-left">
-              <thead className="bg-slate-100 dark:bg-slate-800/80 text-slate-500 sticky top-0">
+              <thead className="bg-slate-900 text-slate-400 sticky top-0">
                 <tr>
                   <th className="p-2.5">#</th>
                   <th className="p-2.5">Keyword</th>
@@ -622,7 +624,7 @@ export default function GoogleMapsResearchStudioPage() {
       )}
 
       {/* Collected Full Google Maps URLs */}
-      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-6 space-y-3">
+      <div className="rounded-2xl border border-white/10 bg-[#0d121f] p-6 space-y-3">
         <h2 className="text-base font-semibold">
           Collected Individual Google Maps URLs ({urls.length})
         </h2>
@@ -668,7 +670,7 @@ export default function GoogleMapsResearchStudioPage() {
       </div>
 
       {/* Research History */}
-      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-6 space-y-3">
+      <div className="rounded-2xl border border-white/10 bg-[#0d121f] p-6 space-y-3">
         <div className="flex items-center justify-between">
           <h2 className="text-base font-semibold">Research Sessions History ({sessions.length})</h2>
           <button

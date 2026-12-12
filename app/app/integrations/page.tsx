@@ -353,6 +353,18 @@ export default function IntegrationsEcosystemPage() {
               <h3 className="text-sm font-bold text-white">Configure {editing.name}</h3>
               <button type="button" onClick={() => setEditing(null)}><X className="h-4 w-4 text-slate-400" /></button>
             </div>
+            <div className="rounded-xl border border-blue-500/20 bg-blue-500/[0.06] p-3 text-[11px] text-slate-300 space-y-1">
+              <div className="font-bold text-blue-200">Quick Setup Guide</div>
+              <p>
+                {editing.connector_key === "google_sheets"
+                  ? "1) Share or copy your target Google Sheet URL. 2) Paste your OAuth Access/Service Token or Sheet ID below. 3) Click Encrypt & Save, then click Test to verify access."
+                  : editing.connector_key === "google_drive"
+                  ? "1) Open Google Drive and copy the target Folder ID from the URL bar. 2) Authorize or paste your Drive token below. 3) Save and run Test."
+                  : editing.connector_key === "google_calendar"
+                  ? "1) Choose your target Google Calendar ID (default: primary). 2) Paste your Calendar token/key below. 3) Save and click Test."
+                  : "1) Copy the required credentials from your provider dashboard. 2) Paste them below — secrets are encrypted server-side before saving. 3) Click Test to confirm connection."}
+              </p>
+            </div>
             <div className="space-y-3">
               {(editing.config_fields || []).map((f: any) => (
                 <div key={f.key}>

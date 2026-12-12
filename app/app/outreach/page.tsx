@@ -2,15 +2,17 @@
 
 import React, { useState, useEffect, Suspense } from "react";
 import Link from "next/link";
+import * as XLSX from "xlsx";
 import { useAuth } from "@/lib/auth-context";
+import { ENRICHMENT_FILTERS, EnrichmentFilterKey } from "@/lib/enrichment-filters";
 import {
   Mail, Send, CheckCircle2, AlertCircle, RefreshCw,
   Eye, Sparkles, Shield, User, Building2, Check, X,
   Clock, AlertTriangle, ArrowRight, Ban, Filter, FileText,
-  Plus, Trash2, BookmarkPlus
+  Plus, Trash2, BookmarkPlus, Upload, ChevronDown, ChevronUp
 } from "lucide-react";
 import { ChatGptVoiceFallback } from "@/components/voice/ChatGptVoiceFallback";
-import { OUTREACH_LANGUAGES, COLD_EMAIL_CHATGPT_INSTRUCTION } from "@/lib/business-profile-ai";
+import { OUTREACH_LANGUAGES, COLD_EMAIL_CHATGPT_INSTRUCTION } from "@/lib/business-profile-constants";
 
 interface LeadItem {
   id: number;
@@ -22,6 +24,55 @@ interface LeadItem {
   industry?: string;
   website?: string;
   crm_stage?: string;
+  personalized_subject?: string;
+  personalized_body?: string;
+  source_origin?: "WORKSPACE" | "IMPORTED";
+}
+
+function hasValidLeadEmail(lead: Partial<LeadItem>): boolean {
+  const e = String(lead.email || "").trim().toLowerCase();
+  if (!e || e === "not found" || e === "missing" || e === "n/a") return false;
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e);
+}
+
+function hasLeadPhone(lead: Partial<LeadItem>): boolean {
+  const p = String(lead.phone || "").replace(/[^0-9]/g, "");
+  return p.length >= 6;
+}
+
+function hasLeadWebsite(lead: Partial<LeadItem>): boolean {
+  const w = String(lead.website || "").trim().toLowerCase();
+  return Boolean(w && w !== "not found" && w !== "missing" && w !== "n/a" && (w.includes(".") || w.startsWith("http")));
+}
+
+function isEmailEligible(lead: LeadItem): boolean {
+  return hasValidLeadEmail(lead) && lead.crm_stage !== "DO NOT CONTACT";
+}
+
+function matchesContactFilter(lead: LeadItem, f: EnrichmentFilterKey): boolean {
+  const he = hasValidLeadEmail(lead);
+  const hp = hasLeadPhone(lead);
+  const hw = hasLeadWebsite(lead);
+  switch (f) {
+    case "only_email":
+      return he;
+    case "only_phone":
+      return hp;
+    case "only_website":
+      return hw;
+    case "phone_email":
+      return hp && he;
+    case "phone_website":
+      return hp && hw;
+    case "email_website":
+      return he && hw;
+    case "phone_email_website":
+      return hp && he && hw;
+    case "no_contact":
+      return !hp && !he && !hw;
+    default:
+      return true;
+  }
 }
 
 interface OutreachRecord {
@@ -43,6 +94,12 @@ function ColdEmailContent() {
 
   // State
   const [leads, setLeads] = useState<LeadItem[]>([]);
+  const [importedLeads, setImportedLeads] = useState<LeadItem[]>([]);
+  const [importedFilename, setImportedFilename] = useState<string>("");
+  const [sourceTab, setSourceTab] = useState<"ALL" | "WORKSPACE" | "IMPORTED">("ALL");
+  const [contactFilter, setContactFilter] = useState<EnrichmentFilterKey>("all");
+  const [useImportedCopyWhenAvailable, setUseImportedCopyWhenAvailable] = useState<boolean>(true);
+  const [showTemplateTools, setShowTemplateTools] = useState<boolean>(false);
   const [selectedLeadIds, setSelectedLeadIds] = useState<number[]>([]);
   const [loadingLeads, setLoadingLeads] = useState(true);
 
@@ -144,24 +201,92 @@ function ColdEmailContent() {
     }
   };
 
-  // 2. Fetch saved leads for this workspace
+  // 2. Fetch saved leads for this workspace (keep contact metadata intact; sending enforces valid email)
   const fetchLeads = async () => {
     setLoadingLeads(true);
     try {
-      const res = await fetch("/api/leads?page_size=100", {
+      const res = await fetch("/api/leads?page_size=200", {
         headers: getAuthHeaders(),
       });
       const data = await res.json();
-      const list: LeadItem[] = data.leads || (Array.isArray(data) ? data : []);
-      // Filter leads with email
-      const validLeads = list.filter(
-        (l) => l.email && l.email.includes("@") && l.email !== "Not Found"
-      );
-      setLeads(validLeads);
+      const list: LeadItem[] = (data.leads || (Array.isArray(data) ? data : [])).map((l: any) => ({
+        ...l,
+        email: String(l.email || "").trim(),
+        phone: String(l.phone || l.normalized_phone || "").trim(),
+        website: String(l.website || "").trim(),
+        personalized_subject: String(l.personalized_email_subject || l.personalized_subject || "").trim(),
+        personalized_body: String(l.personalized_email_body || l.personalized_body || "").trim(),
+        source_origin: "WORKSPACE" as const,
+      }));
+      setLeads(list);
     } catch (err) {
       console.warn("Could not load leads", err);
     } finally {
       setLoadingLeads(false);
+    }
+  };
+
+  const handleUploadSheet = async (file: File | null) => {
+    if (!file) return;
+    try {
+      const buf = await file.arrayBuffer();
+      const wb = XLSX.read(buf, { type: "array" });
+      const parsed: LeadItem[] = [];
+      let rowSeq = 1;
+      for (const sheetName of wb.SheetNames) {
+        if (sheetName.toLowerCase().includes("summary") || sheetName.toLowerCase().includes("error")) continue;
+        const ws = wb.Sheets[sheetName];
+        if (!ws) continue;
+        const rawRows = XLSX.utils.sheet_to_json<Record<string, any>>(ws, { defval: "" });
+        for (const r of rawRows) {
+          const norm: Record<string, string> = {};
+          for (const [k, v] of Object.entries(r)) {
+            norm[k.toLowerCase().replace(/[^a-z0-9]/g, "")] = String(v ?? "").trim();
+          }
+          const businessName =
+            norm.businessname || norm.companyname || norm.company || norm.name || "";
+          const email =
+            norm.email || norm.primaryemail || norm.businessemail || norm.contactemail || norm.emailaddress || "";
+          const phone = norm.normalizedphone || norm.phonenumber || norm.phone || "";
+          const website = norm.website || norm.websiteurl || norm.domain || "";
+          if (!businessName && !email && !phone && !website) continue;
+          const personalizedSubject = norm.personalizedsubject || norm.subject || norm.emailsubject || "";
+          const personalizedBody =
+            norm.personalizedemailbody || norm.personalizedbody || norm.emailbody || norm.message || "";
+          parsed.push({
+            id: -(100000 + rowSeq++),
+            business_name: businessName || email || website || "Imported Business",
+            email,
+            phone,
+            website,
+            city: norm.city || "",
+            country: norm.country || "",
+            industry: norm.originalkeyword || norm.keyword || norm.businesscategory || norm.industry || "",
+            personalized_subject: personalizedSubject,
+            personalized_body: personalizedBody,
+            source_origin: "IMPORTED",
+          });
+        }
+      }
+      if (parsed.length === 0) {
+        setToastType("error");
+        setToastMsg("No valid business rows found in the uploaded XLSX/CSV file.");
+        return;
+      }
+      setImportedLeads(parsed);
+      setImportedFilename(file.name);
+      setSourceTab("IMPORTED");
+      const eligibleIds = parsed.filter((l) => isEmailEligible(l)).map((l) => l.id);
+      setSelectedLeadIds(eligibleIds);
+      const hasDrafts = parsed.some((l) => Boolean(l.personalized_subject && l.personalized_body));
+      if (hasDrafts) setUseImportedCopyWhenAvailable(true);
+      setToastType("success");
+      setToastMsg(
+        `Imported ${parsed.length} rows from "${file.name}" (${eligibleIds.length} email-eligible${hasDrafts ? ", with individualized drafts preserved" : ""}).`
+      );
+    } catch (e: any) {
+      setToastType("error");
+      setToastMsg(e?.message || "Failed to parse uploaded XLSX/CSV file.");
     }
   };
 
@@ -320,22 +445,29 @@ function ColdEmailContent() {
     setBodyText((prev) => prev + " " + tag);
   };
 
-  // Toggle selection
-  const toggleSelectLead = (id: number, crmStage?: string) => {
-    if (crmStage === "DO NOT CONTACT") return;
+  const combinedPool: LeadItem[] =
+    sourceTab === "WORKSPACE"
+      ? leads
+      : sourceTab === "IMPORTED"
+      ? importedLeads
+      : [...importedLeads, ...leads];
+  const filteredPool = combinedPool.filter((l) => matchesContactFilter(l, contactFilter));
+  const eligibleFiltered = filteredPool.filter((l) => isEmailEligible(l));
+
+  // Toggle selection (strictly enforce email-sending eligibility)
+  const toggleSelectLead = (lead: LeadItem) => {
+    if (!isEmailEligible(lead)) return;
     setSelectedLeadIds((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+      prev.includes(lead.id) ? prev.filter((item) => item !== lead.id) : [...prev, lead.id]
     );
   };
 
   const selectAllValid = () => {
-    const selectable = leads
-      .filter((l) => l.crm_stage !== "DO NOT CONTACT")
-      .map((l) => l.id);
-    if (selectedLeadIds.length === selectable.length) {
-      setSelectedLeadIds([]);
+    const selectable = eligibleFiltered.map((l) => l.id);
+    if (selectable.length > 0 && selectable.every((id) => selectedLeadIds.includes(id))) {
+      setSelectedLeadIds((prev) => prev.filter((id) => !selectable.includes(id)));
     } else {
-      setSelectedLeadIds(selectable);
+      setSelectedLeadIds((prev) => Array.from(new Set([...prev, ...selectable])));
     }
   };
 
@@ -366,13 +498,26 @@ function ColdEmailContent() {
     return rendered.trim();
   };
 
+  const resolveSubjectAndBodyForLead = (lead: LeadItem): { subject: string; body: string } => {
+    if (useImportedCopyWhenAvailable && lead.personalized_subject && lead.personalized_body) {
+      return {
+        subject: lead.personalized_subject.trim(),
+        body: lead.personalized_body.trim(),
+      };
+    }
+    return {
+      subject: renderTemplate(subject, lead),
+      body: renderTemplate(bodyText, lead),
+    };
+  };
+
   // Generate personalized email draft using Business Profile + pasted instruction & auto-save template to customer workspace
   const handlePersonalizedDraft = async () => {
     if (isLocked) {
       alert("Your account is currently locked. Please complete payment and contact the Owner for activation. Your premium access will begin after approval.");
       return;
     }
-    const firstSelected = leads.find((l) => selectedLeadIds.includes(l.id)) || leads[0] || null;
+    const firstSelected = combinedPool.find((l) => selectedLeadIds.includes(l.id)) || combinedPool[0] || null;
     const effectiveInstruction = assistantInstruction.trim();
 
     if (!firstSelected && !effectiveInstruction) {
@@ -544,14 +689,16 @@ ${draftObj.signature || "Best regards,\n{{sender_name}}"}`
     let failCount = 0;
     let stopReason = "";
 
-    const targetLeads = leads.filter((l) => selectedLeadIds.includes(l.id));
+    const targetLeads = combinedPool.filter(
+      (l) => selectedLeadIds.includes(l.id) && isEmailEligible(l)
+    );
     const safeDelayMs = Math.max(1, Math.min(30, delaySeconds)) * 1000;
 
     for (let i = 0; i < targetLeads.length; i++) {
       const lead = targetLeads[i];
       setSendProgress({ current: i + 1, total: targetLeads.length, sent: successCount, failed: failCount });
 
-      if (lead.crm_stage === "DO NOT CONTACT") {
+      if (!isEmailEligible(lead)) {
         failCount++;
         continue;
       }
@@ -559,8 +706,9 @@ ${draftObj.signature || "Best regards,\n{{sender_name}}"}`
       const optOutNote = includeOptOutFooter
         ? "\n\n---\nIf you prefer not to receive further emails, reply 'Unsubscribe' and we will opt you out immediately."
         : "";
-      const personalizedSubject = renderTemplate(subject, lead);
-      const personalizedBody = renderTemplate(bodyText, lead) + optOutNote;
+      const resolved = resolveSubjectAndBodyForLead(lead);
+      const personalizedSubject = resolved.subject;
+      const personalizedBody = resolved.body + optOutNote;
 
       try {
         const res = await fetch("/api/integrations/gmail/send", {
@@ -568,7 +716,7 @@ ${draftObj.signature || "Best regards,\n{{sender_name}}"}`
           credentials: "include",
           headers: getAuthHeaders(),
           body: JSON.stringify({
-            lead_id: lead.id,
+            lead_id: lead.id > 0 ? lead.id : undefined,
             recipient_email: lead.email,
             recipient_name: lead.business_name,
             subject: personalizedSubject,
@@ -655,7 +803,11 @@ ${draftObj.signature || "Best regards,\n{{sender_name}}"}`
     country: "United Kingdom",
     industry: "Commercial Services",
   };
-  const previewLead = leads.find((l) => selectedLeadIds.includes(l.id)) || leads[0] || sampleFallbackLead;
+  const previewLead =
+    combinedPool.find((l) => selectedLeadIds.includes(l.id)) ||
+    filteredPool[0] ||
+    combinedPool[0] ||
+    sampleFallbackLead;
 
   return (
     <div className="space-y-8 max-w-6xl mx-auto pb-16">
@@ -747,78 +899,167 @@ ${draftObj.signature || "Best regards,\n{{sender_name}}"}`
 
       {/* TWO-COLUMN WORKFLOW: RECIPIENT SELECTION + COMPOSE */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* LEFT COLUMN: RECIPIENT LEADS (5 COLS) */}
-        <div className="lg:col-span-5 rounded-2xl border border-white/[0.08] bg-[#0c1017] p-5 space-y-4">
-          <div className="flex items-center justify-between pb-3 border-b border-white/[0.06]">
+        {/* LEFT COLUMN: RECIPIENT LEADS + DIRECT XLSX/CSV IMPORT + 8 CONTACT FILTERS (5 COLS) */}
+        <div className="lg:col-span-5 rounded-2xl border border-white/[0.08] bg-[#0c1017] p-5 space-y-3.5">
+          <div className="flex items-center justify-between pb-2.5 border-b border-white/[0.06]">
             <div>
-              <h3 className="text-sm font-bold text-white">Select Recipient Leads</h3>
+              <h3 className="text-sm font-bold text-white">Recipients &amp; Sheet Import</h3>
               <p className="text-[11px] text-slate-400">
-                {selectedLeadIds.length} of {leads.length} leads selected
+                {selectedLeadIds.length} send-ready • {filteredPool.length} shown ({eligibleFiltered.length} email-eligible)
               </p>
             </div>
             <button
               onClick={selectAllValid}
-              className="text-xs font-semibold text-blue-400 hover:text-blue-300 transition-colors"
+              className="text-xs font-semibold text-blue-400 hover:text-blue-300 transition-colors cursor-pointer"
             >
-              {selectedLeadIds.length === leads.filter((l) => l.crm_stage !== "DO NOT CONTACT").length
-                ? "Deselect All"
-                : "Select All"}
+              {eligibleFiltered.length > 0 && eligibleFiltered.every((l) => selectedLeadIds.includes(l.id))
+                ? "Deselect Shown"
+                : "Select Eligible"}
             </button>
+          </div>
+
+          {/* Direct Upload XLSX / CSV */}
+          <div className="rounded-xl border border-dashed border-white/15 bg-white/[0.02] p-3 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold text-slate-200 flex items-center gap-1.5">
+                <Upload className="h-3.5 w-3.5 text-emerald-400" />
+                Upload Enrichment / Distributor / CSV Leads
+              </span>
+              {importedFilename && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setImportedLeads([]);
+                    setImportedFilename("");
+                    setSourceTab("WORKSPACE");
+                  }}
+                  className="text-[10px] text-rose-400 hover:underline cursor-pointer"
+                >
+                  Clear Import
+                </button>
+              )}
+            </div>
+            <input
+              type="file"
+              accept=".xlsx,.xls,.csv"
+              onChange={(e) => void handleUploadSheet(e.target.files?.[0] || null)}
+              className="w-full text-[11px] file:mr-2.5 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-[11px] file:font-bold file:bg-emerald-600 file:text-white hover:file:bg-emerald-500 cursor-pointer text-slate-400"
+            />
+            {importedFilename && (
+              <div className="text-[10px] text-emerald-300 font-mono truncate">
+                Loaded: {importedFilename} ({importedLeads.length} rows)
+              </div>
+            )}
+          </div>
+
+          {/* Source Switch + 8 Contact Facet Filters */}
+          <div className="flex items-center gap-1.5 text-[11px]">
+            {(
+              [
+                { k: "ALL", label: `All (${leads.length + importedLeads.length})` },
+                { k: "IMPORTED", label: `Imported (${importedLeads.length})` },
+                { k: "WORKSPACE", label: `Workspace (${leads.length})` },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.k}
+                type="button"
+                onClick={() => setSourceTab(tab.k)}
+                className={`px-2.5 py-1 rounded-lg border font-semibold cursor-pointer ${
+                  sourceTab === tab.k
+                    ? "border-blue-500/50 bg-blue-600/20 text-blue-200"
+                    : "border-white/10 bg-white/[0.02] text-slate-400 hover:text-white"
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="space-y-1">
+            <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1">
+              <Filter className="h-3 w-3 text-blue-400" /> Contact Availability Filter (Display Only — Sending Requires Email)
+            </label>
+            <div className="flex flex-wrap gap-1">
+              {ENRICHMENT_FILTERS.map((f) => (
+                <button
+                  key={f.key}
+                  type="button"
+                  onClick={() => setContactFilter(f.key)}
+                  className={`px-2 py-0.5 rounded-md text-[10px] font-semibold border cursor-pointer transition-colors ${
+                    contactFilter === f.key
+                      ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-200"
+                      : "border-white/10 bg-white/[0.02] text-slate-400 hover:text-white"
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
           </div>
 
           {loadingLeads ? (
             <div className="py-12 text-center text-xs text-slate-500">Loading saved leads...</div>
-          ) : leads.length === 0 ? (
-            <div className="py-12 text-center text-xs text-slate-400 space-y-2">
+          ) : filteredPool.length === 0 ? (
+            <div className="py-10 text-center text-xs text-slate-400 space-y-2">
               <Mail className="h-7 w-7 mx-auto text-slate-600" />
-              <p className="font-semibold text-slate-300">No leads with email found in workspace.</p>
+              <p className="font-semibold text-slate-300">No leads match this source / contact filter.</p>
               <Link href="/app/leads" className="text-blue-400 hover:underline">
-                Find and save business leads first &rarr;
+                Find and save business leads or upload XLSX/CSV above &rarr;
               </Link>
             </div>
           ) : (
-            <div className="max-h-[440px] overflow-y-auto space-y-2 pr-1">
-              {leads.map((lead) => {
+            <div className="max-h-[400px] overflow-y-auto space-y-2 pr-1">
+              {filteredPool.map((lead) => {
                 const isSelected = selectedLeadIds.includes(lead.id);
                 const isDnc = lead.crm_stage === "DO NOT CONTACT";
+                const eligible = isEmailEligible(lead);
                 return (
                   <div
                     key={lead.id}
-                    onClick={() => toggleSelectLead(lead.id, lead.crm_stage)}
-                    className={`p-3 rounded-xl border text-xs transition-all cursor-pointer ${
-                      isDnc
-                        ? "opacity-50 bg-rose-500/5 border-rose-500/20 cursor-not-allowed"
+                    onClick={() => toggleSelectLead(lead)}
+                    className={`p-3 rounded-xl border text-xs transition-all ${
+                      !eligible
+                        ? "opacity-60 bg-slate-950/60 border-white/[0.05] cursor-not-allowed"
                         : isSelected
-                        ? "bg-blue-600/10 border-blue-500/40 text-white"
-                        : "bg-white/[0.02] border-white/[0.06] text-slate-300 hover:bg-white/[0.04]"
+                        ? "bg-blue-600/10 border-blue-500/40 text-white cursor-pointer"
+                        : "bg-white/[0.02] border-white/[0.06] text-slate-300 hover:bg-white/[0.04] cursor-pointer"
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
                         <input
                           type="checkbox"
                           checked={isSelected}
-                          disabled={isDnc}
+                          disabled={!eligible}
                           onChange={() => {}}
                           className="rounded border-white/20 text-blue-600 focus:ring-0"
                         />
-                        <span className="font-bold text-white truncate max-w-[180px]">
+                        <span className="font-bold text-white truncate max-w-[170px]">
                           {lead.business_name}
                         </span>
                       </div>
                       {isDnc ? (
-                        <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-400 border border-rose-500/30 flex items-center gap-1">
+                        <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-400 border border-rose-500/30 flex items-center gap-1 shrink-0">
                           <Ban className="h-2.5 w-2.5" />
                           <span>DO NOT CONTACT</span>
                         </span>
+                      ) : !hasValidLeadEmail(lead) ? (
+                        <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 shrink-0">
+                          No Email (Locked)
+                        </span>
+                      ) : lead.personalized_subject && lead.personalized_body ? (
+                        <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 shrink-0">
+                          Custom Draft Ready
+                        </span>
                       ) : (
-                        <span className="text-[10px] text-slate-500 font-mono">
+                        <span className="text-[10px] text-slate-500 font-mono shrink-0">
                           {lead.city || lead.country || ""}
                         </span>
                       )}
                     </div>
                     <div className="mt-1 pl-6 text-[11px] text-slate-400 font-mono truncate">
-                      {lead.email}
+                      {lead.email || (lead.phone ? `Phone: ${lead.phone}` : lead.website || "No email listed")}
                     </div>
                   </div>
                 );
@@ -831,160 +1072,143 @@ ${draftObj.signature || "Best regards,\n{{sender_name}}"}`
         <div className="lg:col-span-7 rounded-2xl border border-white/[0.08] bg-[#0c1017] p-5 space-y-4">
           <div className="flex items-center justify-between pb-3 border-b border-white/[0.06] flex-wrap gap-2">
             <div>
-              <h3 className="text-sm font-bold text-white">Compose Personalized Message</h3>
+              <h3 className="text-sm font-bold text-white">Compose &amp; Dispatch Outreach</h3>
               <p className="text-[11px] text-slate-400">
-                Choose a pre-built template or draft your own with AI.
+                Use per-row personalized drafts from your imported sheet OR compose one workspace message below.
               </p>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <button
                 type="button"
-                onClick={() => setSaveModalOpen(true)}
-                className="px-2.5 py-1.5 text-xs font-semibold text-slate-300 bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 rounded-xl transition-all flex items-center gap-1.5"
-                title="Save current message as custom template"
+                onClick={() => setShowTemplateTools((v) => !v)}
+                className="px-2.5 py-1.5 text-xs font-semibold text-slate-300 bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 rounded-xl transition-all flex items-center gap-1 cursor-pointer"
               >
-                <BookmarkPlus className="h-3.5 w-3.5 text-emerald-400" />
-                <span>Save Template</span>
+                {showTemplateTools ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                <span>AI &amp; Templates</span>
               </button>
-
               <button
                 onClick={() => handlePersonalizedDraft()}
-                disabled={aiGenerating || (leads.length === 0 && !assistantInstruction.trim())}
+                disabled={aiGenerating || (combinedPool.length === 0 && !assistantInstruction.trim())}
                 className="px-3 py-1.5 text-xs font-semibold text-purple-300 bg-purple-500/10 hover:bg-purple-500/20 border border-purple-500/20 rounded-xl transition-all flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
               >
                 <Sparkles className={`h-3.5 w-3.5 ${aiGenerating ? "animate-spin" : ""}`} />
-                <span>{aiGenerating ? "Drafting & Saving..." : "Generate Personalized Email"}</span>
+                <span>{aiGenerating ? "Drafting..." : "AI Draft"}</span>
               </button>
             </div>
           </div>
 
-          {/* Multilingual Business-Profile-Aware Email Assistant */}
-          <div className="rounded-xl border border-indigo-500/25 bg-indigo-500/[0.04] p-3.5 space-y-3">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <span className="text-[11px] font-bold text-indigo-200">
-                Personalized Email Assistant (Uses Saved Business Profile + Auto-Saves Template)
-              </span>
-              <div className="flex items-center gap-2 flex-wrap">
+          {combinedPool.some((l) => Boolean(l.personalized_subject && l.personalized_body)) && (
+            <label className="flex items-center justify-between gap-3 p-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-xs cursor-pointer">
+              <div>
+                <div className="font-bold text-emerald-200">Preserve Per-Business Subject &amp; Body From Uploaded Sheet</div>
+                <div className="text-[11px] text-slate-300">
+                  Sends each business its own unique personalized email instead of overwriting with the generic template below.
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={useImportedCopyWhenAvailable}
+                onChange={(e) => setUseImportedCopyWhenAvailable(e.target.checked)}
+                className="rounded border-white/20"
+              />
+            </label>
+          )}
+
+          {showTemplateTools && (
+            <div className="space-y-3 rounded-xl border border-white/[0.06] bg-white/[0.02] p-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-indigo-200">
+                  AI Drafting &amp; Saved Templates
+                </span>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => setSaveModalOpen(true)}
+                    className="px-2 py-1 text-[11px] font-semibold text-emerald-300 bg-emerald-500/10 border border-emerald-500/20 rounded-lg flex items-center gap-1 cursor-pointer"
+                  >
+                    <BookmarkPlus className="h-3 w-3" /> Save Template
+                  </button>
+                  <select
+                    value={outputLanguage}
+                    onChange={(e) => setOutputLanguage(e.target.value)}
+                    aria-label="Output email language"
+                    className="rounded-lg border border-white/10 bg-[#0c1017] px-2 py-1 text-[11px] text-slate-200 focus:outline-none"
+                  >
+                    <option value="Auto">Lang: Auto</option>
+                    {OUTREACH_LANGUAGES.map((lang) => (
+                      <option key={lang} value={lang}>
+                        {lang}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={emailTone}
+                    onChange={(e) => setEmailTone(e.target.value as any)}
+                    aria-label="Email tone"
+                    className="rounded-lg border border-white/10 bg-[#0c1017] px-2 py-1 text-[11px] text-slate-200 focus:outline-none"
+                  >
+                    <option value="Professional">Professional</option>
+                    <option value="Friendly">Friendly</option>
+                    <option value="Concise">Concise</option>
+                  </select>
+                </div>
+              </div>
+
+              <textarea
+                rows={2}
+                dir="auto"
+                value={assistantInstruction}
+                onChange={(e) => setAssistantInstruction(e.target.value)}
+                placeholder="Optional instruction for AI Draft (uses saved Business Profile)..."
+                className="w-full rounded-xl border border-white/10 bg-black/30 px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+              />
+
+              {/* Template Selector Bar */}
+              <div className="flex items-center gap-2 p-2 rounded-lg bg-[#0c1017] border border-white/[0.06]">
+                <FileText className="h-3.5 w-3.5 text-blue-400 shrink-0" />
                 <select
-                  value={outputLanguage}
-                  onChange={(e) => setOutputLanguage(e.target.value)}
-                  aria-label="Output email language"
-                  className="rounded-lg border border-white/10 bg-[#0c1017] px-2.5 py-1 text-[11px] text-slate-200 focus:outline-none"
+                  value={selectedTemplateId}
+                  onChange={(e) => handleSelectTemplate(e.target.value)}
+                  disabled={loadingTemplates}
+                  className="flex-1 bg-transparent text-xs font-medium text-slate-200 focus:outline-none cursor-pointer"
                 >
-                  <option value="Auto">Language: Auto (Profile / Prospect)</option>
-                  {OUTREACH_LANGUAGES.map((lang) => (
-                    <option key={lang} value={lang}>
-                      {lang}
+                  <option value="" disabled className="bg-[#0c1017] text-slate-500">
+                    Select a saved template...
+                  </option>
+                  {templates.map((t) => (
+                    <option key={t.id} value={t.id} className="bg-[#0c1017] text-slate-200">
+                      {t.name}{t.is_default ? "" : " (Custom)"}
                     </option>
                   ))}
                 </select>
-                <select
-                  value={emailTone}
-                  onChange={(e) => setEmailTone(e.target.value as any)}
-                  aria-label="Email tone"
-                  className="rounded-lg border border-white/10 bg-[#0c1017] px-2.5 py-1 text-[11px] text-slate-200 focus:outline-none"
-                >
-                  <option value="Professional">Tone: Professional</option>
-                  <option value="Friendly">Tone: Friendly</option>
-                  <option value="Concise">Tone: Concise</option>
-                </select>
-              </div>
-            </div>
-
-            <ChatGptVoiceFallback
-              title="Option: Use ChatGPT to prepare your cold email instruction"
-              shortInstruction="Copy the instruction below, open ChatGPT, start a new chat, and use its Voice feature. Explain what email you want in your own language. ChatGPT will convert your requirements into clear English. Paste ChatGPT's instruction below."
-              promptInstruction={COLD_EMAIL_CHATGPT_INSTRUCTION}
-              targetFieldLabel="the Cold Email instruction box below"
-            />
-
-            <div className="space-y-1.5">
-              <label className="block text-[11px] font-semibold text-slate-300">
-                Paste ChatGPT English Instruction or Type Email Requirements
-              </label>
-              <div className="flex flex-col sm:flex-row gap-2 items-stretch sm:items-center">
-                <textarea
-                  rows={3}
-                  dir="auto"
-                  value={assistantInstruction}
-                  onChange={(e) => setAssistantInstruction(e.target.value)}
-                  placeholder='Paste the English campaign instruction from ChatGPT here, or type what email template you want to generate...'
-                  className="flex-1 rounded-xl border border-white/10 bg-black/30 px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none leading-relaxed"
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* Template Selector Bar */}
-          <div className="flex items-center gap-2 p-2.5 rounded-xl bg-white/[0.02] border border-white/[0.06]">
-            <FileText className="h-4 w-4 text-blue-400 shrink-0" />
-            <div className="flex-1 min-w-0">
-              <select
-                value={selectedTemplateId}
-                onChange={(e) => handleSelectTemplate(e.target.value)}
-                disabled={loadingTemplates}
-                className="w-full bg-transparent text-xs font-medium text-slate-200 focus:outline-none cursor-pointer"
-              >
-                <option value="" disabled className="bg-[#0c1017] text-slate-500">
-                  Select a practical template...
-                </option>
-                <optgroup label="Core Practical Templates (6)" className="bg-[#0c1017] text-blue-400 font-semibold">
-                  {templates
-                    .filter((t) => t.is_default)
-                    .map((t) => (
-                      <option key={t.id} value={t.id} className="bg-[#0c1017] text-slate-200 font-normal">
-                        {t.name}
-                      </option>
-                    ))}
-                </optgroup>
-                {templates.some((t) => !t.is_default) && (
-                  <optgroup label="Custom Workspace Templates" className="bg-[#0c1017] text-emerald-400 font-semibold">
-                    {templates
-                      .filter((t) => !t.is_default)
-                      .map((t) => (
-                        <option key={t.id} value={t.id} className="bg-[#0c1017] text-slate-200 font-normal">
-                          {t.name} (Custom)
-                        </option>
-                      ))}
-                  </optgroup>
+                {templates.find((t) => String(t.id) === selectedTemplateId && !t.is_default) && (
+                  <button
+                    type="button"
+                    onClick={handleDeleteTemplate}
+                    className="p-1 text-slate-400 hover:text-rose-400"
+                    title="Delete custom template"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
                 )}
-              </select>
-            </div>
-            {templates.find((t) => String(t.id) === selectedTemplateId && !t.is_default) && (
-              <button
-                type="button"
-                onClick={handleDeleteTemplate}
-                className="p-1 text-slate-400 hover:text-rose-400 transition-colors"
-                title="Delete this custom template"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </div>
+              </div>
 
-          {/* Variable Insertion Pills */}
-          <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
-            <span className="text-slate-400">Insert tag:</span>
-            {[
-              { tag: "{{first_name}}", label: "First Name" },
-              { tag: "{{business_name}}", label: "Business Name" },
-              { tag: "{{company_name}}", label: "Company" },
-              { tag: "{{industry}}", label: "Industry" },
-              { tag: "{{city}}", label: "City" },
-              { tag: "{{website}}", label: "Website" },
-              { tag: "{{service_name}}", label: "Service" },
-            ].map((v) => (
-              <button
-                key={v.tag}
-                type="button"
-                onClick={() => insertVariable(v.tag)}
-                className="px-2 py-0.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 text-slate-300 font-mono hover:text-white transition-colors"
-              >
-                {v.tag}
-              </button>
-            ))}
-          </div>
+              <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
+                <span className="text-slate-400">Tags:</span>
+                {["{{first_name}}", "{{business_name}}", "{{city}}", "{{industry}}", "{{website}}", "{{sender_name}}"].map((tag) => (
+                  <button
+                    key={tag}
+                    type="button"
+                    onClick={() => insertVariable(tag)}
+                    className="px-2 py-0.5 rounded bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 text-slate-300 font-mono text-[10px]"
+                  >
+                    {tag}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Subject Field */}
           <div>
@@ -1313,12 +1537,12 @@ ${draftObj.signature || "Best regards,\n{{sender_name}}"}`
                 </div>
                 <div>
                   <span className="text-slate-500">Subject: </span>
-                  <span className="text-white font-semibold">{renderTemplate(subject, previewLead)}</span>
+                  <span className="text-white font-semibold">{resolveSubjectAndBodyForLead(previewLead).subject}</span>
                 </div>
               </div>
 
               <div className="p-4 rounded-xl bg-white/[0.02] border border-white/[0.08] text-slate-200 whitespace-pre-wrap font-sans leading-relaxed">
-                {renderTemplate(bodyText, previewLead)}
+                {resolveSubjectAndBodyForLead(previewLead).body}
               </div>
             </div>
 

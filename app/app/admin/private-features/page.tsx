@@ -4,7 +4,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { useAuth } from "@/lib/auth-context";
 import {
   Shield, Lock, Users, Globe, Ban, Plus, RefreshCw,
-  CheckCircle2, XCircle, History, AlertCircle, Search
+  CheckCircle2, XCircle, History, AlertCircle, Search, Layers, CheckSquare
 } from "lucide-react";
 
 type AccessLevel = "MASTER_OWNER_ONLY" | "SELECTED_CLIENTS" | "ALL_CLIENTS" | "DISABLED";
@@ -19,6 +19,9 @@ export default function PrivateFeaturesAdminPage() {
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
 
+  // Dynamic filtering & registration
+  const [categoryFilter, setCategoryFilter] = useState("ALL");
+  const [featureSearch, setFeatureSearch] = useState("");
   const [newKey, setNewKey] = useState("");
   const [newName, setNewName] = useState("");
   const [newDesc, setNewDesc] = useState("");
@@ -26,11 +29,15 @@ export default function PrivateFeaturesAdminPage() {
   const [clientSearchByFeature, setClientSearchByFeature] = useState<Record<string, string>>({});
   const [selectedClientByFeature, setSelectedClientByFeature] = useState<Record<string, string>>({});
 
+  // Multi-Feature Client Assignment Matrix
+  const [matrixClientId, setMatrixClientId] = useState<string>("");
+  const [matrixCheckedKeys, setMatrixCheckedKeys] = useState<Set<string>>(new Set());
+  const [savingMatrix, setSavingMatrix] = useState(false);
+
   const hasLoadedRef = useRef(false);
 
   const isOwner =
     user?.role === "SUPER_ADMIN" ||
-    user?.role === "ADMIN" ||
     (user as any)?.account_type === "MASTER_OWNER";
 
   const getToken = () =>
@@ -46,7 +53,7 @@ export default function PrivateFeaturesAdminPage() {
       });
       const data = await res.json();
       if (!res.ok) {
-        setError(data.detail || "Access denied");
+        setError(data.detail || "Master Owner access denied");
       } else {
         setFeatures(data.features || []);
         setGrants(data.grants || []);
@@ -72,6 +79,21 @@ export default function PrivateFeaturesAdminPage() {
     }
   }, [authLoading, user?.id, isOwner]);
 
+  // Sync checkboxes whenever matrixClientId or grants change
+  useEffect(() => {
+    if (!matrixClientId) {
+      setMatrixCheckedKeys(new Set());
+      return;
+    }
+    const uid = Number(matrixClientId);
+    const active = new Set<string>(
+      grants
+        .filter((g) => Number(g.user_id) === uid && g.is_active)
+        .map((g) => String(g.feature_key))
+    );
+    setMatrixCheckedKeys(active);
+  }, [matrixClientId, grants]);
+
   const handleCreateFeature = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
@@ -92,7 +114,7 @@ export default function PrivateFeaturesAdminPage() {
     const data = await res.json();
     if (!res.ok) setError(data.detail || "Failed to create feature");
     else {
-      setSuccess(`Created private feature "${data.feature.name}" (MASTER_OWNER_ONLY).`);
+      setSuccess(`Created private feature "${data.feature.name}" (MASTER_OWNER_ONLY default).`);
       setNewKey("");
       setNewName("");
       setNewDesc("");
@@ -101,7 +123,7 @@ export default function PrivateFeaturesAdminPage() {
     }
   };
 
-  const handleSetLevel = async (featureKey: string, level: AccessLevel) => {
+  const handleSetLevel = async (featureKey: string, accessLevel: AccessLevel) => {
     setError("");
     setSuccess("");
     const res = await fetch(`/api/admin/private-features/${encodeURIComponent(featureKey)}`, {
@@ -110,12 +132,12 @@ export default function PrivateFeaturesAdminPage() {
         "Content-Type": "application/json",
         Authorization: `Bearer ${getToken()}`,
       },
-      body: JSON.stringify({ access_level: level }),
+      body: JSON.stringify({ access_level: accessLevel }),
     });
     const data = await res.json();
     if (!res.ok) setError(data.detail || "Failed to update access level");
     else {
-      setSuccess(`Updated ${featureKey} to ${level}`);
+      setSuccess(`Updated ${featureKey} -> ${accessLevel}`);
       await loadData(true);
     }
   };
@@ -134,16 +156,45 @@ export default function PrivateFeaturesAdminPage() {
     const data = await res.json();
     if (!res.ok) setError(data.detail || "Failed to update client access");
     else {
-      setSuccess(grant ? "Client access enabled & persisted in DB." : "Client access revoked immediately.");
+      setSuccess(grant ? `Granted access on ${featureKey}` : `Revoked access on ${featureKey}`);
       await loadData(true);
+    }
+  };
+
+  const handleSaveClientMatrix = async () => {
+    if (!matrixClientId) return;
+    setSavingMatrix(true);
+    setError("");
+    setSuccess("");
+    try {
+      const res = await fetch("/api/admin/private-features", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${getToken()}`,
+        },
+        body: JSON.stringify({
+          action: "bulk_client_update",
+          client_user_id: Number(matrixClientId),
+          feature_keys: Array.from(matrixCheckedKeys),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) setError(data.detail || "Failed to update client feature bundle");
+      else {
+        setSuccess(`Updated ${matrixCheckedKeys.size} shared feature(s) for client #${matrixClientId}.`);
+        await loadData(true);
+      }
+    } finally {
+      setSavingMatrix(false);
     }
   };
 
   if (loading) {
     return (
-      <div className="p-8 flex items-center gap-3 text-slate-400">
-        <RefreshCw className="h-5 w-5 animate-spin" />
-        <span>Loading Private Features &amp; Real Client Directory...</span>
+      <div className="p-8 flex items-center gap-3 text-slate-300">
+        <RefreshCw className="h-5 w-5 animate-spin text-amber-400" />
+        <span>Loading Dynamic Feature Registry &amp; Permissions...</span>
       </div>
     );
   }
@@ -156,7 +207,7 @@ export default function PrivateFeaturesAdminPage() {
           <div>
             <h2 className="text-lg font-bold">Master Owner Access Required</h2>
             <p className="text-sm text-rose-300/80 mt-1">
-              Private Feature Management is strictly locked to the Master Owner account.
+              Private Features &amp; Client Access is strictly locked to the Master Owner account.
             </p>
           </div>
         </div>
@@ -164,51 +215,136 @@ export default function PrivateFeaturesAdminPage() {
     );
   }
 
+  const categories = ["ALL", ...Array.from(new Set(features.map((f) => String(f.category || "Workspace Tools"))))];
+  const filteredFeatures = features.filter((f) => {
+    if (categoryFilter !== "ALL" && String(f.category || "Workspace Tools") !== categoryFilter) return false;
+    if (featureSearch.trim()) {
+      const q = featureSearch.toLowerCase();
+      return (
+        String(f.name || "").toLowerCase().includes(q) ||
+        String(f.feature_key || "").toLowerCase().includes(q) ||
+        String(f.description || "").toLowerCase().includes(q)
+      );
+    }
+    return true;
+  });
+
   return (
-    <div className="p-6 md:p-8 max-w-6xl mx-auto space-y-8">
+    <div className="p-6 md:p-8 max-w-6xl mx-auto space-y-6 text-slate-100">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-400 text-xs font-semibold mb-2">
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs font-semibold mb-2">
             <Shield className="h-3.5 w-3.5" />
-            <span>MASTER OWNER GOVERNANCE ({clients.length} Real Clients Loaded)</span>
+            <span>DYNAMIC MASTER OWNER GOVERNANCE ({features.length} Modules · {clients.length} Clients)</span>
           </div>
-          <h1 className="text-2xl font-bold text-slate-900 dark:text-white">
+          <h1 className="text-2xl font-bold text-white">
             Private Features &amp; Client Access
           </h1>
-          <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-            Select Paid Clients or Google 48-Hour Free-Preview accounts directly from production Neon records.
+          <p className="text-sm text-slate-400 mt-1">
+            Automatically syncs every workspace module and Owner Research tool. Grant single/multiple tools per client or All Clients without sharing Master Owner credentials or data.
           </p>
         </div>
         <button
           onClick={() => void loadData(false)}
-          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-sm font-medium hover:bg-slate-100 dark:hover:bg-slate-800"
+          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-white/10 bg-white/[0.04] text-sm font-medium text-slate-200 hover:bg-white/[0.08] cursor-pointer"
         >
           <RefreshCw className="h-4 w-4" />
-          Refresh Clients
+          Sync Modules &amp; Refresh
         </button>
       </div>
 
       {error && (
-        <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-400 flex items-center gap-2">
+        <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-300 flex items-center gap-2">
           <AlertCircle className="h-4 w-4 shrink-0" />
           <span>{error}</span>
         </div>
       )}
       {success && (
-        <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-400 flex items-center gap-2">
+        <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-300 flex items-center gap-2">
           <CheckCircle2 className="h-4 w-4 shrink-0" />
           <span>{success}</span>
         </div>
       )}
 
-      {/* Create New Private Feature */}
+      {/* Multi-Feature Per-Client Assignment Matrix */}
+      <div className="rounded-2xl border border-blue-500/25 bg-[#0d121f] p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-bold text-white flex items-center gap-2">
+              <CheckSquare className="h-4 w-4 text-blue-400" /> Quick Multi-Feature Client Sharing
+            </h2>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Select a specific customer to grant or revoke multiple features simultaneously (server-enforced).
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={matrixClientId}
+              onChange={(e) => setMatrixClientId(e.target.value)}
+              className="px-3 py-2 rounded-xl border border-white/15 bg-slate-950 text-xs text-white min-w-[260px]"
+            >
+              <option value="">Choose client account...</option>
+              {clients.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.full_name || c.username} — {c.email} ({c.plan || c.account_type} · {c.status})
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              disabled={!matrixClientId || savingMatrix}
+              onClick={() => void handleSaveClientMatrix()}
+              className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-white text-xs font-bold cursor-pointer"
+            >
+              {savingMatrix ? "Saving..." : `Save ${matrixCheckedKeys.size} Selected`}
+            </button>
+          </div>
+        </div>
+        {matrixClientId && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 pt-2 border-t border-white/10 max-h-60 overflow-y-auto pr-1">
+            {features.map((f) => {
+              const checked = matrixCheckedKeys.has(f.feature_key);
+              return (
+                <label
+                  key={f.feature_key}
+                  className={`flex items-start gap-2.5 p-2.5 rounded-xl border text-xs cursor-pointer transition ${
+                    checked
+                      ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-100"
+                      : "border-white/10 bg-black/30 text-slate-300 hover:border-white/25"
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={() =>
+                      setMatrixCheckedKeys((prev) => {
+                        const next = new Set(prev);
+                        if (next.has(f.feature_key)) next.delete(f.feature_key);
+                        else next.add(f.feature_key);
+                        return next;
+                      })
+                    }
+                    className="mt-0.5 accent-emerald-500"
+                  />
+                  <div className="min-w-0">
+                    <div className="font-semibold truncate">{f.name}</div>
+                    <div className="text-[10px] font-mono text-slate-400 truncate">{f.feature_key} · {f.access_level}</div>
+                  </div>
+                </label>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Register New Private Feature */}
       <form
         onSubmit={handleCreateFeature}
-        className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-6 space-y-4"
+        className="rounded-2xl border border-white/10 bg-[#0d121f] p-5 space-y-4"
       >
-        <h2 className="text-base font-semibold flex items-center gap-2">
-          <Plus className="h-4 w-4 text-amber-500" />
-          Register New Private Feature (Defaults to MASTER_OWNER_ONLY)
+        <h2 className="text-sm font-bold text-white flex items-center gap-2">
+          <Plus className="h-4 w-4 text-amber-400" />
+          Register New Private Feature (Defaults Strictly to MASTER_OWNER_ONLY)
         </h2>
         <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
           <input
@@ -217,7 +353,7 @@ export default function PrivateFeaturesAdminPage() {
             value={newKey}
             onChange={(e) => setNewKey(e.target.value)}
             required
-            className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent text-sm"
+            className="px-3 py-2 rounded-xl border border-white/10 bg-black/40 text-xs text-white"
           />
           <input
             type="text"
@@ -225,18 +361,18 @@ export default function PrivateFeaturesAdminPage() {
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
             required
-            className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent text-sm"
+            className="px-3 py-2 rounded-xl border border-white/10 bg-black/40 text-xs text-white"
           />
           <input
             type="text"
             placeholder="Route Path (optional)"
             value={newRoute}
             onChange={(e) => setNewRoute(e.target.value)}
-            className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent text-sm"
+            className="px-3 py-2 rounded-xl border border-white/10 bg-black/40 text-xs text-white"
           />
           <button
             type="submit"
-            className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 font-semibold text-sm"
+            className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs cursor-pointer"
           >
             Create Private Feature
           </button>
@@ -246,16 +382,44 @@ export default function PrivateFeaturesAdminPage() {
           placeholder="Description"
           value={newDesc}
           onChange={(e) => setNewDesc(e.target.value)}
-          className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent text-sm"
+          className="w-full px-3 py-2 rounded-xl border border-white/10 bg-black/40 text-xs text-white"
         />
       </form>
 
-      {/* Feature List */}
+      {/* Filter & Search Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap gap-1.5">
+          {categories.map((cat) => (
+            <button
+              key={cat}
+              type="button"
+              onClick={() => setCategoryFilter(cat)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${
+                categoryFilter === cat
+                  ? "bg-amber-500 text-slate-950 border-amber-500"
+                  : "border-white/10 bg-white/[0.03] text-slate-300 hover:bg-white/[0.08]"
+              }`}
+            >
+              {cat}
+            </button>
+          ))}
+        </div>
+        <div className="relative min-w-[240px]">
+          <Search className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-2.5" />
+          <input
+            type="text"
+            value={featureSearch}
+            onChange={(e) => setFeatureSearch(e.target.value)}
+            placeholder="Filter registered modules..."
+            className="w-full pl-8 pr-3 py-1.5 rounded-xl border border-white/10 bg-black/40 text-xs text-white"
+          />
+        </div>
+      </div>
+
+      {/* Dynamic Feature List */}
       <div className="space-y-4">
-        {features.map((feat) => {
-          const featureGrants = grants.filter(
-            (g) => g.feature_key === feat.feature_key && g.is_active
-          );
+        {filteredFeatures.map((feat) => {
+          const featureGrants = grants.filter((g) => g.feature_key === feat.feature_key);
           const q = (clientSearchByFeature[feat.feature_key] || "").toLowerCase().trim();
           const matchingClients = clients.filter((c) => {
             if (!q) return true;
@@ -263,7 +427,6 @@ export default function PrivateFeaturesAdminPage() {
               String(c.email || "").toLowerCase().includes(q) ||
               String(c.username || "").toLowerCase().includes(q) ||
               String(c.full_name || "").toLowerCase().includes(q) ||
-              String(c.account_type || "").toLowerCase().includes(q) ||
               String(c.plan || "").toLowerCase().includes(q)
             );
           });
@@ -271,26 +434,28 @@ export default function PrivateFeaturesAdminPage() {
           return (
             <div
               key={feat.feature_key}
-              className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-6 space-y-4"
+              className="rounded-2xl border border-white/10 bg-[#0d121f] p-5 space-y-4"
             >
               <div className="flex flex-wrap items-start justify-between gap-4">
                 <div>
-                  <div className="flex items-center gap-2">
-                    <h3 className="text-lg font-bold">{feat.name}</h3>
-                    <span className="text-xs font-mono px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-500">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-base font-bold text-white">{feat.name}</h3>
+                    <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-300">
                       {feat.feature_key}
+                    </span>
+                    <span className="text-[10px] px-2 py-0.5 rounded bg-blue-500/15 text-blue-300 border border-blue-500/30">
+                      <Layers className="h-3 w-3 inline mr-1" />
+                      {feat.category || "Workspace Tools"}
                     </span>
                   </div>
                   {feat.description && (
-                    <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-                      {feat.description}
-                    </p>
+                    <p className="text-xs text-slate-400 mt-1">{feat.description}</p>
                   )}
                 </div>
                 <div className="flex flex-wrap gap-2">
                   {(
                     [
-                      { level: "MASTER_OWNER_ONLY", label: "Owner Account Only", icon: Lock },
+                      { level: "MASTER_OWNER_ONLY", label: "Owner Only", icon: Lock },
                       { level: "SELECTED_CLIENTS", label: "Selected Clients", icon: Users },
                       { level: "ALL_CLIENTS", label: "All Clients", icon: Globe },
                       { level: "DISABLED", label: "Disabled", icon: Ban },
@@ -301,10 +466,10 @@ export default function PrivateFeaturesAdminPage() {
                       <button
                         key={level}
                         onClick={() => void handleSetLevel(feat.feature_key, level)}
-                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition ${
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer ${
                           active
                             ? "bg-amber-500 text-slate-950 border-amber-500"
-                            : "border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                            : "border-white/10 text-slate-300 hover:bg-white/[0.06]"
                         }`}
                       >
                         <Icon className="h-3.5 w-3.5" />
@@ -315,14 +480,13 @@ export default function PrivateFeaturesAdminPage() {
                 </div>
               </div>
 
-              {/* Live Searchable Client Selector */}
-              <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-3">
+              <div className="pt-3 border-t border-white/10 space-y-3">
                 <div className="flex flex-wrap items-center gap-2">
                   <div className="relative flex-1 min-w-[200px]">
                     <Search className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-2.5" />
                     <input
                       type="text"
-                      placeholder="Search client by Gmail, username, name, or plan..."
+                      placeholder="Search client by email, username, or plan..."
                       value={clientSearchByFeature[feat.feature_key] || ""}
                       onChange={(e) =>
                         setClientSearchByFeature((prev) => ({
@@ -330,7 +494,7 @@ export default function PrivateFeaturesAdminPage() {
                           [feat.feature_key]: e.target.value,
                         }))
                       }
-                      className="w-full pl-8 pr-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent text-xs"
+                      className="w-full pl-8 pr-3 py-1.5 rounded-xl border border-white/10 bg-black/40 text-xs text-white"
                     />
                   </div>
                   <select
@@ -341,24 +505,14 @@ export default function PrivateFeaturesAdminPage() {
                         [feat.feature_key]: e.target.value,
                       }))
                     }
-                    className="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent text-xs flex-1 min-w-[260px]"
+                    className="px-3 py-1.5 rounded-xl border border-white/10 bg-slate-950 text-xs text-white flex-1 min-w-[260px]"
                   >
-                    <option value="">
-                      Select from {matchingClients.length} client accounts...
-                    </option>
-                    {matchingClients.map((c) => {
-                      const tag = c.is_free_preview
-                        ? `GOOGLE FREE PREVIEW (${c.preview_urls_remaining_24h}/10 URLs left/24h)`
-                        : `${c.account_type || "CLIENT"} • ${c.plan || "BASIC"}`;
-                      const exp = c.subscription_expires_at
-                        ? ` | Exp: ${new Date(c.subscription_expires_at).toLocaleDateString()}`
-                        : "";
-                      return (
-                        <option key={c.id} value={c.id} className="bg-slate-900 text-white">
-                          {c.full_name || c.username} — {c.email} [{tag} | {c.status}{exp}]
-                        </option>
-                      );
-                    })}
+                    <option value="">Select from {matchingClients.length} client accounts...</option>
+                    {matchingClients.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.full_name || c.username} — {c.email} [{c.plan || c.account_type} · {c.status}]
+                      </option>
+                    ))}
                   </select>
                   <button
                     type="button"
@@ -367,9 +521,9 @@ export default function PrivateFeaturesAdminPage() {
                       const cid = Number(selectedClientByFeature[feat.feature_key]);
                       if (cid) void handleClientGrant(feat.feature_key, cid, true);
                     }}
-                    className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-xs font-semibold"
+                    className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-xs font-semibold cursor-pointer"
                   >
-                    Activate Access
+                    Grant Access
                   </button>
                 </div>
 
@@ -377,24 +531,41 @@ export default function PrivateFeaturesAdminPage() {
                   <div className="flex flex-wrap gap-2">
                     {featureGrants.map((g) => (
                       <div
-                        key={g.id}
-                        className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-400"
+                        key={`${g.feature_key}-${g.user_id}`}
+                        className={`inline-flex items-center gap-2 px-3 py-1 rounded-full border text-xs ${
+                          g.is_active
+                            ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300"
+                            : "bg-slate-800/70 border-slate-700 text-slate-400"
+                        }`}
                       >
-                        <span>
-                          {g.full_name || g.username || g.email} ({g.email}) [{g.account_type || g.plan} / {g.status}]
+                        <span className="font-bold text-[10px] uppercase">
+                          {g.is_active ? "ACTIVE" : "REVOKED"}
                         </span>
-                        <button
-                          onClick={() => void handleClientGrant(feat.feature_key, g.user_id, false)}
-                          className="text-rose-400 hover:text-rose-300"
-                          title="Revoke access immediately"
-                        >
-                          <XCircle className="h-3.5 w-3.5" />
-                        </button>
+                        <span>
+                          {g.full_name || g.username || g.email} ({g.email})
+                        </span>
+                        {g.is_active ? (
+                          <button
+                            onClick={() => void handleClientGrant(feat.feature_key, g.user_id, false)}
+                            className="text-rose-400 hover:text-rose-300 cursor-pointer"
+                            title="Revoke immediately"
+                          >
+                            <XCircle className="h-3.5 w-3.5" />
+                          </button>
+                        ) : (
+                          <button
+                            onClick={() => void handleClientGrant(feat.feature_key, g.user_id, true)}
+                            className="text-emerald-400 hover:text-emerald-300 cursor-pointer"
+                            title="Re-enable access"
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
                       </div>
                     ))}
                   </div>
                 ) : (
-                  <p className="text-xs text-slate-500">No individual client grants active.</p>
+                  <p className="text-xs text-slate-500">No explicit client overrides recorded for this module.</p>
                 )}
               </div>
             </div>
@@ -403,14 +574,14 @@ export default function PrivateFeaturesAdminPage() {
       </div>
 
       {/* Audit Logs */}
-      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-6 space-y-3">
-        <h2 className="text-base font-semibold flex items-center gap-2">
-          <History className="h-4 w-4 text-amber-500" />
+      <div className="rounded-2xl border border-white/10 bg-[#0d121f] p-6 space-y-3">
+        <h2 className="text-base font-semibold text-white flex items-center gap-2">
+          <History className="h-4 w-4 text-amber-400" />
           Feature Activation History &amp; Audit Logs
         </h2>
         <div className="overflow-x-auto">
           <table className="w-full text-xs text-left">
-            <thead className="text-slate-500 border-b border-slate-200 dark:border-slate-800">
+            <thead className="text-slate-400 border-b border-white/10">
               <tr>
                 <th className="py-2 pr-4">Time</th>
                 <th className="py-2 pr-4">Feature</th>
@@ -419,25 +590,19 @@ export default function PrivateFeaturesAdminPage() {
                 <th className="py-2 pr-4">Target</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+            <tbody className="divide-y divide-white/[0.06]">
               {auditLogs.map((log) => (
-                <tr key={log.id}>
-                  <td className="py-2 pr-4 whitespace-nowrap">
-                    {new Date(log.created_at).toLocaleString()}
-                  </td>
+                <tr key={log.id} className="text-slate-300">
+                  <td className="py-2 pr-4 whitespace-nowrap">{new Date(log.created_at).toLocaleString()}</td>
                   <td className="py-2 pr-4 font-mono">{log.feature_key}</td>
-                  <td className="py-2 pr-4 font-semibold">{log.action}</td>
+                  <td className="py-2 pr-4 font-semibold text-white">{log.action}</td>
                   <td className="py-2 pr-4">{log.actor_email || `User #${log.actor_user_id}`}</td>
-                  <td className="py-2 pr-4">
-                    {log.target_email || (log.target_user_id ? `User #${log.target_user_id}` : "—")}
-                  </td>
+                  <td className="py-2 pr-4">{log.target_email || (log.target_user_id ? `User #${log.target_user_id}` : "—")}</td>
                 </tr>
               ))}
               {auditLogs.length === 0 && (
                 <tr>
-                  <td colSpan={5} className="py-4 text-center text-slate-500">
-                    No audit events recorded yet.
-                  </td>
+                  <td colSpan={5} className="py-4 text-center text-slate-500">No audit events recorded yet.</td>
                 </tr>
               )}
             </tbody>

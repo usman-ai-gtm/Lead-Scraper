@@ -1,71 +1,129 @@
 import { NextResponse } from "next/server";
+import { unstable_noStore as noStore } from "next/cache";
 import { getCurrentUserFromRequest } from "@/lib/serverless-auth";
 import { getNeonSql, isNeonConfigured } from "@/lib/neon-db";
-import { isMasterOwnerUser, logPrivateFeatureAudit } from "@/lib/private-features";
+import {
+  isMasterOwnerUser,
+  listPrivateFeaturesWithGrants,
+  logPrivateFeatureAudit,
+  PrivateFeatureAccessLevel,
+} from "@/lib/private-features";
 
 export const dynamic = "force-dynamic";
+export const fetchCache = "force-no-store";
+
+async function syncDynamicCatalogToPrivateFeatures(sql: any) {
+  const catalogRows = await sql
+    .query(
+      `SELECT feature_key, name, category, description, is_owner_controlled_release, sort_order
+       FROM feature_catalog
+       ORDER BY sort_order ASC`
+    )
+    .catch(() => []);
+
+  for (const row of catalogRows || []) {
+    const fk = String(row.feature_key || "").trim();
+    if (!fk) continue;
+    const isOwnerOnly =
+      Boolean(row.is_owner_controlled_release) ||
+      ["google_maps_research_studio", "google_sheets_mail_merge", "owner_live_research_studio"].includes(fk);
+    const defaultLevel: PrivateFeatureAccessLevel = isOwnerOnly ? "MASTER_OWNER_ONLY" : "SELECTED_CLIENTS";
+    const routeHint =
+      fk === "google_maps_research_studio"
+        ? "/app/admin/maps-research"
+        : fk === "google_sheets_mail_merge"
+        ? "/app/admin/mail-merge"
+        : fk === "owner_live_research_studio"
+        ? "/app/owner-research"
+        : fk === "contact_enrichment"
+        ? "/app/admin/business-enrichment"
+        : fk === "lead_distribution"
+        ? "/app/admin/lead-distribution"
+        : null;
+
+    await sql
+      .query(
+        `INSERT INTO private_features (feature_key, name, description, access_level, route_path, category, created_by_user_id)
+         VALUES ($1, $2, $3, $4, $5, $6, 2)
+         ON CONFLICT (feature_key) DO UPDATE SET
+           category = COALESCE(private_features.category, EXCLUDED.category),
+           description = COALESCE(private_features.description, EXCLUDED.description)`,
+        [
+          fk,
+          String(row.name || fk),
+          String(row.description || ""),
+          defaultLevel,
+          routeHint,
+          String(row.category || (isOwnerOnly ? "Owner Research" : "Workspace Tools")),
+        ]
+      )
+      .catch(() => {});
+  }
+}
 
 export async function GET(req: Request) {
+  noStore();
   const user = getCurrentUserFromRequest(req);
   if (!user) return NextResponse.json({ detail: "Authentication required" }, { status: 401 });
   if (!isMasterOwnerUser(user)) {
     return NextResponse.json({ detail: "Master Owner access required" }, { status: 403 });
   }
   if (!isNeonConfigured()) {
-    return NextResponse.json({ detail: "Database not configured" }, { status: 500 });
+    return NextResponse.json({ features: [], grants: [], auditLogs: [], clients: [] });
   }
 
   const sql = getNeonSql()!;
-  const [features, grants, auditLogs, clients, previewUsageRows] = await Promise.all([
-    sql.query("SELECT * FROM private_features ORDER BY id ASC"),
-    sql.query(
-      `SELECT pfa.*, u.email, u.username, u.full_name, u.account_type, u.plan, u.status
+  await syncDynamicCatalogToPrivateFeatures(sql);
+  const data = await listPrivateFeaturesWithGrants();
+
+  // Include ALL registered non-owner clients with active + revoked history visibility
+  const clients = await sql.query(
+    `SELECT u.id, u.email, u.username, u.full_name, u.role::text AS role, u.account_type::text AS account_type,
+            u.plan::text AS plan, u.status::text AS status, u.workspace_id, u.subscription_expires_at, u.created_at,
+            CASE WHEN UPPER(COALESCE(u.account_type::text, '')) = 'FREE_PREVIEW' OR UPPER(COALESCE(u.plan::text, '')) = 'FREE_PREVIEW'
+                 THEN TRUE ELSE FALSE END AS is_free_preview
+     FROM users u
+     WHERE UPPER(COALESCE(u.role::text, '')) != 'SUPER_ADMIN'
+       AND UPPER(COALESCE(u.account_type::text, '')) != 'MASTER_OWNER'
+       AND UPPER(COALESCE(u.plan::text, '')) != 'OWNER_LIFETIME'
+     ORDER BY u.created_at DESC, u.id DESC`
+  );
+
+  // Pull all active & revoked private_feature_access rows cleanly
+  const allAccessRows = await sql
+    .query(
+      `SELECT pfa.*, u.email, u.username, u.full_name, u.account_type::text AS account_type, u.plan::text AS plan, u.status::text AS status
        FROM private_feature_access pfa
-       LEFT JOIN users u ON u.id = pfa.user_id
-       ORDER BY pfa.updated_at DESC`
-    ),
-    sql.query(
-      `SELECT l.*, a.email as actor_email, t.email as target_email
-       FROM private_feature_audit_logs l
-       LEFT JOIN users a ON a.id = l.actor_user_id
-       LEFT JOIN users t ON t.id = l.target_user_id
-       ORDER BY l.created_at DESC LIMIT 100`
-    ),
-    // Fetch ALL non-owner real client accounts (paid, Google free-preview, pending, expired)
-    sql.query(
-      `SELECT id, username, email, full_name, company, role, account_type, plan, plan_type,
-              status, auth_provider, subscription_start, subscription_expires_at, workspace_id, created_at
-       FROM users
-       WHERE UPPER(COALESCE(account_type, '')) != 'MASTER_OWNER'
-         AND UPPER(COALESCE(role, '')) NOT IN ('SUPER_ADMIN', 'ADMIN')
-       ORDER BY id DESC`
-    ),
-    sql.query(
-      `SELECT user_id, COUNT(*)::int AS used_24h
-       FROM free_preview_maps_usage
-       WHERE created_at >= NOW() - INTERVAL '24 hours'
-       GROUP BY user_id`
-    ).catch(() => []),
-  ]);
+       JOIN users u ON u.id = pfa.user_id
+       ORDER BY pfa.updated_at DESC, pfa.id DESC`
+    )
+    .catch(() => data.grants || []);
 
-  const usageMap = new Map<number, number>();
-  for (const r of previewUsageRows) usageMap.set(Number(r.user_id), Number(r.used_24h || 0));
+  const enrichedClients = await Promise.all(
+    clients.map(async (c: any) => {
+      if (c.is_free_preview) {
+        const previewCounts = await sql
+          .query(
+            `SELECT COUNT(*)::int AS cnt FROM free_preview_maps_usage WHERE user_id = $1 AND created_at >= NOW() - INTERVAL '24 hours'`,
+            [c.id]
+          )
+          .catch(() => []);
+        const used24h = Number(previewCounts?.[0]?.cnt || 0);
+        return {
+          ...c,
+          preview_urls_used_24h: used24h,
+          preview_urls_remaining_24h: Math.max(0, 10 - used24h),
+        };
+      }
+      return c;
+    })
+  );
 
-  const enrichedClients = clients.map((c: any) => {
-    const used24h = usageMap.get(Number(c.id)) || 0;
-    const isFreePreview =
-      String(c.account_type || "").toUpperCase() === "FREE_PREVIEW" ||
-      String(c.plan || "").toUpperCase() === "FREE_PREVIEW" ||
-      String(c.status || "").toUpperCase() === "PREVIEW_ONLY";
-    return {
-      ...c,
-      is_free_preview: isFreePreview,
-      preview_urls_used_24h: used24h,
-      preview_urls_remaining_24h: Math.max(0, 10 - used24h),
-    };
+  return NextResponse.json({
+    ...data,
+    grants: allAccessRows,
+    clients: enrichedClients,
   });
-
-  return NextResponse.json({ features, grants, auditLogs, clients: enrichedClients });
 }
 
 export async function POST(req: Request) {
@@ -85,36 +143,104 @@ export async function POST(req: Request) {
     return NextResponse.json({ detail: "Invalid JSON" }, { status: 400 });
   }
 
+  const sql = getNeonSql()!;
+  const actorId = Number(user.id || user.sub || 2);
+
+  // Bulk Client Multi-Feature Grant / Revoke action (Part 2)
+  if (body.action === "bulk_client_update") {
+    const targetUserId = Number(body.client_user_id);
+    const featureKeys: string[] = Array.isArray(body.feature_keys)
+      ? body.feature_keys.map((k: any) => String(k).trim()).filter(Boolean)
+      : [];
+    const selectedSet = new Set(featureKeys);
+
+    if (!targetUserId || Number.isNaN(targetUserId)) {
+      return NextResponse.json({ detail: "Valid client_user_id required" }, { status: 400 });
+    }
+    const clientRows = await sql.query("SELECT id, workspace_id, email FROM users WHERE id = $1 LIMIT 1", [targetUserId]);
+    if (!clientRows?.[0]) {
+      return NextResponse.json({ detail: "Client account not found" }, { status: 404 });
+    }
+    const workspaceId = Number(clientRows[0].workspace_id || 1);
+
+    const allFeatures = await sql.query("SELECT feature_key, access_level FROM private_features");
+    for (const f of allFeatures) {
+      const fk = String(f.feature_key);
+      const shouldEnable = selectedSet.has(fk);
+      if (shouldEnable && String(f.access_level).toUpperCase() === "MASTER_OWNER_ONLY") {
+        // Automatically promote from MASTER_OWNER_ONLY -> SELECTED_CLIENTS so selected grant takes effect safely without opening ALL_CLIENTS
+        await sql.query(
+          "UPDATE private_features SET access_level = 'SELECTED_CLIENTS', updated_at = NOW() WHERE feature_key = $1",
+          [fk]
+        );
+      }
+
+      const prevRow = await sql
+        .query("SELECT is_active FROM private_feature_access WHERE feature_key = $1 AND user_id = $2 LIMIT 1", [fk, targetUserId])
+        .catch(() => []);
+      const wasActive = Boolean(prevRow?.[0]?.is_active);
+      if (shouldEnable || wasActive) {
+        await sql.query(
+          `INSERT INTO private_feature_access (feature_key, user_id, workspace_id, granted_by_user_id, is_active, updated_at)
+           VALUES ($1, $2, $3, $4, $5, NOW())
+           ON CONFLICT (feature_key, user_id) DO UPDATE SET
+             is_active = EXCLUDED.is_active,
+             granted_by_user_id = EXCLUDED.granted_by_user_id,
+             updated_at = NOW()`,
+          [fk, targetUserId, workspaceId, actorId, shouldEnable]
+        );
+        if (shouldEnable !== wasActive) {
+          await logPrivateFeatureAudit({
+            featureKey: fk,
+            actorUserId: actorId,
+            targetUserId,
+            action: shouldEnable ? "GRANT_CLIENT_ACCESS" : "REVOKE_CLIENT_ACCESS",
+            newState: { is_active: shouldEnable },
+          });
+        }
+      }
+    }
+
+    return NextResponse.json({
+      ok: true,
+      client_user_id: targetUserId,
+      active_feature_keys: featureKeys,
+    });
+  }
+
+  // Standard register new private feature (ALWAYS MASTER_OWNER_ONLY by default)
   const featureKey = String(body.feature_key || "")
     .trim()
     .toLowerCase()
     .replace(/[^a-z0-9_]+/g, "_");
   const name = String(body.name || "").trim();
   const description = String(body.description || "").trim();
-  const routePath = String(body.route_path || "").trim();
+  const routePath = String(body.route_path || "").trim() || null;
+  const category = String(body.category || "Owner Research").trim();
 
   if (!featureKey || !name) {
     return NextResponse.json({ detail: "feature_key and name are required" }, { status: 400 });
   }
 
-  const sql = getNeonSql()!;
-  const actorId = Number(user.id || user.sub || 2);
+  const inserted = await sql.query(
+    `INSERT INTO private_features (feature_key, name, description, access_level, route_path, category, created_by_user_id)
+     VALUES ($1, $2, $3, 'MASTER_OWNER_ONLY', $4, $5, $6)
+     ON CONFLICT (feature_key) DO UPDATE SET
+       name = EXCLUDED.name,
+       description = COALESCE(NULLIF(EXCLUDED.description, ''), private_features.description),
+       route_path = COALESCE(EXCLUDED.route_path, private_features.route_path),
+       category = EXCLUDED.category,
+       updated_at = NOW()
+     RETURNING *`,
+    [featureKey, name, description, routePath, category, actorId]
+  );
 
-  try {
-    const inserted = await sql.query(
-      `INSERT INTO private_features (feature_key, name, description, route_path, access_level, created_by_user_id)
-       VALUES ($1, $2, $3, $4, 'MASTER_OWNER_ONLY', $5)
-       RETURNING *`,
-      [featureKey, name, description || null, routePath || null, actorId]
-    );
-    await logPrivateFeatureAudit({
-      featureKey,
-      actorUserId: actorId,
-      action: "CREATE_FEATURE",
-      newState: { access_level: "MASTER_OWNER_ONLY", name },
-    });
-    return NextResponse.json({ feature: inserted[0] }, { status: 201 });
-  } catch (e: any) {
-    return NextResponse.json({ detail: e?.message || "Failed to create private feature" }, { status: 400 });
-  }
+  await logPrivateFeatureAudit({
+    featureKey,
+    actorUserId: actorId,
+    action: "CREATE_PRIVATE_FEATURE",
+    newState: inserted[0],
+  });
+
+  return NextResponse.json({ feature: inserted[0] }, { status: 201 });
 }

@@ -252,10 +252,12 @@ export async function POST(req: Request, context: { params: { id: string } }) {
       }
 
       const stepNumber = Number(rec.step_number || 1);
+      const activeSigId = rec.signature_id || camp.signature_id;
+      const sigHtml = await getSigHtml(activeSigId);
       const enforcePlainText = stepNumber === 1 && camp.plain_text_first_touch !== false;
-      const sigHtml = enforcePlainText ? "" : await getSigHtml(rec.signature_id || camp.signature_id);
+      const plainSig = sigHtml ? stripToPlainText(sigHtml.replace(/<br\s*\/?>/gi, "\n")) : "";
       const bodyPayload = enforcePlainText
-        ? stripToPlainText(rec.message)
+        ? `${stripToPlainText(rec.message)}${plainSig ? `\n\n--\n${plainSig}` : ""}`
         : composeColdEmailHtml(rec.message, sigHtml);
 
       if (dryRun) {

@@ -91,13 +91,130 @@ export async function POST(req: Request, { params }: RouteParams) {
 
     // Normalize CHANGE_SUBSCRIPTION onto authoritative tier actions
     if (action === "CHANGE_SUBSCRIPTION") {
-      const targetPlan = String(body.plan || "BASIC").toUpperCase();
-      if (targetPlan === "ANNUAL" || targetPlan === "LIFETIME") action = "ACTIVATE_ANNUAL";
-      else if (targetPlan === "CUSTOM") action = "ACTIVATE_CUSTOM";
-      else action = "ACTIVATE_BASIC";
+      const targetPlan = String(body.plan || body.plan_key || "STARTER").toUpperCase();
+      if (["STARTER", "PROFESSIONAL", "BUSINESS", "AGENCY"].includes(targetPlan)) {
+        action = "ASSIGN_OFFICIAL_PLAN";
+        body.plan_key = targetPlan;
+      } else if (targetPlan === "CUSTOM") {
+        action = "ACTIVATE_CUSTOM";
+      } else {
+        action = "ASSIGN_OFFICIAL_PLAN";
+        body.plan_key = "STARTER";
+      }
     }
 
     switch (action) {
+      case "ASSIGN_OFFICIAL_PLAN": {
+        const {
+          OFFICIAL_PLAN_ORDER,
+          OFFICIAL_PLAN_PRICES,
+          OFFICIAL_YEARLY_PRICES,
+          OFFICIAL_DEFAULT_QUOTAS,
+          getDefaultFeatureSetForPlan,
+        } = await import("@/lib/v3-entitlements");
+        const v3KeyRaw = String(body.plan_key || body.plan || "STARTER").toUpperCase();
+        if (!OFFICIAL_PLAN_ORDER.includes(v3KeyRaw as any)) {
+          return NextResponse.json({ detail: "Invalid official plan key." }, { status: 400 });
+        }
+        const v3Key = v3KeyRaw as "STARTER" | "PROFESSIONAL" | "BUSINESS" | "AGENCY";
+        const billingInterval = String(body.billing_interval || "monthly").toLowerCase() === "yearly" ? "yearly" : "monthly";
+        const billingCurrency = billingInterval === "yearly" ? "USD" : (String(body.billing_currency || "USD").toUpperCase() === "PKR" ? "PKR" : "USD");
+        const officialAmount =
+          billingInterval === "yearly"
+            ? OFFICIAL_YEARLY_PRICES[v3Key].amount
+            : OFFICIAL_PLAN_PRICES[v3Key][billingCurrency].amount;
+        const finalAmount =
+          body.custom_amount !== undefined && body.custom_amount !== null && !Number.isNaN(Number(body.custom_amount))
+            ? Number(Number(body.custom_amount).toFixed(2))
+            : officialAmount;
+        const durationDays = billingInterval === "yearly" ? 365 : 30;
+        const customExpiryIso = body.expires_at ? new Date(String(body.expires_at)).toISOString() : null;
+        const displayPrice =
+          billingInterval === "yearly"
+            ? OFFICIAL_YEARLY_PRICES[v3Key].display
+            : OFFICIAL_PLAN_PRICES[v3Key][billingCurrency].display;
+        const planLabel = `${v3Key.charAt(0) + v3Key.slice(1).toLowerCase()} (${displayPrice}/${billingInterval === "yearly" ? "yr" : "mo"})`;
+        const defaults = OFFICIAL_DEFAULT_QUOTAS[v3Key];
+        const v3Features = getDefaultFeatureSetForPlan(v3Key);
+        const featStr = JSON.stringify(v3Features);
+
+        await sql.query(
+          `INSERT INTO customer_subscriptions (
+             user_id, workspace_id, plan_key, billing_currency, billing_amount, billing_interval,
+             status, is_legacy, activated_at, expires_at, activated_by_user_id, notes, updated_at
+           ) VALUES ($1, $2, $3, $4, $5, $6, 'ACTIVE', FALSE, NOW(), COALESCE($7::timestamptz, NOW() + ($8 || ' days')::interval), $9, $10, NOW())
+           ON CONFLICT (user_id) DO UPDATE SET
+             plan_key = EXCLUDED.plan_key,
+             billing_currency = EXCLUDED.billing_currency,
+             billing_amount = EXCLUDED.billing_amount,
+             billing_interval = EXCLUDED.billing_interval,
+             status = 'ACTIVE',
+             is_legacy = FALSE,
+             activated_at = NOW(),
+             expires_at = EXCLUDED.expires_at,
+             activated_by_user_id = EXCLUDED.activated_by_user_id,
+             notes = EXCLUDED.notes,
+             updated_at = NOW()`,
+          [
+            clientId,
+            Number(client.workspace_id) || 1,
+            v3Key,
+            billingCurrency,
+            finalAmount,
+            billingInterval,
+            customExpiryIso,
+            String(durationDays),
+            Number(user.id || user.sub) || 2,
+            notes || `Owner assigned ${planLabel}`,
+          ]
+        );
+
+        await sql.query(
+          `UPDATE users
+           SET status = 'ACTIVE',
+               active = 1,
+               is_active = 1,
+               account_type = CASE WHEN COALESCE(account_type, '') IN ('', 'FREE_PREVIEW', 'CLIENT') THEN 'PAID_CLIENT' ELSE account_type END,
+               plan = $2::varchar,
+               plan_type = $2::text,
+               plan_label = $3::text,
+               custom_duration_value = $4,
+               custom_duration_unit = 'days',
+               custom_price_usd = $5,
+               suggested_price_usd = $5,
+               max_leads_quota = $6,
+               daily_email_limit = $7,
+               google_maps_enabled = TRUE,
+               features_json = $8::jsonb,
+               subscription_status = 'ACTIVE',
+               subscription_start = NOW(),
+               subscription_expires_at = COALESCE($9::timestamptz, NOW() + ($10 || ' days')::interval),
+               subscription_notes = COALESCE($11, subscription_notes),
+               updated_at = NOW()::text
+           WHERE id = $1`,
+          [
+            clientId,
+            v3Key,
+            planLabel,
+            durationDays,
+            billingCurrency === "USD" ? finalAmount : OFFICIAL_PLAN_PRICES[v3Key].USD.amount,
+            defaults.monthly_leads,
+            defaults.daily_emails,
+            featStr,
+            customExpiryIso,
+            String(durationDays),
+            notes || `Assigned ${planLabel}`,
+          ]
+        );
+
+        await sql.query(
+          `INSERT INTO subscription_history (user_id, workspace_id, previous_plan_key, new_plan_key, billing_currency, billing_amount, action, reason, actor_user_id)
+           VALUES ($1, $2, $3, $4, $5, $6, 'OWNER_ASSIGNED_PLAN', $7, $8)`,
+          [clientId, Number(client.workspace_id) || 1, client.plan || null, v3Key, billingCurrency, finalAmount, `${planLabel} (${billingInterval})`, Number(user.id || user.sub) || 2]
+        ).catch(() => {});
+        break;
+      }
+
       case "ACTIVATE_BASIC": {
         const basicFeaturesStr = JSON.stringify(BASIC_FEATURES);
         await sql.query(
@@ -170,11 +287,14 @@ export async function POST(req: Request, { params }: RouteParams) {
         if (!validUnits.includes(durationUnit)) {
           return NextResponse.json({ detail: "Invalid custom duration_unit." }, { status: 400 });
         }
+        if (durationUnit === "lifetime") {
+          return NextResponse.json(
+            { detail: "Lifetime Access plans are retired. Choose hours, days, weeks, months, or years." },
+            { status: 400 }
+          );
+        }
 
-        const durationValue =
-          durationUnit === "lifetime"
-            ? null
-            : Math.max(1, Math.floor(Number(body.duration_value ?? client.custom_duration_value) || 1));
+        const durationValue = Math.max(1, Math.floor(Number(body.duration_value ?? client.custom_duration_value) || 1));
 
         const preserveExistingFeatures =
           action === "EXTEND_CUSTOM" && Boolean(body.preserve_features) && body.features === undefined;
@@ -243,88 +363,51 @@ export async function POST(req: Request, { params }: RouteParams) {
             : `Custom (${durLabel} • $${customPriceUsd})`;
         const featJsonStr = JSON.stringify(normalizedFeatures);
 
-        if (durationUnit === "lifetime") {
-          await sql.query(
-            `UPDATE users
-             SET status = 'ACTIVE',
-                 active = 1,
-                 is_active = 1,
-                 account_type = CASE WHEN COALESCE(account_type, '') IN ('', 'FREE_PREVIEW', 'CLIENT') THEN 'PAID_CLIENT' ELSE account_type END,
-                 plan = 'CUSTOM',
-                 plan_type = 'CUSTOM',
-                 plan_label = $1,
-                 custom_duration_value = NULL,
-                 custom_duration_unit = 'lifetime',
-                 custom_price_usd = $2,
-                 suggested_price_usd = $3,
-                 daily_email_limit = $4,
-                 google_maps_enabled = $5,
-                 features_json = $6::jsonb,
-                 subscription_status = 'ACTIVE',
-                 subscription_start = CASE WHEN $7 THEN NOW() ELSE COALESCE(subscription_start, NOW()) END,
-                 subscription_expires_at = NULL,
-                 subscription_notes = COALESCE($8, subscription_notes),
-                 updated_at = NOW()::text
-             WHERE id = $9`,
-            [
-              planLabel,
-              customPriceUsd,
-              suggestedPriceUsd,
-              dailyEmailLimit,
-              googleMapsEnabled,
-              featJsonStr,
-              action === "ACTIVATE_CUSTOM",
-              notes,
-              clientId,
-            ]
-          );
-        } else {
-          // Authoritative PostgreSQL NOW() arithmetic — zero JS clock skew
-          await sql.query(
-            `UPDATE users
-             SET status = 'ACTIVE',
-                 active = 1,
-                 is_active = 1,
-                 account_type = CASE WHEN COALESCE(account_type, '') IN ('', 'FREE_PREVIEW', 'CLIENT') THEN 'PAID_CLIENT' ELSE account_type END,
-                 plan = 'CUSTOM',
-                 plan_type = 'CUSTOM',
-                 plan_label = $1,
-                 custom_duration_value = $2,
-                 custom_duration_unit = $3,
-                 custom_price_usd = $4,
-                 suggested_price_usd = $5,
-                 daily_email_limit = $6,
-                 google_maps_enabled = $7,
-                 features_json = $8::jsonb,
-                 max_leads_quota = $14,
-                 subscription_status = 'ACTIVE',
-                 subscription_start = CASE WHEN $9 THEN NOW() ELSE COALESCE(subscription_start, NOW()) END,
-                 subscription_expires_at = CASE
-                   WHEN $10 AND subscription_expires_at IS NOT NULL AND subscription_expires_at > NOW()
-                     THEN subscription_expires_at + ($11::bigint * INTERVAL '1 second')
-                   ELSE NOW() + ($11::bigint * INTERVAL '1 second')
-                 END,
-                 subscription_notes = COALESCE($12, subscription_notes),
-                 updated_at = NOW()::text
-             WHERE id = $13`,
-            [
-              planLabel,
-              durationValue,
-              durationUnit,
-              customPriceUsd,
-              suggestedPriceUsd,
-              dailyEmailLimit,
-              googleMapsEnabled,
-              featJsonStr,
-              action === "ACTIVATE_CUSTOM",
-              action === "EXTEND_CUSTOM",
-              deltaSec,
-              notes,
-              clientId,
-              computedMaxLeadsQuota,
-            ]
-          );
-        }
+        // Authoritative PostgreSQL NOW() arithmetic — zero JS clock skew
+        await sql.query(
+          `UPDATE users
+           SET status = 'ACTIVE',
+               active = 1,
+               is_active = 1,
+               account_type = CASE WHEN COALESCE(account_type, '') IN ('', 'FREE_PREVIEW', 'CLIENT') THEN 'PAID_CLIENT' ELSE account_type END,
+               plan = 'CUSTOM',
+               plan_type = 'CUSTOM',
+               plan_label = $1,
+               custom_duration_value = $2,
+               custom_duration_unit = $3,
+               custom_price_usd = $4,
+               suggested_price_usd = $5,
+               daily_email_limit = $6,
+               google_maps_enabled = $7,
+               features_json = $8::jsonb,
+               max_leads_quota = $14,
+               subscription_status = 'ACTIVE',
+               subscription_start = CASE WHEN $9 THEN NOW() ELSE COALESCE(subscription_start, NOW()) END,
+               subscription_expires_at = CASE
+                 WHEN $10 AND subscription_expires_at IS NOT NULL AND subscription_expires_at > NOW()
+                   THEN subscription_expires_at + ($11::bigint * INTERVAL '1 second')
+                 ELSE NOW() + ($11::bigint * INTERVAL '1 second')
+               END,
+               subscription_notes = COALESCE($12, subscription_notes),
+               updated_at = NOW()::text
+           WHERE id = $13`,
+          [
+            planLabel,
+            durationValue,
+            durationUnit,
+            customPriceUsd,
+            suggestedPriceUsd,
+            dailyEmailLimit,
+            googleMapsEnabled,
+            featJsonStr,
+            action === "ACTIVATE_CUSTOM",
+            action === "EXTEND_CUSTOM",
+            deltaSec,
+            notes,
+            clientId,
+            computedMaxLeadsQuota,
+          ]
+        );
         break;
       }
 

@@ -9,6 +9,9 @@ import {
   consumeV3Quota,
 } from "@/lib/v3-entitlements";
 import { callUnifiedAiRouter } from "@/lib/ai-router";
+import { executeMultiProviderSearch } from "@/lib/search-providers";
+import { cleanDomain, isSocialOrDirectoryHost } from "@/lib/enrichment-website-researcher";
+import { sanitizeSnippet } from "@/lib/enrichment-intelligence";
 
 export interface WorkflowNode {
   id: string;
@@ -58,7 +61,8 @@ export const WORKFLOW_NODE_CATALOG: NodeTypeMeta[] = [
   { type: "logic_retry_error", label: "Retry / Error Guard", category: "LOGIC", requiredFeature: "workflow_advanced_nodes", minPlan: "PROFESSIONAL", description: "Wrap downstream action state with fallback status tag.", defaultConfig: { max_retries: 2 } },
 
   // GTM Actions
-  { type: "gtm_save_lead", label: "Save Lead to DB", category: "GTM", requiredFeature: "saved_leads", minPlan: "STARTER", description: "Insert or update prospect into workspace Saved Leads.", defaultConfig: { source: "Workflow Automation" } },
+  { type: "gtm_discover_leads", label: "Discover Leads (Keyword / Batch)", category: "GTM", requiredFeature: "lead_scraper", minPlan: "STARTER", description: "Run real multi-provider business discovery across supplied keywords or CSV list.", defaultConfig: { keywords: [], num_results_per_keyword: 5, country_code: "us" } },
+  { type: "gtm_save_lead", label: "Save Lead to DB", category: "GTM", requiredFeature: "saved_leads", minPlan: "STARTER", description: "Insert or update prospect(s) into workspace Saved Leads.", defaultConfig: { source: "Workflow Automation" } },
   { type: "gtm_crm_stage", label: "Create / Update CRM Deal", category: "GTM", requiredFeature: "basic_crm", minPlan: "STARTER", description: "Upsert prospect deal stage inside CRM Pipeline.", defaultConfig: { stage: "Qualified", amount: 1500 } },
   { type: "gtm_ai_draft", label: "AI Email Draft", category: "AI", requiredFeature: "ai_email_basic", minPlan: "STARTER", description: "Generate B2B outreach subject and personalized email body.", defaultConfig: { tone: "concise executive", goal: "Book a 10-minute discovery call" } },
   { type: "gtm_enrich_contact", label: "Website Contact Enrichment", category: "GTM", requiredFeature: "workflow_advanced_nodes", minPlan: "PROFESSIONAL", description: "Crawl prospect URL for public email addresses and phones.", defaultConfig: {} },
@@ -297,7 +301,7 @@ export async function analyzeNegativeReviewsHeuristicAndAi(inputPayload: any, of
   const businessName = String(inputPayload?.business_name || inputPayload?.company_name || "Target Business");
 
   const painCategories: Array<{ theme: string; keywords: string[]; hook: string }> = [
-    { theme: "Slow Response / Missed Calls", keywords: ["wait", "no reply", "never answered", "slow", "response", "rude", "ignored"], hook: "Instant AI-assisted lead capture & automated callback SLAs" },
+    { theme: "Slow Response / Missed Calls", keywords: ["wait", "no reply", "no response", "never answered", "never called back", "didn't call back", "follow-up", "follow up", "slow", "response", "rude", "ignored"], hook: "Instant AI-assisted lead capture & automated callback SLAs" },
     { theme: "Broken Website / Booking Friction", keywords: ["website", "booking", "broken", "outdated", "mobile", "form", "schedule"], hook: "Conversion-focused booking & mobile speed overhaul" },
     { theme: "Pricing / Billing Confusion", keywords: ["overcharged", "hidden fee", "refund", "invoice", "billing"], hook: "Transparent digital quoting & automated client invoicing" },
     { theme: "Staffing / Scheduling Delays", keywords: ["late", "cancelled", "rescheduled", "unorganized", "appointment"], hook: "Automated SMS/email reminder & calendar dispatch workflows" },
@@ -413,7 +417,108 @@ export async function executeWorkflowGraph(params: {
             current.data && Object.keys(current.data).length > 0
               ? current.data
               : cfg.sample_input || { triggered_at: new Date().toISOString() };
-          stepOutput = { ...base, _trigger: node.type, _triggered_at: new Date().toISOString() };
+          let normalizedKeywords: string[] = [];
+          if (Array.isArray(base.keywords)) {
+            normalizedKeywords = base.keywords.map((k: any) => String(k || "").trim()).filter(Boolean);
+          } else if (typeof base.keywords === "string") {
+            normalizedKeywords = base.keywords.split(/\r?\n|,/).map((k: string) => k.trim()).filter(Boolean);
+          } else if (typeof base.keyword === "string" && base.keyword.trim()) {
+            normalizedKeywords = [base.keyword.trim()];
+          }
+          stepOutput = {
+            ...base,
+            ...(normalizedKeywords.length > 0 ? { keywords: normalizedKeywords } : {}),
+            _trigger: node.type,
+            _triggered_at: new Date().toISOString(),
+            counts: {
+              processed: Array.isArray(base.items) ? base.items.length : normalizedKeywords.length || 1,
+              created: 0,
+              skipped: 0,
+              failed: 0,
+              saved: 0,
+            },
+          };
+          break;
+        }
+        case "gtm_discover_leads": {
+          const rawKeywords: string[] = [];
+          const pushKws = (val: any) => {
+            if (Array.isArray(val)) {
+              for (const x of val) {
+                const s = String(x || "").trim();
+                if (s && !rawKeywords.includes(s)) rawKeywords.push(s);
+              }
+            } else if (typeof val === "string") {
+              for (const part of val.split(/\r?\n/)) {
+                const s = part.trim();
+                if (s && !rawKeywords.includes(s)) rawKeywords.push(s);
+              }
+            }
+          };
+          pushKws(current.data?.keywords ?? current.data?.keyword);
+          pushKws(cfg.keywords ?? cfg.keyword);
+          if (rawKeywords.length === 0) {
+            throw new Error("Keyword input missing: enter at least one business search keyword in Trigger Input or node config.");
+          }
+          const numPerKw = Math.max(1, Math.min(15, Number(cfg.num_results_per_keyword || 5)));
+          const countryCode = String(cfg.country_code || current.data?.country_code || "us").toLowerCase();
+          const allItems: any[] = [];
+          const providerErrors: string[] = [];
+          const seenDomains = new Set<string>();
+          let skippedDuplicates = 0;
+
+          for (const kw of rawKeywords.slice(0, 10)) {
+            const searchRes = await executeMultiProviderSearch(kw, { numResults: numPerKw, countryCode });
+            if (searchRes.error && (!searchRes.results || searchRes.results.length === 0)) {
+              providerErrors.push(`${kw}: ${searchRes.error}`);
+              continue;
+            }
+            for (const r of searchRes.results || []) {
+              const dom = cleanDomain(r.link);
+              if (!dom || isSocialOrDirectoryHost(dom)) {
+                skippedDuplicates++;
+                continue;
+              }
+              if (seenDomains.has(dom)) {
+                skippedDuplicates++;
+                continue;
+              }
+              seenDomains.add(dom);
+              allItems.push({
+                business_name: sanitizeSnippet(r.title).split(/[-|]/)[0].trim() || dom,
+                website: `https://${dom}`,
+                domain: dom,
+                source_url: r.link,
+                snippet: r.snippet || "",
+                keyword: kw,
+                search_provider: searchRes.providerUsed,
+                country: countryCode === "uk" || countryCode === "gb" ? "United Kingdom" : "United States",
+              });
+            }
+          }
+
+          if (allItems.length === 0) {
+            throw new Error(
+              providerErrors.length > 0
+                ? `Search discovery returned 0 business domains (${providerErrors.join("; ")})`
+                : `No official business websites matched across ${rawKeywords.length} keyword(s).`
+            );
+          }
+
+          stepOutput = {
+            ...current.data,
+            keywords: rawKeywords,
+            ...(allItems[0] || {}),
+            items: allItems,
+            errors: providerErrors,
+            counts: {
+              processed: rawKeywords.length,
+              created: allItems.length,
+              skipped: skippedDuplicates,
+              failed: providerErrors.length,
+              saved: 0,
+            },
+          };
           break;
         }
         case "logic_if_else": {
@@ -441,7 +546,20 @@ export async function executeWorkflowGraph(params: {
         case "logic_filter": {
           const items = Array.isArray(current.data?.items) ? current.data.items : Array.isArray(current.data) ? current.data : [current.data];
           const filtered = items.filter((item: any) => evaluateRule(item, String(cfg.field || ""), String(cfg.operator || "exists"), cfg.value));
-          stepOutput = Array.isArray(current.data) ? filtered : { ...current.data, items: filtered };
+          stepOutput = Array.isArray(current.data)
+            ? filtered
+            : {
+                ...current.data,
+                ...(filtered[0] || {}),
+                items: filtered,
+                counts: {
+                  processed: items.length,
+                  created: filtered.length,
+                  skipped: Math.max(0, items.length - filtered.length),
+                  failed: 0,
+                  saved: 0,
+                },
+              };
           break;
         }
         case "logic_sort": {
@@ -484,82 +602,216 @@ export async function executeWorkflowGraph(params: {
           break;
         }
         case "gtm_save_lead": {
+          const inputList: any[] = Array.isArray(current.data?.items) && current.data.items.length > 0
+            ? current.data.items
+            : [current.data];
+          const updatedList: any[] = [];
+          let createdCnt = 0;
+          let skippedCnt = 0;
+          let failedCnt = 0;
+
           if (sql) {
-            const bName = String(current.data?.business_name || current.data?.company_name || "Workflow Prospect").slice(0, 180);
-            const email = current.data?.email ? String(current.data.email).trim().slice(0, 180) : null;
-            const website = current.data?.website ? String(current.data.website).trim().slice(0, 240) : null;
-            const ins = await sql.query(
-              `INSERT INTO leads (workspace_id, business_name, email, phone, website, source, country, city, created_at)
-               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW()::text)
-               RETURNING id, business_name`,
-              [
-                access.workspaceId,
-                bName,
-                email,
-                current.data?.phone ? String(current.data.phone).slice(0, 80) : null,
-                website,
-                String(cfg.source || "Workflow Automation"),
-                String(current.data?.country || "United States"),
-                String(current.data?.city || ""),
-              ]
-            );
-            stepOutput = { ...current.data, saved_lead_id: ins[0]?.id };
+            for (const item of inputList.slice(0, 50)) {
+              const bName = String(item?.business_name || item?.company_name || "").trim().slice(0, 180);
+              const email = item?.email ? String(item.email).trim().slice(0, 180) : null;
+              const website = item?.website ? String(item.website).trim().slice(0, 240) : null;
+              const dom = item?.domain || (website ? cleanDomain(website) : null);
+              if (!bName && !website && !email) {
+                failedCnt++;
+                continue;
+              }
+              const existing = dom
+                ? await sql.query("SELECT id FROM leads WHERE workspace_id = $1 AND domain = $2 LIMIT 1", [access.workspaceId, dom]).catch(() => [])
+                : [];
+              if (existing?.[0]?.id) {
+                if (email) {
+                  await sql.query("UPDATE leads SET email = COALESCE(email, $1), updated_at = NOW()::text WHERE id = $2", [email, existing[0].id]).catch(() => {});
+                }
+                skippedCnt++;
+                updatedList.push({ ...item, saved_lead_id: Number(existing[0].id), lead_action: "existing_reused" });
+              } else {
+                const ins = await sql.query(
+                  `INSERT INTO leads (workspace_id, business_name, email, phone, website, domain, search_keyword, snippet, source_url, source, country, city, created_at)
+                   VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NOW()::text)
+                   RETURNING id, business_name`,
+                  [
+                    access.workspaceId,
+                    bName || dom || "Workflow Prospect",
+                    email,
+                    item?.phone ? String(item.phone).slice(0, 80) : null,
+                    website,
+                    dom,
+                    item?.keyword ? String(item.keyword).slice(0, 200) : null,
+                    item?.snippet ? String(item.snippet).slice(0, 400) : null,
+                    item?.source_url || website,
+                    String(cfg.source || "Workflow Automation"),
+                    String(item?.country || "United States"),
+                    String(item?.city || ""),
+                  ]
+                );
+                createdCnt++;
+                updatedList.push({ ...item, saved_lead_id: Number(ins[0]?.id), lead_action: "created" });
+              }
+            }
           }
+          stepOutput = Array.isArray(current.data?.items)
+            ? {
+                ...current.data,
+                ...(updatedList[0] || {}),
+                items: updatedList,
+                counts: {
+                  processed: inputList.length,
+                  created: createdCnt,
+                  skipped: skippedCnt,
+                  failed: failedCnt,
+                  saved: createdCnt,
+                },
+              }
+            : {
+                ...(updatedList[0] || current.data),
+                counts: { processed: 1, created: createdCnt, skipped: skippedCnt, failed: failedCnt, saved: createdCnt },
+              };
           break;
         }
         case "gtm_crm_stage": {
+          const inputList: any[] = Array.isArray(current.data?.items) && current.data.items.length > 0
+            ? current.data.items
+            : [current.data];
+          const updatedList: any[] = [];
+          let createdCnt = 0;
+          let skippedCnt = 0;
+
           if (sql) {
-            const title = String(current.data?.deal_title || `${current.data?.business_name || "Prospect"} - Workflow Opportunity`).slice(0, 180);
             const stage = String(cfg.stage || "Qualified");
-            const amount = Number(cfg.amount ?? current.data?.amount ?? 1500) || 1500;
-            const ins = await sql.query(
-              `INSERT INTO crm_deals (workspace_id, title, stage, amount, probability, owner, lead_id, source_lead_url, created_at)
-               VALUES ($1, $2, $3, $4, 60, $5, $6, $7, NOW()::text)
-               RETURNING id, stage`,
-              [
-                access.workspaceId,
-                title,
-                stage,
-                amount,
-                access.userRecord?.full_name || "Automation",
-                current.data?.saved_lead_id || current.data?.lead_id || null,
-                current.data?.website || null,
-              ]
-            );
-            stepOutput = { ...current.data, crm_deal_id: ins[0]?.id, crm_stage: stage };
+            for (const item of inputList.slice(0, 50)) {
+              const title = String(item?.deal_title || `${item?.business_name || "Prospect"} - Workflow Opportunity`).slice(0, 180);
+              const amount = Number(cfg.amount ?? item?.amount ?? 1500) || 1500;
+              const leadIdVal = item?.saved_lead_id || item?.lead_id || null;
+              const existingDeal = leadIdVal
+                ? await sql.query("SELECT id, stage FROM crm_deals WHERE workspace_id = $1 AND lead_id = $2 LIMIT 1", [access.workspaceId, leadIdVal]).catch(() => [])
+                : [];
+              if (existingDeal?.[0]?.id) {
+                skippedCnt++;
+                updatedList.push({ ...item, crm_deal_id: existingDeal[0].id, crm_stage: existingDeal[0].stage, crm_action: "existing" });
+              } else {
+                const ins = await sql.query(
+                  `INSERT INTO crm_deals (workspace_id, title, stage, amount, probability, owner, lead_id, source_lead_url, created_at)
+                   VALUES ($1, $2, $3, $4, 60, $5, $6, $7, NOW()::text)
+                   RETURNING id, stage`,
+                  [
+                    access.workspaceId,
+                    title,
+                    stage,
+                    amount,
+                    access.userRecord?.full_name || "Automation",
+                    leadIdVal,
+                    item?.website || null,
+                  ]
+                );
+                createdCnt++;
+                updatedList.push({ ...item, crm_deal_id: ins[0]?.id, crm_stage: stage, crm_action: "created" });
+              }
+            }
           }
+          stepOutput = Array.isArray(current.data?.items)
+            ? {
+                ...current.data,
+                ...(updatedList[0] || {}),
+                items: updatedList,
+                counts: { processed: inputList.length, created: createdCnt, skipped: skippedCnt, failed: 0, saved: createdCnt },
+              }
+            : {
+                ...(updatedList[0] || current.data),
+                counts: { processed: 1, created: createdCnt, skipped: skippedCnt, failed: 0, saved: createdCnt },
+              };
           break;
         }
         case "gtm_ai_draft": {
-          const bName = String(current.data?.business_name || "Prospect");
-          let draft = `Subject: Quick idea for ${bName}\n\nHi ${bName} team,\nWe help teams in your niche automate qualified B2B pipeline and follow-ups. Open to a brief 10-minute chat this week?`;
-          const aiRes = await callUnifiedAiRouter(
-            `Business: ${bName}\nWebsite: ${current.data?.website || "N/A"}\nTone: ${cfg.tone || "professional"}\nGoal: ${cfg.goal || "book call"}`,
-            { systemPrompt: "Write concise B2B cold outreach copy." }
-          ).catch(() => ({ ok: false, text: "" }));
-          if (aiRes.ok && aiRes.text) draft = aiRes.text.trim();
-          stepOutput = { ...current.data, email_draft: draft };
+          const inputList: any[] = Array.isArray(current.data?.items) && current.data.items.length > 0
+            ? current.data.items
+            : [current.data];
+          const updatedList: any[] = [];
+          let createdCnt = 0;
+          let failedCnt = 0;
+
+          for (const item of inputList.slice(0, 10)) {
+            const bName = String(item?.business_name || "Prospect");
+            let draft = "";
+            const aiRes = await callUnifiedAiRouter(
+              `Business: ${bName}\nWebsite: ${item?.website || "N/A"}\nEvidence: ${item?.snippet || "N/A"}\nTone: ${cfg.tone || "professional"}\nGoal: ${cfg.goal || "book call"}`,
+              { systemPrompt: "Write concise B2B cold outreach copy anchored strictly to observed business details." }
+            ).catch(() => ({ ok: false, text: "" }));
+            if (aiRes.ok && aiRes.text) {
+              draft = aiRes.text.trim();
+              createdCnt++;
+            } else {
+              draft = `Subject: Question about ${bName}\n\nHi ${bName} team,\nSaw ${item?.website || "your business"} and wanted to share how we organize B2B lead follow-ups without extra manual admin. Open to a brief look?`;
+              failedCnt++;
+            }
+            updatedList.push({ ...item, email_draft: draft });
+          }
+          stepOutput = Array.isArray(current.data?.items)
+            ? {
+                ...current.data,
+                ...(updatedList[0] || {}),
+                items: updatedList,
+                counts: { processed: updatedList.length, created: createdCnt, skipped: 0, failed: failedCnt, saved: 0 },
+              }
+            : {
+                ...(updatedList[0] || current.data),
+                counts: { processed: 1, created: createdCnt, skipped: 0, failed: failedCnt, saved: 0 },
+              };
           break;
         }
         case "gtm_enrich_contact": {
-          const targetUrl = String(current.data?.website || cfg.website || "").trim();
-          let discoveredEmails: string[] = [];
-          if (targetUrl) {
+          const inputList: any[] = Array.isArray(current.data?.items) && current.data.items.length > 0
+            ? current.data.items
+            : [current.data];
+          const updatedList: any[] = [];
+          let foundCnt = 0;
+          let skippedCnt = 0;
+          let failedCnt = 0;
+
+          for (const item of inputList.slice(0, 12)) {
+            const targetUrl = String(item?.website || cfg.website || "").trim();
+            let discoveredEmails: string[] = [];
+            if (!targetUrl) {
+              skippedCnt++;
+              updatedList.push(item);
+              continue;
+            }
             try {
               const safeUrl = await assertSafeOutboundHttpUrl(targetUrl.startsWith("http") ? targetUrl : `https://${targetUrl}`);
               const resp = await fetch(safeUrl.toString(), { signal: AbortSignal.timeout(4000) });
               if (resp.ok) {
                 const html = await resp.text();
                 const matches = html.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g) || [];
-                discoveredEmails = Array.from(new Set(matches)).slice(0, 5);
+                discoveredEmails = Array.from(new Set(matches.filter((m) => !/\.png$|\.jpg$|\.svg$|\.webp$/i.test(m)))).slice(0, 5);
+                if (discoveredEmails.length > 0) foundCnt++;
+                else skippedCnt++;
+              } else {
+                failedCnt++;
               }
-            } catch {}
+            } catch {
+              failedCnt++;
+            }
+            updatedList.push({
+              ...item,
+              enriched_emails: discoveredEmails,
+              email: item?.email || discoveredEmails[0] || null,
+            });
           }
-          stepOutput = {
-            ...current.data,
-            enriched_emails: discoveredEmails,
-            email: current.data?.email || discoveredEmails[0] || null,
-          };
+          stepOutput = Array.isArray(current.data?.items)
+            ? {
+                ...current.data,
+                ...(updatedList[0] || {}),
+                items: updatedList,
+                counts: { processed: updatedList.length, created: foundCnt, skipped: skippedCnt, failed: failedCnt, saved: 0 },
+              }
+            : {
+                ...(updatedList[0] || current.data),
+                counts: { processed: 1, created: foundCnt, skipped: skippedCnt, failed: failedCnt, saved: 0 },
+              };
           break;
         }
         case "gtm_review_intelligence": {
@@ -587,7 +839,7 @@ export async function executeWorkflowGraph(params: {
         case "gtm_lead_distribute": {
           if (sql) {
             const senders = await sql
-              .query("SELECT id, sender_email FROM email_accounts WHERE workspace_id = $1 AND is_active = 1 LIMIT 10", [access.workspaceId])
+              .query("SELECT id, sender_email FROM email_accounts WHERE workspace_id = $1 AND is_active = 1 ORDER BY id ASC", [access.workspaceId])
               .catch(() => []);
             const chosen = senders.length > 0 ? senders[guard % senders.length] : null;
             stepOutput = {
@@ -743,28 +995,28 @@ export function getDefaultWorkflowTemplates() {
   return [
     {
       id: "tpl_starter_crm_triage",
-      name: "Starter: Lead Triage -> IF Email -> Save & CRM Deal",
+      name: "Starter: Keywords -> Lead Discovery -> Filter -> Save & CRM",
       min_plan: "STARTER",
-      description: "Filters incoming lead payload for email presence, saves lead, generates an AI outreach draft, and opens CRM deal.",
+      description: "Searches businesses from your keywords, filters domains with contacts, saves real leads, and creates CRM deals.",
       nodes: [
-        { id: "n1", type: "trigger_manual", label: "Manual Lead Input", category: "TRIGGER", position: { x: 60, y: 120 }, config: { sample_input: { business_name: "Apex Logistics LLC", email: "ops@apexlogistics.example", website: "https://apexlogistics.example", country: "United States" } } },
-        { id: "n2", type: "logic_if_else", label: "Has Work Email?", category: "LOGIC", position: { x: 320, y: 120 }, config: { field: "email", operator: "contains", value: "@" } },
-        { id: "n3", type: "gtm_save_lead", label: "Save to Leads DB", category: "GTM", position: { x: 580, y: 60 }, config: { source: "Starter Workflow" } },
-        { id: "n4", type: "gtm_crm_stage", label: "Add to CRM Qualified", category: "GTM", position: { x: 840, y: 60 }, config: { stage: "Qualified", amount: 2500 } },
-        { id: "n5", type: "logic_stop", label: "Skip Missing Email", category: "LOGIC", position: { x: 580, y: 210 }, config: { final_status: "SKIPPED_NO_EMAIL" } },
+        { id: "n1", type: "trigger_manual", label: "Keyword Batch Input", category: "TRIGGER", position: { x: 40, y: 120 }, config: { sample_input: { keywords: ["dental clinics in austin tx"] } } },
+        { id: "n2", type: "gtm_discover_leads", label: "Discover Leads", category: "GTM", position: { x: 280, y: 120 }, config: { num_results_per_keyword: 5, country_code: "us" } },
+        { id: "n3", type: "logic_filter", label: "Has Website?", category: "LOGIC", position: { x: 520, y: 120 }, config: { field: "website", operator: "exists" } },
+        { id: "n4", type: "gtm_save_lead", label: "Save Leads to DB", category: "GTM", position: { x: 760, y: 120 }, config: { source: "Workflow Lead Discovery" } },
+        { id: "n5", type: "gtm_crm_stage", label: "Add CRM Deals", category: "GTM", position: { x: 1000, y: 120 }, config: { stage: "Qualified", amount: 1500 } },
       ],
       edges: [
         { id: "e1", source: "n1", target: "n2", condition: "default" },
-        { id: "e2", source: "n2", target: "n3", condition: "true" },
+        { id: "e2", source: "n2", target: "n3", condition: "default" },
         { id: "e3", source: "n3", target: "n4", condition: "default" },
-        { id: "e4", source: "n2", target: "n5", condition: "false" },
+        { id: "e4", source: "n4", target: "n5", condition: "default" },
       ],
     },
     {
       id: "tpl_prof_enrich_webhook",
-      name: "Professional: Webhook -> Website Enrichment -> Sequence",
+      name: "Professional: Webhook -> Website Enrichment -> AI Draft -> Sequence",
       min_plan: "PROFESSIONAL",
-      description: "Receives inbound prospect webhook, crawls site for public emails, drafts AI outreach & enqueues sequence.",
+      description: "Receives inbound prospect webhook or keyword list, crawls sites for public emails, drafts AI outreach & enqueues sequence.",
       nodes: [
         { id: "n1", type: "trigger_webhook", label: "Inbound Lead Webhook", category: "TRIGGER", position: { x: 60, y: 130 }, config: {} },
         { id: "n2", type: "gtm_enrich_contact", label: "Crawl Website Contacts", category: "GTM", position: { x: 330, y: 130 }, config: {} },
@@ -781,9 +1033,9 @@ export function getDefaultWorkflowTemplates() {
       id: "tpl_business_reviews_js",
       name: "Business: Review Intelligence + JS Transform + Distribute",
       min_plan: "BUSINESS",
-      description: "Extracts negative review complaints, enriches priority in isolated Node VM sandbox & routes to reps.",
+      description: "Extracts negative review complaints from supplied customer feedback, scores priority in isolated Node VM sandbox & routes to reps.",
       nodes: [
-        { id: "n1", type: "trigger_manual", label: "Prospect + Review Input", category: "TRIGGER", position: { x: 50, y: 130 }, config: { sample_input: { business_name: "Metro Dental Clinic", rating: 3.4, reviews_text: "Customers complain about unanswered phone calls and broken online booking form." } } },
+        { id: "n1", type: "trigger_manual", label: "Prospect + Review Input", category: "TRIGGER", position: { x: 50, y: 130 }, config: {} },
         { id: "n2", type: "gtm_review_intelligence", label: "Negative Review Analyzer", category: "AI", position: { x: 310, y: 130 }, config: { offer_focus: "Patient Booking & Missed-Call Automation" } },
         { id: "n3", type: "code_js", label: "Sandboxed JS Priority Score", category: "CODE", position: { x: 580, y: 130 }, config: { code: "return { ...input, urgency_score: (input.review_intelligence?.severity === 'HIGH_URGENCY' ? 95 : 65), processed_in_vm: true };" } },
         { id: "n4", type: "gtm_lead_distribute", label: "Distribute to Team Sender", category: "GTM", position: { x: 850, y: 130 }, config: { strategy: "round_robin" } },

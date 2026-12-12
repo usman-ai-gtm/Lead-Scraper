@@ -125,6 +125,7 @@ export async function POST(req: Request) {
     const {
       OFFICIAL_PLAN_ORDER,
       OFFICIAL_PLAN_PRICES,
+      OFFICIAL_YEARLY_PRICES,
       OFFICIAL_DEFAULT_QUOTAS,
       getDefaultFeatureSetForPlan,
       getPlanCatalog,
@@ -138,16 +139,28 @@ export async function POST(req: Request) {
     }
 
     const planKey = requestedPlanRaw as "STARTER" | "PROFESSIONAL" | "BUSINESS" | "AGENCY";
+    const billingInterval = String(formData.get("billing_interval") || "monthly").trim().toLowerCase() === "yearly" ? "yearly" : "monthly";
     const requestedCurrencyRaw = String(formData.get("currency") || "USD").trim().toUpperCase();
-    const billingCurrency = requestedCurrencyRaw === "PKR" ? "PKR" : "USD";
+    const billingCurrency = billingInterval === "yearly" ? "USD" : (requestedCurrencyRaw === "PKR" ? "PKR" : "USD");
 
-    // Look up authoritative PKR / USD plan price directly from DB (or seeded official fallback)
+    // Look up authoritative PKR / USD Monthly or Yearly plan price directly from DB (or official fallback)
     const catalog = await getPlanCatalog({ includeLegacy: false });
     const dbPlan = catalog.plans.find((p: any) => p.plan_key === planKey);
-    const dbPriceEntry = dbPlan?.prices?.[billingCurrency];
-    const quotedAmount = dbPriceEntry ? Number(dbPriceEntry.amount) : OFFICIAL_PLAN_PRICES[planKey][billingCurrency].amount;
-    const displayPrice = dbPriceEntry ? String(dbPriceEntry.display_price) : OFFICIAL_PLAN_PRICES[planKey][billingCurrency].display;
-    const planLabel = `${dbPlan?.name || planKey} (${displayPrice}/mo · ${billingCurrency})`;
+    const dbPriceEntry =
+      billingInterval === "yearly"
+        ? dbPlan?.prices_by_interval?.yearly?.USD
+        : dbPlan?.prices_by_interval?.monthly?.[billingCurrency] || dbPlan?.prices?.[billingCurrency];
+    const quotedAmount = dbPriceEntry
+      ? Number(dbPriceEntry.amount)
+      : billingInterval === "yearly"
+      ? OFFICIAL_YEARLY_PRICES[planKey].amount
+      : OFFICIAL_PLAN_PRICES[planKey][billingCurrency].amount;
+    const displayPrice = dbPriceEntry
+      ? String(dbPriceEntry.display_price)
+      : billingInterval === "yearly"
+      ? OFFICIAL_YEARLY_PRICES[planKey].display
+      : OFFICIAL_PLAN_PRICES[planKey][billingCurrency].display;
+    const planLabel = `${dbPlan?.name || planKey} (${displayPrice}/${billingInterval === "yearly" ? "yr" : "mo"} · ${billingCurrency})`;
     const priceUsdEquivalent =
       billingCurrency === "USD"
         ? quotedAmount
@@ -202,7 +215,7 @@ export async function POST(req: Request) {
       paymentMethodName,
       paymentReference,
       customerNote,
-      customDurationValue: 30,
+      customDurationValue: billingInterval === "yearly" ? 365 : 30,
       customDurationUnit: "days",
       customFeaturesJson: planFeatures,
       safeFilename,
@@ -211,13 +224,13 @@ export async function POST(req: Request) {
       buffer: rawBuf,
     });
 
-    // Store explicit v3 columns cleanly
+    // Store explicit v3 + interval columns cleanly
     const sqlSub = getNeonSql();
     if (sqlSub && submission?.id) {
       await sqlSub
         .query(
-          `UPDATE payment_submissions SET requested_plan_key = $2, billing_currency = $3, quoted_amount = $4 WHERE id = $1`,
-          [submission.id, planKey, billingCurrency, quotedAmount]
+          `UPDATE payment_submissions SET requested_plan_key = $2, billing_currency = $3, quoted_amount = $4, billing_interval = $5 WHERE id = $1`,
+          [submission.id, planKey, billingCurrency, quotedAmount, billingInterval]
         )
         .catch(() => {});
     }

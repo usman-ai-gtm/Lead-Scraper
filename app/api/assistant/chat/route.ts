@@ -7,6 +7,7 @@ import {
   isNeonConfigured,
 } from "@/lib/neon-db";
 import { getCurrentUserFromRequest, verifyClientActiveSubscription } from "@/lib/serverless-auth";
+import { resolveProviderKey } from "@/lib/provider-credentials";
 
 export const dynamic = "force-dynamic";
 
@@ -191,7 +192,7 @@ export async function POST(req: Request) {
       { label: "Cold Email Composer", url: "/app/outreach" },
     ];
 
-    const apiKey = (process.env.GEMINI_API_KEY || "").trim();
+    const apiKey = await resolveProviderKey("gemini", "GEMINI_API_KEY");
     if (!apiKey || apiKey.length < 10) {
       const fallbackReply = `**Workspace Summary (${wsCtx.plan_label}):**\n• Saved Leads: **${wsCtx.total_leads}** total (**${wsCtx.today_leads}** added today)\n• Connected Gmail Accounts: **${wsCtx.connected_gmails}**\n• Business Profile: ${wsCtx.profile?.business_name ? `Configured (${wsCtx.profile.business_name})` : "Not set yet — describe your business under Business Profile!"}\n\nTo generate custom strategies, personalized emails, or translations, ask any specific question or click a recommended action below.`;
       await addNeonChatMessage(conversationId, workspaceId, "assistant", fallbackReply, dynamicActions).catch(() => {});
@@ -236,7 +237,7 @@ export async function POST(req: Request) {
     contents.push({ role: "user", parts: lastUserParts });
 
     const res = await fetch(
-      "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent",
       {
         method: "POST",
         headers: {

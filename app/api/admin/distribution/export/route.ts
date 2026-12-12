@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { verifyStrictEnrichmentOwner, getEnrichmentSql } from "@/lib/enrichment-auth";
+import { verifyWorkspaceToolOrOwnerAccess, getEnrichmentSql } from "@/lib/enrichment-auth";
 import {
   buildDistributionSummaryXlsxUint8Array,
   buildSenderDistributionXlsxUint8Array,
@@ -22,7 +22,7 @@ function chunkUint8Stream(bytes: Uint8Array, chunkSize = 65536): ReadableStream<
 
 export async function GET(req: Request) {
   try {
-    const auth = await verifyStrictEnrichmentOwner(req);
+    const auth = await verifyWorkspaceToolOrOwnerAccess(req, "lead_distribution", "lead_distribution_studio");
     if (!auth.ok || !auth.ownerUser) {
       return NextResponse.json({ detail: auth.detail || "Forbidden" }, { status: auth.status });
     }

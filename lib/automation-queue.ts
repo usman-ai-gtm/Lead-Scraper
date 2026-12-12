@@ -456,6 +456,7 @@ export async function claimNextAutomationJob(
       status: "PROCESSING",
       message: `Worker ${workerId} claimed ${job.job_type} (${job.keyword || job.lead_id || "task"}).`,
     });
+    await recomputeAutomationRunCounters(sql, job.run_id);
   }
   return job;
 }
@@ -629,12 +630,16 @@ export async function executeAutomationJob(
       // Check existing offline/seed candidates in payload first (helps offline/QA tests!) OR query search providers
       let candidates: Array<{ business_name: string; website: string; snippet?: string; source_url?: string }> =
         Array.isArray(payload.seedLeads) ? payload.seedLeads : [];
+      let providerUsed = candidates.length > 0 ? "SeedPayload" : "Fallback";
+      let searchError = "";
 
       if (candidates.length === 0) {
         const searchRes = await executeMultiProviderSearch(kw, {
-          numResults: Math.min(10, targetCount),
-          countryCode: "us",
+          numResults: Math.min(20, targetCount),
+          countryCode: String(payload.countryCode || "us").toLowerCase(),
         });
+        providerUsed = searchRes.providerUsed;
+        searchError = String(searchRes.error || "");
         for (const r of searchRes.results || []) {
           const dom = cleanDomain(r.link);
           if (!dom || isSocialOrDirectoryHost(dom)) continue;
@@ -647,7 +652,17 @@ export async function executeAutomationJob(
         }
       }
 
+      if (candidates.length === 0) {
+        throw new Error(
+          searchError
+            ? `LEAD_DISCOVERY_FAILED: No usable domains for "${kw}" (${searchError})`
+            : `LEAD_DISCOVERY_EMPTY: Search provider (${providerUsed}) returned 0 valid business domains for "${kw}".`
+        );
+      }
+
       const createdLeadIds: number[] = [];
+      let createdCount = 0;
+      let existingCount = 0;
       for (const c of candidates.slice(0, targetCount)) {
         const dom = cleanDomain(c.website);
         const existingLead = dom
@@ -659,6 +674,7 @@ export async function executeAutomationJob(
         let leadId: number;
         if (existingLead?.[0]?.id) {
           leadId = Number(existingLead[0].id);
+          existingCount++;
         } else {
           const ins = await sql.query(
             `INSERT INTO leads (
@@ -678,6 +694,7 @@ export async function executeAutomationJob(
             ]
           );
           leadId = Number(ins[0].id);
+          createdCount++;
         }
         createdLeadIds.push(leadId);
 
@@ -703,7 +720,14 @@ export async function executeAutomationJob(
         }
       }
 
-      result = { keyword: kw, discovered_leads: createdLeadIds.length, lead_ids: createdLeadIds };
+      result = {
+        keyword: kw,
+        provider: providerUsed,
+        discovered_leads: createdLeadIds.length,
+        created_leads: createdCount,
+        existing_leads: existingCount,
+        lead_ids: createdLeadIds,
+      };
     } else if (job.job_type === "CONTACT_ENRICHMENT" || job.job_type === "WEBSITE_ANALYSIS") {
       const leadId = Number(job.lead_id || payload.leadId);
       const leadRows = await sql.query("SELECT * FROM leads WHERE id = $1 AND workspace_id = $2 LIMIT 1", [leadId, wsId]);
@@ -1232,7 +1256,7 @@ export async function controlAutomationRun(
       [runId, workspaceId]
     );
     await sql.query(
-      `UPDATE automation_runs SET status = 'QUEUED', pause_reason = NULL, updated_at = NOW()
+      `UPDATE automation_runs SET status = 'QUEUED', pause_reason = NULL, completed_at = NULL, updated_at = NOW()
        WHERE id = $1 AND workspace_id = $2`,
       [runId, workspaceId]
     );
@@ -1272,7 +1296,7 @@ export async function controlAutomationRun(
       [runId, workspaceId]
     );
     await sql.query(
-      `UPDATE automation_runs SET status = 'QUEUED', updated_at = NOW() WHERE id = $1 AND workspace_id = $2`,
+      `UPDATE automation_runs SET status = 'QUEUED', completed_at = NULL, updated_at = NOW() WHERE id = $1 AND workspace_id = $2`,
       [runId, workspaceId]
     );
     await logAutomationEvent(sql, {

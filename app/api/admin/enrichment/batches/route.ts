@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import crypto from "crypto";
 import {
   getEnrichmentSql,
-  verifyStrictEnrichmentOwner,
+  verifyWorkspaceToolOrOwnerAccess,
   getOrInitEnrichmentAgentStatus,
   issueEnrichmentAgentToken,
   recomputeEnrichmentBatchStats,
@@ -141,7 +141,7 @@ async function createEnrichmentBatchBackup(
 }
 
 export async function GET(req: Request) {
-  const auth = await verifyStrictEnrichmentOwner(req);
+  const auth = await verifyWorkspaceToolOrOwnerAccess(req, "contact_enrichment", "business_contact_enrichment_studio");
   if (!auth.ok) return NextResponse.json({ detail: auth.detail }, { status: auth.status });
 
   const sql = getEnrichmentSql()!;
@@ -262,16 +262,17 @@ export async function GET(req: Request) {
       total_pages: Math.max(1, Math.ceil(totalMatching / pageSize)),
     },
     recoverable_batch: recoverableBatch,
-    worker_status: workerStatus,
-    worker_token: issueEnrichmentAgentToken(auth.ownerUser, workerStatus.token_version),
-    local_worker_dir: settings?.localWorkerDir || DEFAULT_LOCAL_WORKER_DIR,
-    maps_studio_summary: mapsSessionsSummary?.[0] || { sessions_count: 0, keywords_count: 0, urls_count: 0 },
+    is_master_owner: auth.isMasterOwner,
+    worker_status: auth.isMasterOwner ? workerStatus : null,
+    worker_token: auth.isMasterOwner ? issueEnrichmentAgentToken(auth.ownerUser, workerStatus.token_version) : null,
+    local_worker_dir: auth.isMasterOwner ? (settings?.localWorkerDir || DEFAULT_LOCAL_WORKER_DIR) : null,
+    maps_studio_summary: auth.isMasterOwner ? (mapsSessionsSummary?.[0] || { sessions_count: 0, keywords_count: 0, urls_count: 0 }) : null,
     backups,
   });
 }
 
 export async function POST(req: Request) {
-  const auth = await verifyStrictEnrichmentOwner(req);
+  const auth = await verifyWorkspaceToolOrOwnerAccess(req, "contact_enrichment", "business_contact_enrichment_studio");
   if (!auth.ok) return NextResponse.json({ detail: auth.detail }, { status: auth.status });
 
   let body: any = {};

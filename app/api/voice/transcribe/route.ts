@@ -2,14 +2,13 @@ import { NextResponse } from "next/server";
 import { getCurrentUserFromRequest, verifyClientActiveSubscription } from "@/lib/serverless-auth";
 import { isRtlLanguage } from "@/lib/business-profile-ai";
 import { consumeRateLimit, rateLimitExceededResponse } from "@/lib/rate-limit";
+import { resolveProviderKey } from "@/lib/provider-credentials";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
 
-function getSpeechApiKey(): string | null {
-  const k = (process.env.GEMINI_API_KEY || "").trim();
-  if (!k || k.startsWith("your_") || k.length < 10) return null;
-  return k;
+async function getSpeechApiKey(): Promise<string | null> {
+  return resolveProviderKey("gemini", "GEMINI_API_KEY");
 }
 
 export async function POST(req: Request) {
@@ -74,7 +73,7 @@ export async function POST(req: Request) {
       );
     }
 
-    const apiKey = getSpeechApiKey();
+    const apiKey = await getSpeechApiKey();
     if (!apiKey) {
       return NextResponse.json(
         {
@@ -111,7 +110,7 @@ Respond strictly as JSON:
     let res: Response;
     try {
       res = await fetch(
-        "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent",
         {
           method: "POST",
           signal: controller.signal,

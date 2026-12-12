@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { resolveProviderKey } from "@/lib/provider-credentials";
 
 export const dynamic = "force-dynamic";
 
@@ -29,24 +30,17 @@ GENUINE PLATFORM INFORMATION:
    A B2B lead generation and 1-to-1 cold outreach SaaS built for sales teams, agencies, and founders.
    Core features include:
    - High-Speed B2B Lead Search Engine: Discovers public commercial emails, phone numbers, and domains across supported global markets with DNS MX & syntax checking.
-   - Google Maps Business Lead Generator (Annual Pro $100/Yr & Maps-enabled plans): Discovers local business listings, crawls websites for public emails, and supports flexible filtering (Email Only, Phone Only, Both, Either).
+   - Google Maps Business Lead Generator (Professional, Business, and Agency plans): Discovers local business listings, crawls websites for public emails, and supports flexible filtering (Email Only, Phone Only, Both, Either).
    - Direct Gmail Integration: Authenticated via Google OAuth 2.0 (minimal gmail.send scope) to send 1-to-1 cold outreach directly from your Gmail account.
    - Intelligent Email Assistant: Creates natural, concise, profile-aware B2B outreach drafts.
-   - AI Lead Research Agent (Annual Pro $100/Yr & AI Research enabled plans): Generates practical company summaries and tailored outreach proposals.
+   - AI Lead Research Agent (Professional, Business, and Agency plans): Generates practical company summaries and tailored outreach proposals.
    - Multi-Format Exports: Download workspace leads in XLSX, Executive PDF, CSV, and JSON.
 
-2. PRICING & SUBSCRIPTION PLANS (TRUTHFUL LIMITS):
-   - Basic Plan: $25 / 30 Days
-     • Multi-country web lead search (excludes Google Maps).
-     • Personal Gmail outreach integration: up to 10 cold emails per UTC day.
-     • Standard AI email generator & XLSX/PDF/CSV/JSON exports.
-     • 30 days active access. Auto-locks at exact expiry until renewed.
-   - Annual Pro Plan: $100 / Year (12 Months)
-     • Full 1-year (12-month) access with manual renewal upon expiry.
-     • EXCLUSIVE: Google Maps Business Lead Generator.
-     • EXCLUSIVE: AI Lead Research Agent.
-     • Up to 500 cold emails per UTC day across connected Gmail accounts (Google fair-use cap).
-     • Priority WhatsApp support directly from the Founder.
+2. PRICING & SUBSCRIPTION PLANS (PKR & USD MONTHLY / YEARLY):
+   - Starter: PKR 1,499/mo or $9/mo ($80/yr): Lead discovery, Basic CRM, exports, AI email drafts & 2 visual workflows.
+   - Professional: PKR 3,999/mo or $19/mo ($177/yr): 10 workflows, Email Campaigns & Follow-ups, Contact Enrichment, AI Lead Research & Gmail Deliverability.
+   - Business: PKR 8,999/mo or $49/mo ($440/yr): 50 workflows, AI Agent Builder, Negative Review Intelligence, Lead Distribution & Developer API.
+   - Agency / Enterprise: PKR 19,999+/mo or $99+/mo ($890+/yr): Multi-client workspaces, team governance & custom quotas.
    - Custom Plans: Configurable duration, quotas, and module permissions set by Owner agreement.
 
 3. HOW TO PURCHASE & ACTIVATE ACCOUNT:
@@ -145,7 +139,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ reply: "Please ask a question.", suggested_actions: [] }, { status: 400 });
     }
 
-    const apiKey = (process.env.GEMINI_API_KEY || "").trim();
+    const apiKey = await resolveProviderKey("gemini", "GEMINI_API_KEY");
 
     if (!apiKey || apiKey.length < 10) {
       const fallback = getFallbackReply(userMessage);
@@ -186,7 +180,7 @@ export async function POST(req: Request) {
       }
 
       const res = await fetch(
-        "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent",
         {
           method: "POST",
           headers: {

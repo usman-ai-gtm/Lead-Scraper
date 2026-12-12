@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import Link from "next/link";
 import { Header } from "@/components/marketing/Header";
 import { Footer } from "@/components/marketing/Footer";
@@ -26,6 +26,9 @@ import {
 } from "lucide-react";
 
 export default function HomePage() {
+  const [billingInterval, setBillingInterval] = useState<"monthly" | "yearly">("monthly");
+  const [currencyMode, setCurrencyMode] = useState<"USD" | "PKR">("USD");
+
   const threeSteps = [
     {
       step: "01",
@@ -343,16 +346,55 @@ export default function HomePage() {
       {/* TRANSPARENT PRICING PREVIEW */}
       <section className="py-20 border-t border-white/[0.07] bg-[#080b12]">
         <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
-          <div className="text-center max-w-2xl mx-auto mb-12">
+          <div className="text-center max-w-2xl mx-auto mb-8 space-y-4">
             <span className="text-[11px] font-bold uppercase tracking-[0.16em] text-emerald-400">
-              Dual-Market Pricing (PKR &amp; USD)
+              Official Pricing — Monthly &amp; Yearly
             </span>
-            <h2 className="text-3xl sm:text-4xl font-extrabold text-white mt-2 mb-3">
+            <h2 className="text-3xl sm:text-4xl font-extrabold text-white mt-2">
               Starter to Agency Scale
             </h2>
             <p className="text-sm text-slate-400">
-              Official database-backed pricing across Pakistan (PKR) and International (USD) with manual payment proof verification.
+              Official database-backed pricing across Monthly &amp; Yearly plans in USD and PKR with verified payment proof review.
             </p>
+            <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+              <div className="inline-flex rounded-xl border border-white/10 bg-[#0c1018] p-1">
+                <button
+                  type="button"
+                  onClick={() => setBillingInterval("monthly")}
+                  className={`px-4 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${billingInterval === "monthly" ? "bg-blue-600 text-white" : "text-slate-400 hover:text-white"}`}
+                >
+                  Monthly
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBillingInterval("yearly")}
+                  className={`px-4 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-1.5 ${billingInterval === "yearly" ? "bg-amber-500 text-slate-950" : "text-slate-400 hover:text-white"}`}
+                >
+                  <span>Yearly</span>
+                  <span className={`text-[10px] px-1.5 py-0.5 rounded font-black ${billingInterval === "yearly" ? "bg-black/20 text-slate-950" : "bg-emerald-500/20 text-emerald-300"}`}>
+                    Save ~25%
+                  </span>
+                </button>
+              </div>
+              {billingInterval === "monthly" && (
+                <div className="inline-flex rounded-xl border border-white/10 bg-[#0c1018] p-1">
+                  <button
+                    type="button"
+                    onClick={() => setCurrencyMode("USD")}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${currencyMode === "USD" ? "bg-blue-600 text-white" : "text-slate-400 hover:text-white"}`}
+                  >
+                    USD ($)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCurrencyMode("PKR")}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${currencyMode === "PKR" ? "bg-emerald-600 text-white" : "text-slate-400 hover:text-white"}`}
+                  >
+                    Pakistan (PKR)
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
@@ -362,11 +404,20 @@ export default function HomePage() {
                   <span className="text-xs font-bold uppercase tracking-wider text-sky-400">Starter</span>
                   <Zap className="h-4 w-4 text-sky-400" />
                 </div>
-                <div className="text-2xl font-black text-white mb-1">$9 <span className="text-xs font-medium text-slate-400">USD / mo</span></div>
-                <div className="text-xs font-bold text-emerald-400 mb-3">PKR 1,499 / month</div>
+                {billingInterval === "monthly" ? (
+                  <>
+                    <div className="text-2xl font-black text-white mb-1">{currencyMode === "PKR" ? "PKR 1,499" : "$9"} <span className="text-xs font-medium text-slate-400">/ mo</span></div>
+                    <div className="text-xs font-bold text-emerald-400 mb-3">{currencyMode === "PKR" ? "$9 USD / month" : "PKR 1,499 / month"}</div>
+                  </>
+                ) : (
+                  <>
+                    <div className="text-2xl font-black text-white mb-1">$80 <span className="text-xs font-medium text-slate-400">/ year</span></div>
+                    <div className="text-xs font-bold text-emerald-400 mb-3">Save $28/yr (vs $9/mo = $108)</div>
+                  </>
+                )}
                 <p className="text-xs text-slate-400 mb-4">Lead discovery, Basic CRM, Exports, AI email draft &amp; 2 visual workflows (500 runs/mo)</p>
               </div>
-              <Link href="/app/subscription?plan=STARTER" className="w-full text-center py-2.5 rounded-xl bg-white/[0.07] hover:bg-blue-600 text-xs font-bold text-white transition-colors">
+              <Link href={`/app/subscription?plan=STARTER&interval=${billingInterval}&currency=${billingInterval === "yearly" ? "USD" : currencyMode}`} className="w-full text-center py-2.5 rounded-xl bg-white/[0.07] hover:bg-blue-600 text-xs font-bold text-white transition-colors">
                 Select Starter
               </Link>
             </div>
@@ -377,11 +428,20 @@ export default function HomePage() {
                   <span className="text-xs font-bold uppercase tracking-wider text-amber-300">Professional</span>
                   <Crown className="h-4 w-4 text-amber-300" />
                 </div>
-                <div className="text-2xl font-black text-white mb-1">$19 <span className="text-xs font-medium text-slate-400">USD / mo</span></div>
-                <div className="text-xs font-bold text-emerald-400 mb-3">PKR 3,999 / month</div>
+                {billingInterval === "monthly" ? (
+                  <>
+                    <div className="text-2xl font-black text-white mb-1">{currencyMode === "PKR" ? "PKR 3,999" : "$19"} <span className="text-xs font-medium text-slate-400">/ mo</span></div>
+                    <div className="text-xs font-bold text-emerald-400 mb-3">{currencyMode === "PKR" ? "$19 USD / month" : "PKR 3,999 / month"}</div>
+                  </>
+                ) : (
+                  <>
+                    <div className="text-2xl font-black text-white mb-1">$177 <span className="text-xs font-medium text-slate-400">/ year</span></div>
+                    <div className="text-xs font-bold text-emerald-400 mb-3">Save $51/yr (vs $19/mo = $228)</div>
+                  </>
+                )}
                 <p className="text-xs text-slate-300 mb-4">Full email campaigns, Enrichment, 10 workflows (10,000 runs/mo) &amp; Gmail health</p>
               </div>
-              <Link href="/app/subscription?plan=PROFESSIONAL" className="w-full text-center py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-xs font-bold text-slate-950 transition-colors">
+              <Link href={`/app/subscription?plan=PROFESSIONAL&interval=${billingInterval}&currency=${billingInterval === "yearly" ? "USD" : currencyMode}`} className="w-full text-center py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-xs font-bold text-slate-950 transition-colors">
                 Select Professional
               </Link>
             </div>
@@ -392,11 +452,20 @@ export default function HomePage() {
                   <span className="text-xs font-bold uppercase tracking-wider text-purple-300">Business</span>
                   <Sliders className="h-4 w-4 text-purple-300" />
                 </div>
-                <div className="text-2xl font-black text-white mb-1">$49 <span className="text-xs font-medium text-slate-400">USD / mo</span></div>
-                <div className="text-xs font-bold text-emerald-400 mb-3">PKR 8,999 / month</div>
+                {billingInterval === "monthly" ? (
+                  <>
+                    <div className="text-2xl font-black text-white mb-1">{currencyMode === "PKR" ? "PKR 8,999" : "$49"} <span className="text-xs font-medium text-slate-400">/ mo</span></div>
+                    <div className="text-xs font-bold text-emerald-400 mb-3">{currencyMode === "PKR" ? "$49 USD / month" : "PKR 8,999 / month"}</div>
+                  </>
+                ) : (
+                  <>
+                    <div className="text-2xl font-black text-white mb-1">$440 <span className="text-xs font-medium text-slate-400">/ year</span></div>
+                    <div className="text-xs font-bold text-emerald-400 mb-3">Save $148/yr (vs $49/mo = $588)</div>
+                  </>
+                )}
                 <p className="text-xs text-slate-400 mb-4">AI Agents, JS/Script nodes, Review Intelligence, Lead Distribution, Developer API &amp; 50 workflows</p>
               </div>
-              <Link href="/app/subscription?plan=BUSINESS" className="w-full text-center py-2.5 rounded-xl bg-white/[0.07] hover:bg-purple-600 text-xs font-bold text-white transition-colors">
+              <Link href={`/app/subscription?plan=BUSINESS&interval=${billingInterval}&currency=${billingInterval === "yearly" ? "USD" : currencyMode}`} className="w-full text-center py-2.5 rounded-xl bg-white/[0.07] hover:bg-purple-600 text-xs font-bold text-white transition-colors">
                 Select Business
               </Link>
             </div>
@@ -404,14 +473,23 @@ export default function HomePage() {
             <div className="rounded-2xl border border-emerald-400/30 bg-[#0c1018] p-6 flex flex-col justify-between">
               <div>
                 <div className="flex items-center justify-between mb-3">
-                  <span className="text-xs font-bold uppercase tracking-wider text-emerald-300">Agency</span>
+                  <span className="text-xs font-bold uppercase tracking-wider text-emerald-300">Agency / Enterprise</span>
                   <Building2 className="h-4 w-4 text-emerald-300" />
                 </div>
-                <div className="text-2xl font-black text-white mb-1">$99+ <span className="text-xs font-medium text-slate-400">USD / mo</span></div>
-                <div className="text-xs font-bold text-emerald-400 mb-3">PKR 19,999+ / month</div>
+                {billingInterval === "monthly" ? (
+                  <>
+                    <div className="text-2xl font-black text-white mb-1">{currencyMode === "PKR" ? "PKR 19,999+" : "$99+"} <span className="text-xs font-medium text-slate-400">/ mo</span></div>
+                    <div className="text-xs font-bold text-emerald-400 mb-3">{currencyMode === "PKR" ? "$99+ USD / month" : "PKR 19,999+ / month"}</div>
+                  </>
+                ) : (
+                  <>
+                    <div className="text-2xl font-black text-white mb-1">$890+ <span className="text-xs font-medium text-slate-400">/ year</span></div>
+                    <div className="text-xs font-bold text-emerald-400 mb-3">Starting annual price (vs $99+/mo = $1,188+)</div>
+                  </>
+                )}
                 <p className="text-xs text-slate-400 mb-4">Multi-client workspaces, team governance, client quota delegation &amp; custom scale</p>
               </div>
-              <Link href="/app/subscription?plan=AGENCY" className="w-full text-center py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white transition-colors">
+              <Link href={`/app/subscription?plan=AGENCY&interval=${billingInterval}&currency=${billingInterval === "yearly" ? "USD" : currencyMode}`} className="w-full text-center py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white transition-colors">
                 Select Agency
               </Link>
             </div>

@@ -53,38 +53,38 @@ function computeWorkerBadge(activeBatch: any, workerStatus: any): {
   if (!hbIso) {
     return {
       label: "Worker Not Connected",
-      color: "text-slate-600 dark:text-slate-300 bg-slate-200/70 dark:bg-slate-800/70 border-slate-300 dark:border-slate-700",
+      color: "text-slate-300 bg-slate-800/70 border-slate-700",
     };
   }
   const ageMs = Date.now() - new Date(hbIso).getTime();
   if (ageMs > 25000) {
     return {
       label: "Worker Not Connected",
-      color: "text-slate-600 dark:text-slate-300 bg-slate-200/70 dark:bg-slate-800/70 border-slate-300 dark:border-slate-700",
+      color: "text-slate-300 bg-slate-800/70 border-slate-700",
     };
   }
   if (workerStatus?.worker_status === "CAPTCHA_PAUSED") {
     return {
       label: "CAPTCHA / Human Check Needed",
-      color: "text-rose-700 dark:text-rose-300 bg-rose-500/15 border-rose-500/40",
+      color: "text-rose-300 bg-rose-500/15 border-rose-500/40",
     };
   }
   if (activeBatch?.status === "RUNNING") {
     const activeCnt = Number(workerStatus?.active_workers || 0);
     return {
       label: activeCnt > 0 ? `Running (${activeCnt} active)` : "Connected · Running",
-      color: "text-emerald-700 dark:text-emerald-300 bg-emerald-500/15 border-emerald-500/40",
+      color: "text-emerald-300 bg-emerald-500/15 border-emerald-500/40",
     };
   }
   if (activeBatch?.status === "PAUSED") {
     return {
       label: "Connected · Paused",
-      color: "text-amber-700 dark:text-amber-300 bg-amber-500/15 border-amber-500/40",
+      color: "text-amber-300 bg-amber-500/15 border-amber-500/40",
     };
   }
   return {
     label: "Connected (Idle)",
-    color: "text-sky-700 dark:text-sky-300 bg-sky-500/15 border-sky-500/40",
+    color: "text-sky-300 bg-sky-500/15 border-sky-500/40",
   };
 }
 
@@ -92,27 +92,27 @@ function EmailBadge({ status }: { status?: string }) {
   const s = String(status || "Missing");
   if (s === "Domain/MX-checked") {
     return (
-      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
         <ShieldCheck className="h-3 w-3" /> {s}
       </span>
     );
   }
   if (s === "Source-confirmed" || s === "Syntax-valid" || s === "Found") {
     return (
-      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-sky-500/15 text-sky-700 dark:text-sky-300 border border-sky-500/30">
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-sky-500/15 text-sky-300 border border-sky-500/30">
         {s}
       </span>
     );
   }
   if (s === "Unverified" || s === "Invalid") {
     return (
-      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/30">
         {s}
       </span>
     );
   }
   return (
-    <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium bg-slate-200/70 dark:bg-slate-800 text-slate-600 dark:text-slate-400">
+    <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium bg-slate-800 text-slate-400">
       Missing
     </span>
   );
@@ -285,19 +285,27 @@ export default function BusinessContactEnrichmentStudioPage() {
 
   useEffect(() => {
     if (authLoading) return;
-    if (!user || !isTrueMasterOwner) {
-      setForbidden(true);
-      setInitialLoading(false);
-      return;
-    }
-    if (!hasLoadedRef.current) {
-      hasLoadedRef.current = true;
-      void loadStudio(undefined, false);
-    }
-  }, [authLoading, user?.id, isTrueMasterOwner]);
+      const hasFeatureAccess =
+        isTrueMasterOwner ||
+        Boolean((user as any)?.features?.contact_enrichment) ||
+        Boolean((user as any)?.features?.business_contact_enrichment_studio);
+      if (!hasFeatureAccess) {
+        setForbidden(true);
+        setInitialLoading(false);
+        return;
+      }
+      if (!hasLoadedRef.current) {
+        hasLoadedRef.current = true;
+        void loadStudio(undefined, false);
+      }
+    }, [authLoading, user?.id, isTrueMasterOwner]);
 
-  useEffect(() => {
-    if (initialLoading || forbidden || !isTrueMasterOwner) return;
+    useEffect(() => {
+      const hasFeatureAccess =
+        isTrueMasterOwner ||
+        Boolean((user as any)?.features?.contact_enrichment) ||
+        Boolean((user as any)?.features?.business_contact_enrichment_studio);
+      if (initialLoading || forbidden || !hasFeatureAccess) return;
     const t = setInterval(() => {
       if (typeof document !== "undefined" && !document.hidden && !importing) {
         void loadStudio(undefined, true);
@@ -894,7 +902,7 @@ export default function BusinessContactEnrichmentStudioPage() {
     );
   }
 
-  if (forbidden || !isTrueMasterOwner) {
+  if (forbidden || (!isTrueMasterOwner && !(user as any)?.features?.contact_enrichment && !(user as any)?.features?.business_contact_enrichment_studio)) {
     return (
       <div className="p-8 max-w-xl mx-auto mt-16 rounded-2xl border border-rose-500/30 bg-rose-500/10 text-center space-y-3">
         <Lock className="h-10 w-10 text-rose-400 mx-auto" />
@@ -1111,7 +1119,8 @@ export default function BusinessContactEnrichmentStudioPage() {
         </div>
       )}
 
-      {/* STEP 3 — LOCAL CHROME + WEBSITE ENRICHMENT WORKER BRIDGE */}
+      {/* STEP 3 — LOCAL CHROME + WEBSITE ENRICHMENT WORKER BRIDGE (MASTER OWNER ONLY) */}
+      {isTrueMasterOwner && (
       <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2.5">
@@ -1193,7 +1202,7 @@ export default function BusinessContactEnrichmentStudioPage() {
         )}
 
         {activeBatch?.status === "RUNNING" && workerBadge.label === "Worker Not Connected" && (
-          <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-700 dark:text-amber-300 flex items-center gap-2">
+          <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-300 flex items-center gap-2">
             <AlertCircle className="h-4 w-4 shrink-0" />
             <span>
               <strong>Queue is RUNNING, waiting for Local Worker:</strong> No worker heartbeat detected in the last 25 seconds. Copy and run the PowerShell Launch Command inside <code className="font-mono">local-maps-agent</code> to process Google Maps URLs — nothing executes silently when the worker is offline.
@@ -1201,6 +1210,7 @@ export default function BusinessContactEnrichmentStudioPage() {
           </div>
         )}
       </div>
+      )}
 
       {/* ACTIVE BATCH WORKSPACE */}
       {activeBatch ? (

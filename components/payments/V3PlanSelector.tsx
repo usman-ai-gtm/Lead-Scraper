@@ -7,27 +7,40 @@ export interface V3PlanSelection {
   planKey: "STARTER" | "PROFESSIONAL" | "BUSINESS" | "AGENCY";
   planName: string;
   currency: "PKR" | "USD";
+  billingInterval: "monthly" | "yearly";
   amount: number;
   displayPrice: string;
   isStartingFrom: boolean;
   quotas: Record<string, { limit: number; label: string; unit: string }>;
 }
 
+const YEARLY_FALLBACK: Record<string, { display: string; amount: number; monthlyEq: string; savings: string }> = {
+  STARTER: { display: "$80", amount: 80, monthlyEq: "$9/mo", savings: "Save $28/yr (vs $108/yr)" },
+  PROFESSIONAL: { display: "$177", amount: 177, monthlyEq: "$19/mo", savings: "Save $51/yr (vs $228/yr)" },
+  BUSINESS: { display: "$440", amount: 440, monthlyEq: "$49/mo", savings: "Save $148/yr (vs $588/yr)" },
+  AGENCY: { display: "$890+", amount: 890, monthlyEq: "$99+/mo", savings: "Save $298+/yr (vs $1,188+/yr)" },
+};
+
 export function V3PlanSelector({
   initialPlan = "PROFESSIONAL",
   initialCurrency = "USD",
+  initialInterval = "monthly",
   activePlanKey,
   onSelect,
   renderCta,
 }: {
   initialPlan?: string;
   initialCurrency?: string;
+  initialInterval?: string;
   activePlanKey?: string | null;
   onSelect?: (sel: V3PlanSelection) => void;
   renderCta?: (sel: V3PlanSelection) => React.ReactNode;
 }) {
   const [plans, setPlans] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [billingInterval, setBillingInterval] = useState<"monthly" | "yearly">(
+    String(initialInterval || "").toLowerCase() === "yearly" ? "yearly" : "monthly"
+  );
   const [currency, setCurrency] = useState<"PKR" | "USD">(
     String(initialCurrency || "").toUpperCase() === "PKR" ? "PKR" : "USD"
   );
@@ -53,15 +66,40 @@ export function V3PlanSelector({
     void loadCatalog();
   }, []);
 
-  const buildSelection = (plan: any, cur: "PKR" | "USD"): V3PlanSelection => {
-    const p = plan?.prices?.[cur] || { amount: 0, display_price: cur === "PKR" ? "PKR 0" : "$0", is_starting_from: false };
+  const resolvePriceForPlan = (plan: any, cur: "PKR" | "USD", interval: "monthly" | "yearly") => {
+    if (interval === "yearly") {
+      const yr = plan?.prices_by_interval?.yearly?.USD || YEARLY_FALLBACK[plan.plan_key];
+      const meta = plan?.yearly_meta || YEARLY_FALLBACK[plan.plan_key];
+      return {
+        currency: "USD" as const,
+        amount: Number(yr?.amount ?? meta?.amount ?? 0),
+        display_price: String(yr?.display_price || yr?.display || meta?.display || "$0"),
+        is_starting_from: Boolean(yr?.is_starting_from || meta?.startingFrom || plan.plan_key === "AGENCY"),
+        savingsText: String(meta?.savingsText || meta?.savings || ""),
+        monthlyEquivalent: String(meta?.monthlyEquivalent || meta?.monthlyEq || ""),
+      };
+    }
+    const p = plan?.prices_by_interval?.monthly?.[cur] || plan?.prices?.[cur] || { amount: 0, display_price: cur === "PKR" ? "PKR 0" : "$0", is_starting_from: false };
+    return {
+      currency: cur,
+      amount: Number(p.amount || 0),
+      display_price: String(p.display_price || ""),
+      is_starting_from: Boolean(p.is_starting_from),
+      savingsText: "",
+      monthlyEquivalent: "",
+    };
+  };
+
+  const buildSelection = (plan: any, cur: "PKR" | "USD", interval: "monthly" | "yearly"): V3PlanSelection => {
+    const resolved = resolvePriceForPlan(plan, cur, interval);
     return {
       planKey: plan.plan_key,
       planName: plan.name,
-      currency: cur,
-      amount: Number(p.amount || 0),
-      displayPrice: String(p.display_price || ""),
-      isStartingFrom: Boolean(p.is_starting_from),
+      currency: resolved.currency,
+      billingInterval: interval,
+      amount: resolved.amount,
+      displayPrice: resolved.display_price,
+      isStartingFrom: resolved.is_starting_from,
       quotas: plan.quotas || {},
     };
   };
@@ -69,9 +107,9 @@ export function V3PlanSelector({
   useEffect(() => {
     const found = plans.find((p) => p.plan_key === selectedPlanKey) || plans[0];
     if (found && onSelect) {
-      onSelect(buildSelection(found, currency));
+      onSelect(buildSelection(found, currency, billingInterval));
     }
-  }, [plans, selectedPlanKey, currency]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [plans, selectedPlanKey, currency, billingInterval]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const iconForPlan = (k: string) => {
     if (k === "STARTER") return <Zap className="h-4 w-4 text-sky-400" />;
@@ -106,37 +144,66 @@ export function V3PlanSelector({
 
   return (
     <div className="space-y-8">
-      {/* Market Selector (PKR vs USD) */}
-      <div className="flex flex-wrap items-center justify-center gap-3">
-        <span className="text-xs text-slate-400 font-semibold">Select Market Currency:</span>
+      {/* Controls Row: Billing Frequency Toggle + Market Currency */}
+      <div className="flex flex-wrap items-center justify-center gap-4">
         <div className="inline-flex rounded-xl border border-white/10 bg-[#0d121f] p-1">
           <button
             type="button"
-            onClick={() => setCurrency("PKR")}
-            className={`px-4 py-1.5 rounded-lg text-xs font-bold transition ${
-              currency === "PKR" ? "bg-emerald-600 text-white" : "text-slate-400 hover:text-white"
+            onClick={() => setBillingInterval("monthly")}
+            className={`px-4 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+              billingInterval === "monthly" ? "bg-blue-600 text-white" : "text-slate-400 hover:text-white"
             }`}
           >
-            Pakistan (PKR)
+            Monthly
           </button>
           <button
             type="button"
-            onClick={() => setCurrency("USD")}
-            className={`px-4 py-1.5 rounded-lg text-xs font-bold transition ${
-              currency === "USD" ? "bg-blue-600 text-white" : "text-slate-400 hover:text-white"
+            onClick={() => setBillingInterval("yearly")}
+            className={`px-4 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-1.5 ${
+              billingInterval === "yearly" ? "bg-amber-500 text-slate-950" : "text-slate-400 hover:text-white"
             }`}
           >
-            International (USD)
+            <span>Yearly</span>
+            <span className={`text-[10px] px-1.5 py-0.5 rounded font-black ${billingInterval === "yearly" ? "bg-black/20 text-slate-950" : "bg-emerald-500/20 text-emerald-300"}`}>
+              Save ~25%
+            </span>
           </button>
         </div>
+
+        {billingInterval === "monthly" ? (
+          <div className="inline-flex rounded-xl border border-white/10 bg-[#0d121f] p-1">
+            <button
+              type="button"
+              onClick={() => setCurrency("PKR")}
+              className={`px-4 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                currency === "PKR" ? "bg-emerald-600 text-white" : "text-slate-400 hover:text-white"
+              }`}
+            >
+              Pakistan (PKR)
+            </button>
+            <button
+              type="button"
+              onClick={() => setCurrency("USD")}
+              className={`px-4 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                currency === "USD" ? "bg-blue-600 text-white" : "text-slate-400 hover:text-white"
+              }`}
+            >
+              International (USD)
+            </button>
+          </div>
+        ) : (
+          <div className="text-[11px] text-slate-400 px-3 py-1.5 rounded-xl border border-white/10 bg-[#0d121f]">
+            Annual billing displayed in official <strong className="text-white">USD/year</strong> totals
+          </div>
+        )}
       </div>
 
-      {/* 4 Official Tiers Grid */}
+      {/* 4 Official Tiers Grid (Shows ONLY 4 Monthly OR 4 Yearly plans) */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
         {plans.map((plan) => {
           const isSelected = plan.plan_key === selectedPlanKey;
           const isCurrent = String(activePlanKey || "").toUpperCase() === plan.plan_key;
-          const price = plan.prices?.[currency] || { display_price: "-", amount: 0 };
+          const resolved = resolvePriceForPlan(plan, currency, billingInterval);
           const items = highlightsForPlan(plan);
 
           return (
@@ -166,9 +233,24 @@ export function V3PlanSelector({
 
                 <div>
                   <div className="text-3xl font-black text-white">
-                    {price.display_price}
-                    <span className="text-xs font-medium text-slate-400"> / month</span>
+                    {resolved.display_price}
+                    <span className="text-xs font-medium text-slate-400">
+                      {billingInterval === "yearly" ? " / year" : " / month"}
+                    </span>
                   </div>
+                  {billingInterval === "yearly" && resolved.savingsText && (
+                    <div className="mt-1 space-y-0.5">
+                      <span className="inline-block text-[10px] font-bold text-emerald-300 bg-emerald-500/15 px-2 py-0.5 rounded border border-emerald-500/25">
+                        {resolved.savingsText}
+                      </span>
+                      <div className="text-[10px] text-slate-400">Monthly standard: {resolved.monthlyEquivalent}</div>
+                    </div>
+                  )}
+                  {plan.plan_key === "AGENCY" && (
+                    <div className="text-[10px] text-amber-300 font-semibold mt-0.5">
+                      Starting price · Custom quotas available
+                    </div>
+                  )}
                   <p className="text-[11px] text-slate-400 mt-1">{plan.tagline}</p>
                 </div>
 
@@ -193,7 +275,7 @@ export function V3PlanSelector({
                     e.stopPropagation();
                     setSelectedPlanKey(plan.plan_key);
                   }}
-                  className={`w-full py-2.5 rounded-xl text-xs font-bold transition ${
+                  className={`w-full py-2.5 rounded-xl text-xs font-bold transition cursor-pointer ${
                     isSelected
                       ? "bg-blue-600 text-white"
                       : "bg-white/[0.06] hover:bg-white/[0.12] text-slate-200"
@@ -209,18 +291,25 @@ export function V3PlanSelector({
 
       {chosenObj && renderCta && (
         <div className="rounded-2xl border border-blue-500/30 bg-[#0d1424] p-5 flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <div className="text-xs uppercase tracking-wider font-bold text-blue-400 flex items-center gap-1.5">
-              <Sparkles className="h-3.5 w-3.5" /> Selected Package Summary
-            </div>
-            <div className="text-lg font-extrabold text-white mt-0.5">
-              {chosenObj.name} — {chosenObj.prices?.[currency]?.display_price} / month ({currency})
-            </div>
-            <div className="text-[11px] text-slate-400">
-              Includes {chosenObj.quotas?.monthly_leads?.limit?.toLocaleString() || "-"} leads/mo • {chosenObj.quotas?.daily_emails?.limit || "-"} emails/day • {chosenObj.quotas?.active_workflows?.limit || "-"} active workflows
-            </div>
-          </div>
-          <div>{renderCta(buildSelection(chosenObj, currency))}</div>
+          {(() => {
+            const sel = buildSelection(chosenObj, currency, billingInterval);
+            return (
+              <>
+                <div>
+                  <div className="text-xs uppercase tracking-wider font-bold text-blue-400 flex items-center gap-1.5">
+                    <Sparkles className="h-3.5 w-3.5" /> Selected Package Summary ({billingInterval.toUpperCase()})
+                  </div>
+                  <div className="text-lg font-extrabold text-white mt-0.5">
+                    {sel.planName} — {sel.displayPrice} / {billingInterval === "yearly" ? "year" : "month"} ({sel.currency})
+                  </div>
+                  <div className="text-[11px] text-slate-400">
+                    Includes {chosenObj.quotas?.monthly_leads?.limit?.toLocaleString() || "-"} leads/mo • {chosenObj.quotas?.daily_emails?.limit || "-"} emails/day • {chosenObj.quotas?.active_workflows?.limit || "-"} active workflows
+                  </div>
+                </div>
+                <div>{renderCta(sel)}</div>
+              </>
+            );
+          })()}
         </div>
       )}
     </div>

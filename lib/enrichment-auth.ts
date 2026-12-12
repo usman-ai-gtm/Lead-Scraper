@@ -1,6 +1,8 @@
 import crypto from "crypto";
 import { getCurrentUserFromRequest, createJwtToken } from "@/lib/serverless-auth";
 import { getNeonSql, isNeonConfigured } from "@/lib/neon-db";
+import { requireV3Feature, V3FeatureKey } from "@/lib/v3-entitlements";
+import { checkPrivateFeatureAccess } from "@/lib/private-features";
 
 /**
  * Retries transient Neon HTTP transport errors (such as brief UND_ERR_CONNECT_TIMEOUT)
@@ -107,6 +109,89 @@ export async function verifyStrictEnrichmentOwner(
   }
 
   return { ok: true, status: 200, ownerUser: dbUser, tokenUser };
+}
+
+/**
+ * Authorizes workspace-scoped Enrichment or Lead Distribution tools for:
+ * 1. Verified active Master Owner (full access to Owner's own workspace/records), OR
+ * 2. Eligible authenticated client whose active subscription plan OR Private Feature grant unlocks `featureKey`,
+ *    strictly isolated to that client's own userId and workspaceId.
+ */
+export async function verifyWorkspaceToolOrOwnerAccess(
+  req: Request,
+  featureKey: V3FeatureKey,
+  privateFeatureKey: string
+): Promise<{
+  ok: boolean;
+  status: number;
+  detail?: string;
+  isMasterOwner: boolean;
+  ownerUser?: any;
+}> {
+  const gate = await requireV3Feature(req, featureKey, { routePath: `/api/workspace-tool/${featureKey}` });
+  if (!gate.access || !gate.access.authenticated || !gate.access.userId) {
+    return {
+      ok: false,
+      status: gate.statusCode || 401,
+      detail: gate.detail || "Authentication required",
+      isMasterOwner: false,
+    };
+  }
+  if (gate.access.isMasterOwner) {
+    return {
+      ok: true,
+      status: 200,
+      isMasterOwner: true,
+      ownerUser: {
+        id: gate.access.userId,
+        workspace_id: gate.access.workspaceId,
+        email: gate.access.userRecord?.email,
+        username: gate.access.userRecord?.username,
+        role: "SUPER_ADMIN",
+        account_type: "MASTER_OWNER",
+      },
+    };
+  }
+  if (gate.allowed) {
+    return {
+      ok: true,
+      status: 200,
+      isMasterOwner: false,
+      ownerUser: {
+        id: gate.access.userId,
+        workspace_id: gate.access.workspaceId,
+        email: gate.access.userRecord?.email,
+        username: gate.access.userRecord?.username,
+        role: gate.access.userRecord?.role || "CLIENT",
+        account_type: gate.access.userRecord?.account_type || "CLIENT",
+      },
+    };
+  }
+  const privRes = await checkPrivateFeatureAccess(
+    gate.access.userRecord || { id: gate.access.userId },
+    privateFeatureKey
+  ).catch(() => ({ allowed: false, reason: "ERROR" }));
+  if (privRes?.allowed && !gate.access.isLocked && !gate.access.isExpired) {
+    return {
+      ok: true,
+      status: 200,
+      isMasterOwner: false,
+      ownerUser: {
+        id: gate.access.userId,
+        workspace_id: gate.access.workspaceId,
+        email: gate.access.userRecord?.email,
+        username: gate.access.userRecord?.username,
+        role: gate.access.userRecord?.role || "CLIENT",
+        account_type: gate.access.userRecord?.account_type || "CLIENT",
+      },
+    };
+  }
+  return {
+    ok: false,
+    status: gate.statusCode || 403,
+    detail: gate.detail || "Forbidden: Plan upgrade or Owner grant required.",
+    isMasterOwner: false,
+  };
 }
 
 export async function getOrInitEnrichmentAgentStatus(ownerUserId: number): Promise<{

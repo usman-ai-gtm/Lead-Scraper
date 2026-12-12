@@ -16,6 +16,7 @@
 import { getNeonSql, isNeonConfigured } from "@/lib/neon-db";
 import { crawlWebsiteForContacts } from "@/lib/search-intelligence";
 import { extractOwnedCompanyDomain } from "@/lib/b2b-verticals";
+import { resolveProviderKey } from "@/lib/provider-credentials";
 
 export type PersonalizationStatus =
   | "Generated"
@@ -66,10 +67,8 @@ export async function ensureLeadPersonalizationColumns() {
   } catch {}
 }
 
-function getAiKey(): string | null {
-  const k = (process.env.GEMINI_API_KEY || "").trim();
-  if (!k || k.startsWith("your_") || k.length < 10) return null;
-  return k;
+async function getAiKey(): Promise<string | null> {
+  return resolveProviderKey("gemini", "GEMINI_API_KEY");
 }
 
 function resolveTargetEmailLanguage(leadCountry: string, profile: any, overrideLang?: string): string {
@@ -214,7 +213,7 @@ export async function personalizeSingleLead(
     .filter(Boolean)
     .join(" | ");
 
-  const apiKey = getAiKey();
+  const apiKey = await getAiKey();
   const isLimitedResearch = !snippet && !ownedDom;
   let subject = "";
   let body = "";
@@ -253,7 +252,7 @@ Respond strictly as valid JSON:
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 9000);
       const res = await fetch(
-        "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent",
         {
           method: "POST",
           signal: controller.signal,

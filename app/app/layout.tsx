@@ -6,13 +6,12 @@ import { usePathname, useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
 import { ForcedPasswordModal } from "@/components/auth/ForcedPasswordModal";
 import { MapsJobProvider, useMapsJob } from "@/lib/maps-job-context";
-import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import {
   LayoutDashboard, Search, Database, Download, Settings,
   Shield, Users2, SlidersHorizontal, Activity, LogOut,
   Menu, X, Sparkles, Bell, CheckCircle2, Mail, Send,
   Briefcase, History, CreditCard, Receipt, MessageCircle, AlertCircle, MapPin, RefreshCw, StopCircle,
-  BarChart3, FileSignature, Layers, Lock, Building2, Split, GitBranch, Bot, Plug, MailCheck, MessageSquareWarning, Crown
+  BarChart3, FileSignature, Layers, Lock, Building2, Split, GitBranch, Bot, Plug, MailCheck, MessageSquareWarning, Crown, FileSpreadsheet
 } from "lucide-react";
 
 interface NavItem {
@@ -181,36 +180,44 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     { name: "Cold Email", href: "/app/outreach", icon: Send },
     { name: "Campaign Studio", href: "/app/cold-campaigns", icon: Mail },
     { name: "Signature Studio", href: "/app/signatures", icon: FileSignature },
+    { name: "Contact Enrichment", href: "/app/admin/business-enrichment", icon: Building2 },
+    { name: "Lead Distributor", href: "/app/admin/lead-distribution", icon: Split },
     { name: "Integrations & API", href: "/app/integrations", icon: Plug },
     { name: "Agency Workspaces", href: "/app/workspaces", icon: Building2 },
     { name: "Analytics", href: "/app/analytics", icon: BarChart3 },
     { name: "AI Assistant", href: "/app/assistant", icon: MessageCircle },
     { name: "Usage & Subscription", href: "/app/subscription", icon: CreditCard },
+    ...(!isTrueMasterOwner && (user as any)?.features?.google_maps_research_studio
+      ? [{ name: "Google Maps Research Studio", href: "/app/admin/maps-research", icon: MapPin }]
+      : []),
+    ...(!isTrueMasterOwner && (user as any)?.features?.google_sheets_mail_merge
+      ? [{ name: "Google Sheets Mail Merge", href: "/app/admin/mail-merge", icon: FileSpreadsheet }]
+      : []),
+    ...(!isTrueMasterOwner && (user as any)?.features?.owner_live_research_studio
+      ? [{ name: "Live Research Studio", href: "/app/owner-research", icon: Lock }]
+      : []),
   ];
 
-  // Admin Navigation Items (Standard Admin vs Master Owner Only)
+  // Research Tools (Owner-only by default, dynamically shareable via Private Features)
   const ownerResearchNav: NavItem[] = isTrueMasterOwner
     ? [
-      { name: "Business Contact Enrichment Studio", href: "/app/admin/business-enrichment", icon: Building2 },
-      { name: "Lead Distribution Studio", href: "/app/admin/lead-distribution", icon: Split },
       { name: "Google Maps Research Studio", href: "/app/admin/maps-research", icon: MapPin },
+      { name: "Google Sheets Mail Merge", href: "/app/admin/mail-merge", icon: FileSpreadsheet },
       { name: "Live Research Studio", href: "/app/owner-research", icon: Lock },
     ]
     : [];
 
-  const adminNav: NavItem[] = [
-    { name: "Client Accounts", href: "/app/admin/clients", icon: Users2 },
-    { name: "Payments", href: "/app/admin/payments", icon: Receipt },
-    { name: "API Configuration", href: "/app/admin/providers", icon: SlidersHorizontal },
-    ...(isTrueMasterOwner
-      ? [
-        { name: "Plans & Legacy Migration", href: "/app/admin/plans", icon: Crown },
-        { name: "Private Features", href: "/app/admin/private-features", icon: Shield },
-        { name: "48h Free Leads", href: "/app/admin/free-48h", icon: Sparkles },
-      ]
-      : []),
-    { name: "System Usage", href: "/app/admin", icon: Activity },
-  ];
+  // Admin Governance (Strictly Master Owner Exclusive — Part 2B)
+  const adminNav: NavItem[] = isTrueMasterOwner
+    ? [
+      { name: "Client Accounts", href: "/app/admin/clients", icon: Users2 },
+      { name: "Payments", href: "/app/admin/payments", icon: Receipt },
+      { name: "API & Health Monitor", href: "/app/admin/providers", icon: SlidersHorizontal },
+      { name: "Private Features", href: "/app/admin/private-features", icon: Shield },
+      { name: "48h Free Leads", href: "/app/admin/free-48h", icon: Sparkles },
+      { name: "System Usage", href: "/app/admin", icon: Activity },
+    ]
+    : [];
 
   const searchShortcuts = [
     { title: "Dashboard Overview", subtitle: "Command center and real workspace metrics", url: "/app", badge: "DASHBOARD" },
@@ -220,20 +227,20 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     { title: "Google Maps Leads", subtitle: "Live local Places search with website email & phone extraction", url: "/app/google-maps", badge: "MAPS" },
     { title: "Saved Leads", subtitle: "Manage saved leads, dynamic sources, dates, and private data", url: "/app/saved-leads", badge: "SAVED" },
     { title: "Search History", subtitle: "Reopen past search snapshots cleanly organized by date & time", url: "/app/history", badge: "HISTORY" },
-    { title: "Email Accounts", subtitle: "Connect Gmail OAuth accounts for cold email outreach", url: "/app/accounts", badge: "GMAIL" },
+    { title: "Email Accounts", subtitle: "Connect Gmail OAuth account for cold email outreach", url: "/app/accounts", badge: "GMAIL" },
     { title: "Cold Email Outreach", subtitle: "Dispatch personalized business emails via connected Gmail API", url: "/app/outreach", badge: "OUTREACH" },
+    { title: "Contact Enrichment", subtitle: "Visit business websites to extract verified contacts & evidence", url: "/app/admin/business-enrichment", badge: "WORKSPACE" },
+    { title: "Lead Distributor", subtitle: "Split verified email leads cleanly across outbound sender accounts", url: "/app/admin/lead-distribution", badge: "WORKSPACE" },
     { title: "AI Assistant", subtitle: "Multilingual B2B sales and growth consultation", url: "/app/assistant", badge: "ASSISTANT" },
     { title: "Usage & Subscription", subtitle: "Active plan details, quotas, expiry countdown & upgrades", url: "/app/subscription", badge: "BILLING" },
     ...(isTrueMasterOwner ? [
-      { title: "Business Contact Enrichment Studio", subtitle: "Research Tools: Enrich 30k+ Google Maps URLs via official website crawl & verification", url: "/app/admin/business-enrichment", badge: "OWNER TOOL" },
       { title: "Google Maps Research Studio", subtitle: "Research Tools: Keyword automation & full Maps URL collector", url: "/app/admin/maps-research", badge: "OWNER TOOL" },
-    ] : []),
-    ...(isAdmin ? [
-      { title: "Client Accounts", subtitle: "Manage client workspaces, activation, and usage limits", url: "/app/admin/clients", badge: "ADMIN" },
-      { title: "Payments & Bank Verification", subtitle: "Configure Easypaisa, JazzCash, Meezan, Binance, Payoneer & approve proofs", url: "/app/admin/payments", badge: "ADMIN" },
-      { title: "Google OAuth & Bonus Time", subtitle: "Shared OAuth config, custom JSON review, and Gmail setup time bonuses", url: "/app/admin/integrations/google", badge: "ADMIN" },
-      { title: "API Provider Configuration", subtitle: "Check platform search & intelligence engine status", url: "/app/admin/providers", badge: "ADMIN" },
-      { title: "System Usage & Telemetry", subtitle: "Database metrics and live serverless activity", url: "/app/admin", badge: "ADMIN" },
+      { title: "Google Sheets Mail Merge", subtitle: "Research Tools: Transactional CUT into Google Sheets for Gmail Mail Merge", url: "/app/admin/mail-merge", badge: "OWNER TOOL" },
+      { title: "Client Accounts", subtitle: "Manage client workspaces, Monthly/Yearly plans, and limits", url: "/app/admin/clients", badge: "OWNER ADMIN" },
+      { title: "Payments & Bank Verification", subtitle: "Configure Easypaisa, JazzCash, Meezan, Binance, Payoneer & approve proofs", url: "/app/admin/payments", badge: "OWNER ADMIN" },
+      { title: "Google OAuth & Bonus Time", subtitle: "Shared OAuth config, custom JSON review, and Gmail setup time bonuses", url: "/app/admin/integrations/google", badge: "OWNER ADMIN" },
+      { title: "API & Health Monitor", subtitle: "Manage provider keys & automated health monitoring schedules", url: "/app/admin/providers", badge: "OWNER ADMIN" },
+      { title: "System Usage & Telemetry", subtitle: "Database metrics and live serverless activity", url: "/app/admin", badge: "OWNER ADMIN" },
     ] : [])
   ];
 
@@ -328,12 +335,12 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
               })}
             </nav>
 
-            {/* Admin Navigation (Only if user.role === "ADMIN") */}
-            {isAdmin && (
+            {/* Admin Navigation (Strictly Master Owner Only — Part 2B) */}
+            {isTrueMasterOwner && (
               <div className="mt-6 pt-4 border-t border-white/[0.08]">
                 <div className="px-3 pb-2 text-[10px] font-bold uppercase tracking-wider text-rose-400 flex items-center justify-between">
                   <span>Admin Governance</span>
-                  <span className="text-[9px] bg-rose-500/20 text-rose-300 px-1.5 py-0.5 rounded font-mono">RBAC</span>
+                  <span className="text-[9px] bg-rose-500/20 text-rose-300 px-1.5 py-0.5 rounded font-mono">OWNER</span>
                 </div>
                 <nav className="space-y-1">
                   {adminNav.map((item) => {
@@ -521,10 +528,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
                 )}
               </div>
 
-              {/* Theme Switcher */}
-              <ThemeToggle />
-
-              {/* User Profile Capsule */}
+              {/* User Profile Capsule (Dark Mode Only) */}
               <Link
                 href="/app/settings"
                 className="flex items-center gap-2 pl-2 pr-3 py-1 rounded-xl bg-white/[0.04] border border-white/[0.08] hover:border-white/20 transition-all"
@@ -676,7 +680,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
                   ))}
                 </nav>
 
-                {isAdmin && (
+                {isTrueMasterOwner && (
                   <div className="mt-6 pt-4 border-t border-white/[0.08]">
                     <div className="text-[10px] font-bold uppercase tracking-wider text-rose-400 mb-2">Admin Governance</div>
                     <nav className="space-y-1">

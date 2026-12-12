@@ -413,11 +413,11 @@ export default function ColdCampaignsStudioPage() {
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-extrabold text-slate-900 dark:text-white flex items-center gap-2.5">
-            <Mail className="h-6 w-6 text-amber-500 shrink-0" />
+          <h1 className="text-2xl font-extrabold text-white flex items-center gap-2.5">
+            <Mail className="h-6 w-6 text-amber-400 shrink-0" />
             <span>Cold Email Campaign Studio</span>
           </h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-2xl">
+          <p className="text-xs text-slate-400 mt-1 max-w-2xl">
             5-step controlled outreach: import Lead Distribution `.xlsx` or CSV, validate suppressions, pair email copy + Email Signature Studio footer, enforce daily UTC send caps, and dispatch ONLY when approved.
           </p>
         </div>
@@ -431,7 +431,7 @@ export default function ColdCampaignsStudioPage() {
           </button>
           <Link
             href="/app/signatures"
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800"
+            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-white/10 bg-white/[0.04] text-slate-200 text-xs font-semibold hover:bg-white/[0.08]"
           >
             <FileSignature className="h-4 w-4 text-amber-400" />
             Email Signature Studio
@@ -476,7 +476,7 @@ export default function ColdCampaignsStudioPage() {
       {/* STEP 1 & 2: IMPORT FROM LEAD DISTRIBUTION / XLSX / CSV */}
       <form
         onSubmit={handleCreateCampaign}
-        className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-5 space-y-4"
+        className="rounded-2xl border border-white/10 bg-[#0d121f] p-5 space-y-4"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-bold flex items-center gap-2">
@@ -584,9 +584,9 @@ export default function ColdCampaignsStudioPage() {
         {headerError && <p className="text-xs text-rose-400">{headerError}</p>}
 
         {parsedRows.length > 0 && (
-          <div className="overflow-x-auto max-h-56 border border-slate-200 dark:border-slate-800 rounded-xl">
+          <div className="overflow-x-auto max-h-56 border border-white/10 rounded-xl">
             <table className="w-full text-xs text-left">
-              <thead className="bg-slate-100 dark:bg-slate-800/80 text-slate-500 sticky top-0">
+              <thead className="bg-slate-900 text-slate-400 sticky top-0">
                 <tr>
                   <th className="p-2">Keep</th>
                   <th className="p-2">#</th>
@@ -1004,7 +1004,7 @@ export default function ColdCampaignsStudioPage() {
                 </span>
               </div>
               <div
-                className="rounded-xl border border-slate-700 bg-white text-slate-900 p-4 text-xs leading-relaxed"
+                className="rounded-xl border border-white/10 bg-slate-950/90 text-slate-200 p-4 text-xs leading-relaxed [&_a]:text-blue-400 [&_*]:text-inherit"
                 dangerouslySetInnerHTML={{
                   __html: composeColdEmailHtml(editRecMessage, selectedSigObj?.html_body || ""),
                 }}

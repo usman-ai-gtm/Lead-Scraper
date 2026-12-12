@@ -4,6 +4,7 @@
  */
 
 import { classifyUseCaseIntent, LeadUseCaseId } from "@/lib/b2b-verticals";
+import { resolveProviderKey } from "@/lib/provider-credentials";
 
 export interface SearchVariation {
   query: string;
@@ -78,7 +79,7 @@ export async function generateSmartSearchVariations(
   if (!cleanKeyword) return [];
 
   const useCase = useCaseOverride || classifyUseCaseIntent(cleanKeyword);
-  const apiKey = (process.env.GEMINI_API_KEY || "").trim();
+  const apiKey = await resolveProviderKey("gemini", "GEMINI_API_KEY");
 
   if (apiKey && apiKey.length > 10 && cleanKeyword.split(/\s+/).length >= 3) {
     try {
@@ -91,7 +92,7 @@ Rules:
 [{"query": "...", "category": "...", "rationale": "..."}]`;
 
       const res = await fetch(
-        "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent",
         {
           method: "POST",
           headers: {
