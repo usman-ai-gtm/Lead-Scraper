@@ -5,9 +5,11 @@
   "description": "Free local Chrome automation helper for Owner-Only Google Maps Research Studio",
   "scripts": {
     "start": "node agent.js",
-    "enrich": "node enrichment-agent.js"
+    "enrich": "node enrichment-agent.js",
+    "whatsapp": "node whatsapp-verify-agent.js"
   },
   "dependencies": {
+    "libphonenumber-js": "^1.13.18",
     "playwright-core": "^1.49.0"
   }
 }

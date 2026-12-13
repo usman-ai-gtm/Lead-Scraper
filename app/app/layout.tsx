@@ -206,6 +206,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       { name: "Google Maps Research Studio", href: "/app/admin/maps-research", icon: MapPin },
       { name: "LinkedIn Research Studio", href: "/app/admin/linkedin-research", icon: Users2 },
       { name: "LinkedIn Profile Enrichment", href: "/app/admin/linkedin-enrichment", icon: Database },
+      { name: "WhatsApp Number Verification Studio", href: "/app/admin/whatsapp-verification", icon: MessageCircle },
       { name: "Google Sheets Mail Merge", href: "/app/admin/mail-merge", icon: FileSpreadsheet },
       { name: "Live Research Studio", href: "/app/owner-research", icon: Lock },
     ]
@@ -243,6 +244,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       { title: "Google Maps Research Studio", subtitle: "Research Tools: Keyword automation & full Maps URL collector", url: "/app/admin/maps-research", badge: "OWNER TOOL" },
       { title: "LinkedIn Research Studio", subtitle: "Research Tools (Module A): Discover indexed linkedin.com/in/ URLs via search operators", url: "/app/admin/linkedin-research", badge: "OWNER TOOL" },
       { title: "LinkedIn Profile Enrichment", subtitle: "Research Tools (Module B): Authorized profile metadata, company email & MX enrichment", url: "/app/admin/linkedin-enrichment", badge: "OWNER TOOL" },
+      { title: "WhatsApp Number Verification Studio", subtitle: "Research Tools: E.164 normalization, authorized verification, wa.me chat links & intelligence", url: "/app/admin/whatsapp-verification", badge: "OWNER TOOL" },
       { title: "Google Sheets Mail Merge", subtitle: "Research Tools: Transactional CUT into Google Sheets for Gmail Mail Merge", url: "/app/admin/mail-merge", badge: "OWNER TOOL" },
       { title: "Client Accounts", subtitle: "Manage client workspaces, Monthly/Yearly plans, and limits", url: "/app/admin/clients", badge: "OWNER ADMIN" },
       { title: "Payments & Bank Verification", subtitle: "Configure Easypaisa, JazzCash, Meezan, Binance, Payoneer & approve proofs", url: "/app/admin/payments", badge: "OWNER ADMIN" },
