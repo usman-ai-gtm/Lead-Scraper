@@ -26,6 +26,14 @@ import { isEmailOrDomainSuppressed } from "@/lib/campaign-safety";
 import { cleanDomain, isSocialOrDirectoryHost } from "@/lib/enrichment-website-researcher";
 import { sanitizeSnippet } from "@/lib/enrichment-intelligence";
 import { executeMultiProviderSearch } from "@/lib/search-providers";
+import {
+  normalizeLinkedInProfileUrl,
+  generateLinkedInSearchQueries,
+  parseIndexedLinkedInSnippet,
+  executeLinkedInSearchQuery,
+  enrichLinkedInProfileFromAuthorizedSources,
+} from "@/lib/linkedin-core";
+import { scoreAutopilotLead } from "@/lib/autopilot-engine";
 
 export type AutomationPipelineStage =
   | "KEYWORDS"
@@ -404,6 +412,29 @@ export async function createAutomationRunWithJobs(
         }),
       ]
     );
+
+    if (params.settings?.includeLinkedInSource) {
+      const liJobId = `job_${crypto.randomBytes(8).toString("hex")}`;
+      const liIdemKey = `run:${runId}:stage:LINKEDIN_DISCOVERY:kw:${item.keyword.toLowerCase()}`;
+      await sql.query(
+        `INSERT INTO automation_jobs (
+          id, run_id, workspace_id, user_id, job_type, stage, status, priority,
+          max_retries, idempotency_key, keyword, requires_local_chrome, payload_json
+        ) VALUES (
+          $1,$2,$3,$4,'LINKEDIN_DISCOVERY','LEAD_DISCOVERY','QUEUED',$5,3,$6,$7,FALSE,$8::jsonb
+        ) ON CONFLICT (workspace_id, idempotency_key) DO NOTHING`,
+        [
+          liJobId,
+          runId,
+          params.workspaceId,
+          params.userId,
+          150 + i,
+          liIdemKey,
+          item.keyword,
+          JSON.stringify({ keyword: item.keyword, targetCount: Math.min(15, item.targetCount || 10) }),
+        ]
+      );
+    }
   }
 
   await logAutomationEvent(sql, {
@@ -1278,6 +1309,259 @@ export async function executeAutomationJob(
           }
         }
       }
+    } else if (job.job_type === "LINKEDIN_DISCOVERY") {
+      // Owner-only defense in depth inside background queue execution
+      const ownerRows = await sql.query("SELECT role, account_type FROM users WHERE id = $1 LIMIT 1", [userId]);
+      const oRole = String(ownerRows?.[0]?.role || "").toUpperCase();
+      const oType = String(ownerRows?.[0]?.account_type || "").toUpperCase();
+      if (oRole !== "SUPER_ADMIN" && oType !== "MASTER_OWNER") {
+        throw new Error("LINKEDIN_OWNER_ONLY: LinkedIn discovery jobs are strictly restricted to Master Owner.");
+      }
+
+      const kw = String(job.keyword || payload.keyword || "").trim();
+      const liSessId = `LIRS-RUN-${job.run_id}`;
+      const liBatchId = `LEB-RUN-${job.run_id}`;
+
+      await sql.query(
+        `INSERT INTO linkedin_research_sessions (
+           id, owner_user_id, workspace_id, name, status, automation_run_id, preferred_provider, include_variations
+         ) VALUES ($1,$2,$3,$4,'RUNNING',$5,'AUTO',TRUE)
+         ON CONFLICT (id) DO NOTHING`,
+        [liSessId, userId, wsId, `Autopilot LinkedIn: ${run?.name || job.run_id}`, job.run_id]
+      );
+      await sql.query(
+        `INSERT INTO linkedin_enrichment_batches (
+           id, owner_user_id, workspace_id, source_research_session_id, name, source_type, status
+         ) VALUES ($1,$2,$3,$4,$5,'AUTOPILOT','RUNNING')
+         ON CONFLICT (id) DO NOTHING`,
+        [liBatchId, userId, wsId, liSessId, `Autopilot LinkedIn Enrichment: ${run?.name || job.run_id}`]
+      );
+
+      const queries = generateLinkedInSearchQueries(kw, { includeVariations: true, maxVariations: 2 });
+      const discoveredProfiles: any[] = [];
+      let providerUsed = "Fallback";
+
+      if (Array.isArray(payload.seedLinkedInResults) && payload.seedLinkedInResults.length > 0) {
+        providerUsed = "SeedPayload";
+        for (const r of payload.seedLinkedInResults) discoveredProfiles.push({ query: queries[0], ...r });
+      } else {
+        for (const q of queries) {
+          const sr = await executeLinkedInSearchQuery(q, { numResults: Math.min(15, Number(payload.targetCount || 10)) });
+          providerUsed = sr.providerUsed;
+          for (const r of sr.results || []) discoveredProfiles.push({ query: q, ...r });
+        }
+      }
+
+      let savedUnique = 0;
+      for (const organic of discoveredProfiles) {
+        const norm = normalizeLinkedInProfileUrl(organic.link);
+        if (!norm.valid) continue;
+        const parsed = parseIndexedLinkedInSnippet(organic);
+
+        const insProf = await sql
+          .query(
+            `INSERT INTO linkedin_profile_urls (
+               session_id, owner_user_id, workspace_id, keyword, search_query, search_provider,
+               raw_url, canonical_url, normalized_profile_key, search_title, search_snippet,
+               parsed_name, parsed_headline, parsed_company, parsed_location, import_source
+             ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,'SEARCH_INDEX')
+             ON CONFLICT (session_id, normalized_profile_key) DO NOTHING
+             RETURNING id`,
+            [
+              liSessId,
+              userId,
+              wsId,
+              kw,
+              organic.query || queries[0],
+              providerUsed,
+              organic.link,
+              norm.canonicalUrl,
+              norm.normalizedKey,
+              organic.title || null,
+              organic.snippet || null,
+              parsed.parsedName,
+              parsed.parsedHeadline,
+              parsed.parsedCompany,
+              parsed.parsedLocation,
+            ]
+          )
+          .catch(() => []);
+
+        if (insProf?.[0]?.id) {
+          savedUnique++;
+          const insEnr = await sql
+            .query(
+              `INSERT INTO linkedin_enrichment_items (
+                 batch_id, source_profile_url_id, owner_user_id, workspace_id, original_keyword,
+                 linkedin_url, normalized_profile_key, job_status, full_name, headline,
+                 company_name, location, about_summary, profile_source, profile_source_url, provider_used
+               ) VALUES ($1,$2,$3,$4,$5,$6,$7,'PENDING',$8,$9,$10,$11,$12,$13,$14,$15)
+               ON CONFLICT (batch_id, normalized_profile_key) DO NOTHING
+               RETURNING id`,
+              [
+                liBatchId,
+                insProf[0].id,
+                userId,
+                wsId,
+                kw,
+                norm.canonicalUrl,
+                norm.normalizedKey,
+                parsed.parsedName,
+                parsed.parsedHeadline,
+                parsed.parsedCompany,
+                parsed.parsedLocation,
+                organic.snippet || null,
+                `${providerUsed} Public Search Index`,
+                norm.canonicalUrl,
+                providerUsed,
+              ]
+            )
+            .catch(() => []);
+
+          if (insEnr?.[0]?.id) {
+            await enqueueStageJobIdempotent(sql, {
+              runId: job.run_id,
+              workspaceId: wsId,
+              userId,
+              jobType: "LINKEDIN_ENRICHMENT",
+              stage: "CONTACT_ENRICHMENT",
+              idempotencyKey: `run:${job.run_id}:stage:LINKEDIN_ENRICHMENT:${norm.normalizedKey}`,
+              keyword: kw,
+              priority: 220,
+              payload: { enrichmentItemId: insEnr[0].id, batchId: liBatchId },
+            });
+          }
+        }
+      }
+
+      await sql
+        .query(
+          `UPDATE linkedin_research_sessions
+           SET status = 'COMPLETED', total_urls_discovered = total_urls_discovered + $2, unique_profiles = unique_profiles + $2, completed_at = NOW(), updated_at = NOW()
+           WHERE id = $1`,
+          [liSessId, savedUnique]
+        )
+        .catch(() => {});
+
+      result = { keyword: kw, provider: providerUsed, linkedin_profiles_discovered: savedUnique, research_session_id: liSessId };
+    } else if (job.job_type === "LINKEDIN_ENRICHMENT") {
+      const ownerRows = await sql.query("SELECT role, account_type FROM users WHERE id = $1 LIMIT 1", [userId]);
+      const oRole = String(ownerRows?.[0]?.role || "").toUpperCase();
+      const oType = String(ownerRows?.[0]?.account_type || "").toUpperCase();
+      if (oRole !== "SUPER_ADMIN" && oType !== "MASTER_OWNER") {
+        throw new Error("LINKEDIN_OWNER_ONLY: LinkedIn enrichment jobs are strictly restricted to Master Owner.");
+      }
+
+      const itemId = Number(payload.enrichmentItemId);
+      const itemRows = await sql.query("SELECT * FROM linkedin_enrichment_items WHERE id = $1 AND owner_user_id = $2 LIMIT 1", [itemId, userId]);
+      const liItem = itemRows?.[0];
+      if (!liItem) throw new Error(`LinkedIn enrichment item #${itemId} not found`);
+
+      const out = await enrichLinkedInProfileFromAuthorizedSources(liItem);
+      await sql.query(
+        `UPDATE linkedin_enrichment_items
+         SET job_status = $2, enrichment_level = $3, last_error = $4,
+             full_name = $5, headline = $6, job_title = $7, company_name = $8,
+             industry = $9, location = $10, about_summary = $11,
+             company_website = $12, company_domain = $13, email = $14,
+             email_type = $15, email_verification_status = $16, email_syntax_valid = $17,
+             email_mx_valid = $18, email_mx_checked = $19, email_provider_checked = $20,
+             email_is_linkedin_public = $21, profile_source = $22, profile_source_url = $23,
+             email_source_url = $24, provider_used = $25, confidence_level = $26,
+             enrichment_sources_json = $27::jsonb,
+             has_email = $28, has_job_title = $29, has_company = $30, has_location = $31, has_website = $32,
+             collected_at = NOW(), updated_at = NOW()
+         WHERE id = $1`,
+        [
+          liItem.id, out.jobStatus, out.enrichmentLevel, out.error || null,
+          out.fullName, out.headline, out.jobTitle, out.companyName,
+          out.industry, out.location, out.aboutSummary,
+          out.companyWebsite, out.companyDomain, out.email,
+          out.emailType, out.emailVerificationStatus, out.emailSyntaxValid,
+          out.emailMxValid, out.emailMxChecked, out.emailProviderChecked,
+          out.emailIsLinkedInPublic, out.profileSource, out.profileSourceUrl,
+          out.emailSourceUrl, out.providerUsed, out.confidenceLevel,
+          JSON.stringify(out.sourcesJson || {}),
+          Boolean(out.email), Boolean(out.jobTitle || out.headline),
+          Boolean(out.companyName), Boolean(out.location), Boolean(out.companyWebsite),
+        ]
+      );
+
+      // Deduplicate & push into leads + score + CRM cleanly without any auto-sending
+      const scoreOut = scoreAutopilotLead(
+        {
+          business_name: out.companyName || out.fullName,
+          website: out.companyWebsite,
+          email: out.email,
+          email_status: out.emailVerificationStatus,
+          category: out.jobTitle || out.industry || "LinkedIn B2B Lead",
+        },
+        {}
+      );
+      const existingLead = await sql
+        .query("SELECT id FROM leads WHERE workspace_id = $1 AND linkedin = $2 LIMIT 1", [wsId, liItem.linkedin_url])
+        .catch(() => []);
+      let leadId: number | null = existingLead?.[0]?.id ? Number(existingLead[0].id) : null;
+      if (!leadId && out.jobStatus === "COMPLETED") {
+        const insL = await sql
+          .query(
+            `INSERT INTO leads (
+               workspace_id, business_name, category, industry, city, country, website, domain,
+               email, email_status, linkedin, source, source_url, search_keyword,
+               final_lead_score, qualification_level, missing_info, recommended_action, positive_signals,
+               automation_run_id, is_enriched, enriched_at, crm_stage, created_at, updated_at
+             ) VALUES (
+               $1,$2,$3,$4,$5,'International',$6,$7,$8,$9,$10,'LinkedIn Autopilot Source',$11,$12,
+               $13,$14,$15,$16,$17,$18,TRUE,NOW()::text,'NEW',NOW()::text,NOW()::text
+             ) RETURNING id`,
+            [
+              wsId,
+              out.companyName || out.fullName || liItem.linkedin_url,
+              out.jobTitle || "LinkedIn Prospect",
+              out.industry || "LinkedIn Public Index",
+              out.location || null,
+              out.companyWebsite || null,
+              out.companyDomain || null,
+              out.email || null,
+              out.emailVerificationStatus,
+              liItem.linkedin_url,
+              out.emailSourceUrl || out.profileSourceUrl || liItem.linkedin_url,
+              liItem.original_keyword || job.keyword || "LinkedIn Autopilot",
+              scoreOut.score,
+              scoreOut.priority,
+              scoreOut.missing_information.join("; "),
+              scoreOut.recommended_next_action,
+              scoreOut.qualification_reason,
+              job.run_id,
+            ]
+          )
+          .catch(() => []);
+        leadId = insL?.[0]?.id ? Number(insL[0].id) : null;
+      }
+
+      if (leadId && stages.includes("CRM")) {
+        await enqueueStageJobIdempotent(sql, {
+          runId: job.run_id,
+          workspaceId: wsId,
+          userId,
+          jobType: "CRM_SYNC",
+          stage: "CRM",
+          idempotencyKey: `run:${job.run_id}:stage:CRM:lead:${leadId}`,
+          leadId,
+          keyword: job.keyword,
+          priority: 400,
+          payload: { leadId },
+        });
+      }
+
+      result = {
+        enrichment_item_id: liItem.id,
+        linkedin_url: liItem.linkedin_url,
+        enrichment_level: out.enrichmentLevel,
+        email: out.email,
+        email_verification_status: out.emailVerificationStatus,
+        lead_id: leadId,
+      };
     } else if (job.job_type === "MAPS_LOCAL_CAPTURE") {
       // Truthfully surface requirement rather than faking cloud Chrome
       throw new Error("LOCAL_CHROME_REQUIRED: Interactive Google Maps capture requires local Chrome agent online on owner PC.");

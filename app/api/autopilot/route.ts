@@ -192,6 +192,13 @@ export async function POST(req: Request) {
     }
 
     const execMode = body.execution_mode === "LOCAL_CHROME" && isOwner ? "LOCAL_CHROME" : "CLOUD";
+    const includeLinkedInSource = Boolean(body.include_linkedin_source);
+    if (includeLinkedInSource && !isOwner) {
+      return NextResponse.json(
+        { detail: "Forbidden: LinkedIn Public Profile Discovery source is strictly restricted to Master Owner.", code: "MASTER_OWNER_REQUIRED" },
+        { status: 403 }
+      );
+    }
     const approvalMode = body.approval_mode !== false;
     const autoSendApproved = !approvalMode && body.auto_send_approved === true;
 
@@ -205,6 +212,7 @@ export async function POST(req: Request) {
       targetStages: enabledStages,
       concurrencyLimit: 2,
       batchSize: Math.max(1, Math.min(25, Number(body.desired_leads || 10))),
+      settings: { includeLinkedInSource: includeLinkedInSource && isOwner },
     });
 
     const campId = `ap_${crypto.randomBytes(6).toString("hex")}`;
@@ -213,8 +221,8 @@ export async function POST(req: Request) {
          id, workspace_id, user_id, name, industry, business_type, target_country, target_city,
          target_profile, campaign_objective, exclusions, desired_leads, raw_keywords_json,
          ai_plan_json, scoring_rules_json, enabled_stages_json, execution_mode, approval_mode,
-         auto_send_approved, status, automation_run_id
-       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,$14::jsonb,$15::jsonb,$16::jsonb,$17,$18,$19,'ACTIVE',$20)`,
+         auto_send_approved, include_linkedin_source, status, automation_run_id
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,$14::jsonb,$15::jsonb,$16::jsonb,$17,$18,$19,$20,'ACTIVE',$21)`,
       [
         campId,
         wsId,
@@ -235,6 +243,7 @@ export async function POST(req: Request) {
         execMode,
         approvalMode,
         autoSendApproved,
+        includeLinkedInSource && isOwner,
         run?.id || null,
       ]
     );

@@ -50,6 +50,7 @@ export default function AiGtmAutopilotPage() {
   const [keywordsText, setKeywordsText] = useState("dental clinics in austin tx\ncosmetic dentists in austin tx");
   const [enabledStages, setEnabledStages] = useState<string[]>(ALL_STAGES.map((s) => s.id));
   const [executionMode, setExecutionMode] = useState<"CLOUD" | "LOCAL_CHROME">("CLOUD");
+  const [includeLinkedInSource, setIncludeLinkedInSource] = useState(false);
   const [approvalMode, setApprovalMode] = useState(true);
   const [aiPlan, setAiPlan] = useState<any>(null);
 
@@ -193,6 +194,7 @@ export default function AiGtmAutopilotPage() {
           scoring_rules: scoringWeights,
           enabled_stages: enabledStages,
           execution_mode: executionMode,
+          include_linkedin_source: isMasterOwner && includeLinkedInSource,
           approval_mode: approvalMode,
           auto_send_approved: !approvalMode,
         }),
@@ -684,7 +686,30 @@ export default function AiGtmAutopilotPage() {
               )}
             </div>
 
-            <div className="flex flex-wrap gap-3">
+              {isMasterOwner && (
+                <div className="w-full rounded-xl bg-[#070b14] border border-sky-500/25 p-3 flex flex-wrap items-center justify-between gap-2">
+                  <label className="inline-flex items-center gap-2 text-xs text-sky-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={includeLinkedInSource}
+                      onChange={(e) => setIncludeLinkedInSource(e.target.checked)}
+                    />
+                    <span>
+                      Enable <strong>LinkedIn Public Profile Discovery & Enrichment Source</strong> (Owner Only — compliant search indexing, no auto-sending)
+                    </span>
+                  </label>
+                  <div className="flex items-center gap-3 text-[11px]">
+                    <Link href="/app/admin/linkedin-research" className="text-sky-400 hover:underline">
+                      LinkedIn Research Studio →
+                    </Link>
+                    <Link href="/app/admin/linkedin-enrichment" className="text-emerald-400 hover:underline">
+                      Profile Enrichment →
+                    </Link>
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-wrap gap-3">
               <button
                 type="button"
                 disabled={busy === "plan"}
