@@ -32,6 +32,7 @@ export default function LinkedInResearchStudioPage() {
   const { user, loading: authLoading } = useAuth();
 
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [forbidden, setForbidden] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState("");
@@ -64,6 +65,9 @@ export default function LinkedInResearchStudioPage() {
 
   const [autoRunning, setAutoRunning] = useState(false);
   const autoStopRef = useRef(false);
+  const hasLoadedRef = useRef(false);
+  const inFlightRef = useRef(false);
+  const isMountedRef = useRef(true);
   const selectedSessionRef = useRef<string | null>(null);
 
   const isTrueMasterOwner =
@@ -80,7 +84,13 @@ export default function LinkedInResearchStudioPage() {
   });
 
   const loadStudio = async (sid?: string | null, silent = false) => {
-    if (!silent) setLoading(true);
+    if (inFlightRef.current && silent) return;
+    inFlightRef.current = true;
+    if (!silent && !hasLoadedRef.current) {
+      setLoading(true);
+    } else if (!silent) {
+      setRefreshing(true);
+    }
     try {
       const targetId = sid !== undefined ? sid : selectedSessionRef.current;
       const qs = targetId ? `?session_id=${encodeURIComponent(targetId)}` : "";
@@ -88,15 +98,19 @@ export default function LinkedInResearchStudioPage() {
         headers: authHeaders(false),
         cache: "no-store",
       });
+      if (!isMountedRef.current) return;
       if (res.status === 401 || res.status === 403) {
         setForbidden(true);
         return;
       }
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        if (!silent) setErrorMsg(data.detail || "Failed to load LinkedIn Research Studio");
+        if (!silent || !activeSession) {
+          setErrorMsg(data.detail || `Failed to load LinkedIn Research Studio (HTTP ${res.status})`);
+        }
         return;
       }
+      setErrorMsg("");
       setForbidden(false);
       setComplianceNotice(data.compliance_notice || "");
       setSessions(Array.isArray(data.sessions) ? data.sessions : []);
@@ -110,28 +124,53 @@ export default function LinkedInResearchStudioPage() {
       setProviders(Array.isArray(data.providers) ? data.providers : []);
       setWorkers(Array.isArray(data.workers) ? data.workers : []);
     } catch (e: any) {
-      if (!silent) setErrorMsg(e?.message || "Failed to reach backend");
+      if (isMountedRef.current && (!silent || !hasLoadedRef.current)) {
+        setErrorMsg(e?.message || "Failed to reach LinkedIn Research Studio backend");
+      }
     } finally {
-      if (!silent) setLoading(false);
+      inFlightRef.current = false;
+      if (isMountedRef.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   };
 
   useEffect(() => {
-    if (!authLoading && user) {
-      if (!isTrueMasterOwner) {
-        setForbidden(true);
-        setLoading(false);
-      } else {
-        void loadStudio(undefined, false);
-      }
-    } else if (!authLoading && !user) {
-      setForbidden(true);
-      setLoading(false);
-    }
+    isMountedRef.current = true;
     return () => {
+      isMountedRef.current = false;
       autoStopRef.current = true;
     };
-  }, [authLoading, user]);
+  }, []);
+
+  // Load ONLY once when auth settles (never re-trigger on 3s AuthProvider refreshUser object ticks)
+  useEffect(() => {
+    if (authLoading) return;
+    if (!user || !isTrueMasterOwner) {
+      setForbidden(true);
+      setLoading(false);
+      return;
+    }
+    setForbidden(false);
+    if (!hasLoadedRef.current) {
+      hasLoadedRef.current = true;
+      void loadStudio(undefined, false);
+    }
+  }, [authLoading, user?.id, isTrueMasterOwner]);
+
+  // Controlled silent polling ONLY while session is actively RUNNING without tearing down UI
+  const activeSessionStatus = String(activeSession?.status || "").toUpperCase();
+  useEffect(() => {
+    if (loading || forbidden || !isTrueMasterOwner) return;
+    if (activeSessionStatus !== "RUNNING" && !autoRunning) return;
+    const timer = setInterval(() => {
+      if (typeof document !== "undefined" && !document.hidden && !autoRunning) {
+        void loadStudio(selectedSessionRef.current, true);
+      }
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [loading, forbidden, isTrueMasterOwner, activeSessionStatus, autoRunning]);
 
   const handleDownloadTemplate = async (format: "xlsx" | "csv") => {
     const res = await fetch(`/api/admin/linkedin-research/template?format=${format}`, {
@@ -231,7 +270,7 @@ export default function LinkedInResearchStudioPage() {
       setUploadedFile(null);
       setSessionName("");
       setSuccessMsg(`Created LinkedIn Research session "${data.session.name}" (${data.session.total_keywords} keywords).`);
-      await loadStudio(data.session.id, false);
+      await loadStudio(data.session.id, true);
     } catch (e: any) {
       setErrorMsg(e?.message || "Session creation error");
     } finally {
@@ -426,9 +465,10 @@ export default function LinkedInResearchStudioPage() {
           <button
             type="button"
             onClick={() => void loadStudio(activeSession?.id, false)}
-            className="px-3 py-2 rounded-xl border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] text-xs text-slate-200 inline-flex items-center gap-1.5"
+            disabled={refreshing}
+            className="px-3 py-2 rounded-xl border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] text-xs text-slate-200 inline-flex items-center gap-1.5 disabled:opacity-60"
           >
-            <RefreshCw className="h-3.5 w-3.5" /> Refresh
+            <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} /> {refreshing ? "Refreshing..." : "Refresh"}
           </button>
         </div>
       </div>
@@ -453,9 +493,18 @@ export default function LinkedInResearchStudioPage() {
       </div>
 
       {errorMsg && (
-        <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200 flex items-center gap-2">
-          <AlertCircle className="h-4 w-4 shrink-0" />
-          <span>{errorMsg}</span>
+        <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0" />
+            <span>{errorMsg}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => void loadStudio(selectedSessionRef.current, false)}
+            className="px-3 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/30 text-xs font-bold text-rose-100 shrink-0"
+          >
+            Retry
+          </button>
         </div>
       )}
       {successMsg && (
@@ -629,7 +678,7 @@ export default function LinkedInResearchStudioPage() {
                   type="button"
                   onClick={() => {
                     selectedSessionRef.current = s.id;
-                    void loadStudio(s.id, false);
+                    void loadStudio(s.id, true);
                   }}
                   className={`w-full text-left p-2.5 rounded-xl border text-xs transition ${
                     activeSession?.id === s.id

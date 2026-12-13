@@ -31,6 +31,7 @@ export default function LinkedInProfileEnrichmentPage() {
   const { user, loading: authLoading } = useAuth();
 
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [forbidden, setForbidden] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState("");
@@ -70,7 +71,16 @@ export default function LinkedInProfileEnrichmentPage() {
 
   const [autoRunning, setAutoRunning] = useState(false);
   const autoStopRef = useRef(false);
+  const hasLoadedRef = useRef(false);
+  const inFlightRef = useRef(false);
+  const isMountedRef = useRef(true);
   const selectedBatchRef = useRef<string | null>(null);
+  const queryRef = useRef({
+    batchId: null as string | null,
+    filter: "all",
+    search: "",
+    page: 1,
+  });
 
   const isTrueMasterOwner =
     user?.role === "SUPER_ADMIN" ||
@@ -87,42 +97,57 @@ export default function LinkedInProfileEnrichmentPage() {
 
   const loadWorkspace = async (opts?: { batchId?: string | null; filter?: string; search?: string; page?: number; silent?: boolean }) => {
     const silent = opts?.silent ?? false;
-    if (!silent) setLoading(true);
+    if (inFlightRef.current && silent) return;
+    inFlightRef.current = true;
+    if (!silent && !hasLoadedRef.current) {
+      setLoading(true);
+    } else if (!silent) {
+      setRefreshing(true);
+    }
     try {
-      const bId = opts?.batchId !== undefined ? opts.batchId : selectedBatchRef.current;
-      const flt = opts?.filter ?? activeFilter;
-      const srch = opts?.search ?? searchText;
-      const pg = opts?.page ?? page;
+      const next = {
+        batchId: opts?.batchId !== undefined ? opts.batchId : selectedBatchRef.current,
+        filter: opts?.filter !== undefined ? opts.filter : queryRef.current.filter,
+        search: opts?.search !== undefined ? opts.search : queryRef.current.search,
+        page: opts?.page !== undefined ? opts.page : queryRef.current.page,
+      };
+      queryRef.current = next;
+
       const params = new URLSearchParams();
-      if (bId) params.set("batch_id", bId);
-      params.set("filter", flt);
-      params.set("page", String(pg));
+      if (next.batchId) params.set("batch_id", next.batchId);
+      params.set("filter", next.filter);
+      params.set("page", String(next.page));
       params.set("limit", "40");
-      if (srch.trim()) params.set("search", srch.trim());
+      if (next.search.trim()) params.set("search", next.search.trim());
 
       const res = await fetch(`/api/admin/linkedin-enrichment/batches?${params.toString()}`, {
         headers: authHeaders(false),
         cache: "no-store",
       });
+      if (!isMountedRef.current) return;
       if (res.status === 401 || res.status === 403) {
         setForbidden(true);
         return;
       }
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        if (!silent) setErrorMsg(data.detail || "Failed to load LinkedIn Enrichment Studio");
+        if (!silent || !activeBatch) {
+          setErrorMsg(data.detail || `Failed to load LinkedIn Enrichment Studio (HTTP ${res.status})`);
+        }
         return;
       }
+      setErrorMsg("");
       setForbidden(false);
       setComplianceNotice(data.compliance_notice || "");
       setFiltersCatalog(Array.isArray(data.filters_catalog) ? data.filters_catalog : []);
       setBatches(Array.isArray(data.batches) ? data.batches : []);
       setActiveBatch(data.active_batch || null);
-      if (data.active_batch?.id) selectedBatchRef.current = data.active_batch.id;
-      setReadySessions(Array.isArray(data.ready_sessions) ? data.ready_sessions : []);
-      if (!selectedSessionId && data.ready_sessions?.[0]?.id) {
-        setSelectedSessionId(data.ready_sessions[0].id);
+      if (data.active_batch?.id) {
+        selectedBatchRef.current = data.active_batch.id;
+        queryRef.current.batchId = data.active_batch.id;
       }
+      setReadySessions(Array.isArray(data.ready_sessions) ? data.ready_sessions : []);
+      setSelectedSessionId((prev) => prev || data.ready_sessions?.[0]?.id || "");
       setItems(Array.isArray(data.items) ? data.items : []);
       setTotalFiltered(Number(data.total_filtered || 0));
       setFilterCounts(data.filter_counts || {});
@@ -130,32 +155,56 @@ export default function LinkedInProfileEnrichmentPage() {
       setProviders(Array.isArray(data.providers) ? data.providers : []);
       setWorkers(Array.isArray(data.workers) ? data.workers : []);
     } catch (e: any) {
-      if (!silent) setErrorMsg(e?.message || "Connection error");
+      if (isMountedRef.current && (!silent || !hasLoadedRef.current)) {
+        setErrorMsg(e?.message || "Connection error reaching Enrichment Studio");
+      }
     } finally {
-      if (!silent) setLoading(false);
+      inFlightRef.current = false;
+      if (isMountedRef.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   };
 
   useEffect(() => {
-    const params = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
-    const initialBid = params?.get("batch_id") || null;
-    if (initialBid) selectedBatchRef.current = initialBid;
-
-    if (!authLoading && user) {
-      if (!isTrueMasterOwner) {
-        setForbidden(true);
-        setLoading(false);
-      } else {
-        void loadWorkspace({ batchId: initialBid });
-      }
-    } else if (!authLoading && !user) {
-      setForbidden(true);
-      setLoading(false);
-    }
+    isMountedRef.current = true;
     return () => {
+      isMountedRef.current = false;
       autoStopRef.current = true;
     };
-  }, [authLoading, user]);
+  }, []);
+
+  // Load ONLY once when auth settles (never re-trigger on 3s AuthProvider refreshUser object ticks)
+  useEffect(() => {
+    if (authLoading) return;
+    if (!user || !isTrueMasterOwner) {
+      setForbidden(true);
+      setLoading(false);
+      return;
+    }
+    setForbidden(false);
+    if (!hasLoadedRef.current) {
+      hasLoadedRef.current = true;
+      const urlParams = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
+      const initialBid = urlParams?.get("batch_id") || null;
+      if (initialBid) selectedBatchRef.current = initialBid;
+      void loadWorkspace({ batchId: initialBid, silent: false });
+    }
+  }, [authLoading, user?.id, isTrueMasterOwner]);
+
+  // Controlled silent background sync ONLY while batch is RUNNING (never touches loading spinner)
+  const activeBatchStatus = String(activeBatch?.status || "").toUpperCase();
+  useEffect(() => {
+    if (loading || forbidden || !isTrueMasterOwner) return;
+    if (activeBatchStatus !== "RUNNING" && !autoRunning) return;
+    const timer = setInterval(() => {
+      if (typeof document !== "undefined" && !document.hidden && !autoRunning) {
+        void loadWorkspace({ silent: true });
+      }
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [loading, forbidden, isTrueMasterOwner, activeBatchStatus, autoRunning]);
 
   const handleImportFromSession = async () => {
     if (!selectedSessionId) return;
@@ -362,9 +411,10 @@ export default function LinkedInProfileEnrichmentPage() {
           <button
             type="button"
             onClick={() => void loadWorkspace({ batchId: activeBatch?.id })}
-            className="px-3 py-2 rounded-xl border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] text-xs text-slate-200 inline-flex items-center gap-1.5"
+            disabled={refreshing}
+            className="px-3 py-2 rounded-xl border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] text-xs text-slate-200 inline-flex items-center gap-1.5 disabled:opacity-60"
           >
-            <RefreshCw className="h-3.5 w-3.5" /> Refresh
+            <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} /> {refreshing ? "Refreshing..." : "Refresh"}
           </button>
         </div>
       </div>
@@ -391,9 +441,18 @@ export default function LinkedInProfileEnrichmentPage() {
       </div>
 
       {errorMsg && (
-        <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200 flex items-center gap-2">
-          <AlertCircle className="h-4 w-4 shrink-0" />
-          <span>{errorMsg}</span>
+        <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0" />
+            <span>{errorMsg}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => void loadWorkspace({ batchId: selectedBatchRef.current })}
+            className="px-3 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/30 text-xs font-bold text-rose-100 shrink-0"
+          >
+            Retry
+          </button>
         </div>
       )}
       {successMsg && (
