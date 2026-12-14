@@ -476,6 +476,31 @@ export async function POST(req: Request) {
     );
 
     const recomputed = await recomputeEnrichmentBatchStats(sql, batchId);
+
+    // Non-blocking automatic sync of newly enriched phone into WhatsApp Contacts Management Studio
+    if (normPhone || phone) {
+      void import("@/lib/whatsapp-contacts-sync")
+        .then(({ triggerAutoSyncSingleContactSafe }) =>
+          triggerAutoSyncSingleContactSafe(ownerId, Number(auth.ownerUser?.workspace_id || 5), {
+            source_table: "enrichment_items",
+            source_record_id: `enrich:${itemId}`,
+            source_category: "GOOGLE_MAPS",
+            primary_source: "BUSINESS_ENRICHMENT",
+            business_name: businessName,
+            raw_phone: String(normPhone || phone),
+            country,
+            city: [city, stateRegion].filter(Boolean).join(", ") || null,
+            address,
+            category,
+            website,
+            email,
+            google_maps_url: body.google_maps_url ? String(body.google_maps_url) : null,
+            enrichment_meta: { batch_id: batchId, rating: listingRating, review_count: listingReviewCount },
+          })
+        )
+        .catch(() => {});
+    }
+
     return NextResponse.json({
       saved: true,
       batch_status: recomputed.batch?.status || batch.status,

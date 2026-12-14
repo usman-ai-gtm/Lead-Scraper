@@ -785,7 +785,43 @@ export async function addNeonLead(workspaceId: number, data: any) {
         nowIso,
       ]
     );
-    return rows[0] || null;
+    const savedLead = rows[0] || null;
+    // Non-blocking auto-sync for Master Owner workspace leads containing a phone number
+    if (savedLead && phone) {
+      void sql
+        .query(
+          "SELECT id FROM users WHERE workspace_id = $1 AND status = 'ACTIVE' AND (account_type = 'MASTER_OWNER' OR role = 'SUPER_ADMIN') LIMIT 1",
+          [workspaceId]
+        )
+        .then(async (ownerRows: any[]) => {
+          const ownerId = Number(ownerRows?.[0]?.id || 0);
+          if (!ownerId) return;
+          const { triggerAutoSyncSingleContactSafe, classifyLeadSource } = await import("@/lib/whatsapp-contacts-sync");
+          const cls = classifyLeadSource(savedLead.source);
+          await triggerAutoSyncSingleContactSafe(ownerId, workspaceId, {
+            source_table: "leads",
+            source_record_id: `lead:${savedLead.id}`,
+            source_category: cls.sourceCategory,
+            primary_source: cls.primarySource,
+            business_name: savedLead.business_name,
+            raw_phone: savedLead.normalized_phone || savedLead.phone,
+            country: savedLead.country,
+            city: [savedLead.city, savedLead.state].filter(Boolean).join(", ") || null,
+            address: savedLead.address,
+            category: savedLead.category || savedLead.industry,
+            website: savedLead.website,
+            email: savedLead.email,
+            google_maps_url:
+              savedLead.source_url && String(savedLead.source_url).includes("google.com/maps")
+                ? savedLead.source_url
+                : null,
+            linkedin_url: savedLead.linkedin || null,
+            enrichment_meta: { lead_id: savedLead.id, lead_source: savedLead.source },
+          });
+        })
+        .catch(() => {});
+    }
+    return savedLead;
   } catch (e) {
     console.error("Neon addLead error:", e);
     return null;
