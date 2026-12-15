@@ -161,57 +161,77 @@ export async function POST(req: Request) {
       error: null,
     }));
 
-    await sql.query(
-      `INSERT INTO owner_buyer_search_jobs (
-         id, owner_user_id, workspace_id, name, geography_mode, target_city, target_country,
-         buyer_category, custom_query, results_limit, status, queries_json, queries_total, started_at
-       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'RUNNING',$11::jsonb,$12,NOW())`,
-      [
-        jobId,
-        ownerId,
-        workspaceId,
-        jobName.slice(0, 200),
-        geographyMode,
-        targetCity,
-        targetCountry,
-        buyerCategory,
-        customQuery,
-        resultsLimit,
-        JSON.stringify(queriesPayload),
-        queriesPayload.length,
-      ]
-    );
-    await sql.query(
-      `UPDATE owner_buyer_search_jobs
-       SET is_recurring = $2,
-           schedule_interval_hours = CASE WHEN $2 THEN $3 ELSE NULL END,
-           next_scheduled_run_at = CASE WHEN $2 THEN NOW() + make_interval(hours => $3) ELSE NULL END,
-           include_all_categories = $4
-       WHERE id = $1`,
-      [
-        jobId,
-        Boolean(body.is_recurring),
-        Math.max(1, Math.min(720, Number(body.schedule_interval_hours || 24))),
-        Boolean(body.buyer_category === "All Categories"),
-      ]
-    );
+    const isRecurring = Boolean(body.is_recurring);
+    const intervalHours = Math.max(1, Math.min(720, Math.round(Number(body.schedule_interval_hours || 24)) || 24));
+    const includeAllCategories = Boolean(body.buyer_category === "All Categories");
 
-    await sql
-      .query(
-        `INSERT INTO owner_buyer_activity_logs (owner_user_id, job_id, event_type, status, message)
-         VALUES ($1, $2, 'JOB_CREATED', 'INFO', $3)`,
-        [ownerId, jobId, `Started buyer search job: ${jobName}`]
-      )
-      .catch(() => {});
+    try {
+      await sql.query(
+        `INSERT INTO owner_buyer_search_jobs (
+           id, owner_user_id, workspace_id, name, geography_mode, target_city, target_country,
+           buyer_category, custom_query, results_limit, status, queries_json, queries_total, started_at,
+           is_recurring, schedule_interval_hours, next_scheduled_run_at, include_all_categories
+         ) VALUES (
+           $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'RUNNING',$11::jsonb,$12,NOW(),
+           $13::boolean,
+           CASE WHEN $13::boolean THEN $14::int ELSE NULL END,
+           CASE WHEN $13::boolean THEN NOW() + make_interval(hours => $14::int) ELSE NULL END,
+           $15::boolean
+         )`,
+        [
+          jobId,
+          ownerId,
+          workspaceId,
+          jobName.slice(0, 200),
+          geographyMode,
+          targetCity,
+          targetCountry,
+          buyerCategory,
+          customQuery,
+          resultsLimit,
+          JSON.stringify(queriesPayload),
+          queriesPayload.length,
+          isRecurring,
+          intervalHours,
+          includeAllCategories,
+        ]
+      );
+    } catch (insertErr: any) {
+      return NextResponse.json(
+        { detail: insertErr?.message || "Failed to create buyer discovery search job" },
+        { status: 500 }
+      );
+    }
 
-    const stepRes = await processBuyerDiscoveryJobStep(sql, jobId, ownerId, workspaceId);
-    return NextResponse.json({
-      created: true,
-      job: stepRes.job,
-      step_action: stepRes.stepAction,
-      step_message: stepRes.stepMessage,
-      has_more_steps: stepRes.hasMoreSteps,
-    });
+    try {
+      await sql
+        .query(
+          `INSERT INTO owner_buyer_activity_logs (owner_user_id, job_id, event_type, status, message)
+           VALUES ($1, $2, 'JOB_CREATED', 'INFO', $3)`,
+          [ownerId, jobId, `Started buyer search job: ${jobName}`]
+        )
+        .catch(() => {});
+
+      const stepRes = await processBuyerDiscoveryJobStep(sql, jobId, ownerId, workspaceId);
+      return NextResponse.json({
+        created: true,
+        job: stepRes.job,
+        step_action: stepRes.stepAction,
+        step_message: stepRes.stepMessage,
+        has_more_steps: stepRes.hasMoreSteps,
+      });
+    } catch (stepErr: any) {
+      await sql
+        .query("DELETE FROM owner_buyer_activity_logs WHERE job_id = $1 AND owner_user_id = $2", [jobId, ownerId])
+        .catch(() => {});
+      await sql
+        .query("DELETE FROM owner_buyer_search_jobs WHERE id = $1 AND owner_user_id = $2", [jobId, ownerId])
+        .catch(() => {});
+      return NextResponse.json(
+        { detail: stepErr?.message || "Failed executing initial buyer discovery step" },
+        { status: 500 }
+      );
+    }
   }
 
   // 2. Step runner (supports real UI Pause/Resume/Stop between checkpoints!)
@@ -343,19 +363,26 @@ export async function POST(req: Request) {
     const jobId = String(body.job_id || "").trim();
     if (!jobId) return NextResponse.json({ detail: "job_id is required" }, { status: 400 });
     const isRecurring = Boolean(body.is_recurring);
-    const intervalHours = Math.max(1, Math.min(720, Number(body.schedule_interval_hours || 24)));
-    const upd = await sql.query(
-      `UPDATE owner_buyer_search_jobs
-       SET is_recurring = $2,
-           schedule_interval_hours = CASE WHEN $2 THEN $3 ELSE NULL END,
-           next_scheduled_run_at = CASE WHEN $2 THEN NOW() + make_interval(hours => $3) ELSE NULL END,
-           updated_at = NOW()
-       WHERE id = $1 AND owner_user_id = $4
-       RETURNING *`,
-      [jobId, isRecurring, intervalHours, ownerId]
-    );
-    if (!upd?.length) return NextResponse.json({ detail: "Search job not found" }, { status: 404 });
-    return NextResponse.json({ job: upd[0] });
+    const intervalHours = Math.max(1, Math.min(720, Math.round(Number(body.schedule_interval_hours || 24)) || 24));
+    try {
+      const upd = await sql.query(
+        `UPDATE owner_buyer_search_jobs
+         SET is_recurring = $2::boolean,
+             schedule_interval_hours = CASE WHEN $2::boolean THEN $3::int ELSE NULL END,
+             next_scheduled_run_at = CASE WHEN $2::boolean THEN NOW() + make_interval(hours => $3::int) ELSE NULL END,
+             updated_at = NOW()
+         WHERE id = $1 AND owner_user_id = $4
+         RETURNING *`,
+        [jobId, isRecurring, intervalHours, ownerId]
+      );
+      if (!upd?.length) return NextResponse.json({ detail: "Search job not found" }, { status: 404 });
+      return NextResponse.json({ job: upd[0] });
+    } catch (schedErr: any) {
+      return NextResponse.json(
+        { detail: schedErr?.message || "Failed to update buyer discovery schedule" },
+        { status: 500 }
+      );
+    }
   }
 
   if (action === "run_scheduled_due") {

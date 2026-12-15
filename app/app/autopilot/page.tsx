@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import {
   Bot, Sparkles, Search, Globe, ShieldCheck, CheckCircle2, AlertTriangle,
@@ -32,6 +32,9 @@ function autopilotStatusBadge(status: string) {
 export default function AiGtmAutopilotPage() {
   const [activeTab, setActiveTab] = useState<AutopilotTab>("planner");
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const hasLoadedRef = useRef(false);
+  const inFlightRef = useRef(false);
   const [forbiddenDetail, setForbiddenDetail] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ type: "ok" | "err"; text: string } | null>(null);
@@ -101,8 +104,14 @@ export default function AiGtmAutopilotPage() {
     };
   };
 
-  const loadAll = async () => {
-    setLoading(true);
+  const loadAll = async (silent = false) => {
+    if (inFlightRef.current && silent) return;
+    inFlightRef.current = true;
+    if (!silent && !hasLoadedRef.current) {
+      setLoading(true);
+    } else if (!silent) {
+      setRefreshing(true);
+    }
     try {
       const [apRes, repRes] = await Promise.all([
         fetch("/api/autopilot", { headers: authHeaders(), cache: "no-store" }),
@@ -111,7 +120,6 @@ export default function AiGtmAutopilotPage() {
       const data = await apRes.json();
       if (apRes.status === 401 || apRes.status === 403) {
         setForbiddenDetail(data.detail || "AI GTM Autopilot requires an active eligible subscription plan.");
-        setLoading(false);
         return;
       }
       setForbiddenDetail(null);
@@ -131,14 +139,19 @@ export default function AiGtmAutopilotPage() {
         setReport(repJson.report || null);
       }
     } catch (e: any) {
-      setNotice({ type: "err", text: e?.message || "Failed to load AI GTM Autopilot" });
+      if (!silent || !hasLoadedRef.current) {
+        setNotice({ type: "err", text: e?.message || "Failed to load AI GTM Autopilot" });
+      }
     } finally {
+      hasLoadedRef.current = true;
+      inFlightRef.current = false;
       setLoading(false);
+      setRefreshing(false);
     }
   };
 
   useEffect(() => {
-    void loadAll();
+    void loadAll(false);
   }, []);
 
   useEffect(() => {
@@ -148,7 +161,7 @@ export default function AiGtmAutopilotPage() {
     if (!hasInFlight || cloudLoopBusyId) return;
     const t = setInterval(() => {
       if (typeof document !== "undefined" && !document.hidden) {
-        void loadAll();
+        void loadAll(true);
       }
     }, 3500);
     return () => clearInterval(t);
@@ -166,7 +179,7 @@ export default function AiGtmAutopilotPage() {
           body: JSON.stringify({ action: "tick", autopilot_id: autopilotId, max_jobs: 3 }),
         });
         const data = await res.json().catch(() => ({}));
-        await loadAll();
+        await loadAll(true);
         const st = String(data?.campaign?.status || "").toUpperCase();
         if (!res.ok || Number(data?.claimed_count || 0) === 0 || ["COMPLETED", "PARTIALLY_COMPLETED", "FAILED", "CANCELLED", "PAUSED"].includes(st)) {
           break;
@@ -558,10 +571,11 @@ export default function AiGtmAutopilotPage() {
           </Link>
           <button
             type="button"
-            onClick={() => void loadAll()}
+            disabled={refreshing}
+            onClick={() => void loadAll(false)}
             className="px-3 py-2 rounded-xl border border-white/10 bg-white/[0.04] hover:bg-white/[0.09] text-xs text-slate-200 inline-flex items-center gap-1.5"
           >
-            <RefreshCw className="h-3.5 w-3.5" /> Refresh
+            <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin text-blue-400" : ""}`} /> Refresh
           </button>
         </div>
       </div>

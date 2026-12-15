@@ -684,7 +684,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
                   ))
                 ) : (
                   <div className="text-center py-8 text-xs text-slate-500">
-                    No actions found for "{searchQuery}".
+                    No actions found for &quot;{searchQuery}&quot;.
                   </div>
                 )}
               </div>
@@ -695,7 +695,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
         {/* MOBILE DRAWER */}
         {mobileSidebarOpen && (
           <div className="fixed inset-0 z-50 md:hidden bg-black/80 backdrop-blur-sm flex">
-            <div className="w-72 bg-[#090d16] h-full p-4 flex flex-col justify-between">
+            <div className="w-72 bg-[#090d16] h-full overflow-y-auto overscroll-contain p-4 flex flex-col justify-between gap-6">
               <div>
                 <div className="flex justify-between items-center mb-6">
                   <span className="text-lg font-bold text-white">USMAN AI GTM</span>

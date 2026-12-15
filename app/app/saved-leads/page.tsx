@@ -1682,7 +1682,7 @@ export default function SavedLeadsPage() {
                   </span>
                 </div>
                 <h2 className="text-xl font-extrabold text-white flex items-center gap-2">
-                  <span>Keyword: "{viewingRecord.keyword}"</span>
+                  <span>Keyword: &quot;{viewingRecord.keyword}&quot;</span>
                   <span className="text-xs font-normal text-slate-400">({viewingRecord.country})</span>
                 </h2>
               </div>

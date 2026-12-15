@@ -904,7 +904,8 @@ export default function LinkedInResearchStudioPage() {
               {/* Tab Content */}
               <div className="rounded-2xl border border-white/10 bg-[#0d121f] p-4 max-h-[540px] overflow-y-auto">
                 {viewTab === "queue" && (
-                  <table className="w-full text-left text-xs">
+                  <div className="overflow-x-auto">
+                    <table className="w-full min-w-[640px] text-left text-xs">
                     <thead>
                       <tr className="text-slate-400 border-b border-white/10">
                         <th className="py-2 pr-3">#</th>
@@ -933,7 +934,8 @@ export default function LinkedInResearchStudioPage() {
                         </tr>
                       ))}
                     </tbody>
-                  </table>
+                    </table>
+                  </div>
                 )}
 
                 {viewTab === "profiles" && (
@@ -953,7 +955,7 @@ export default function LinkedInResearchStudioPage() {
                               href={p.canonical_url}
                               target="_blank"
                               rel="noreferrer"
-                              className="text-sky-400 hover:underline inline-flex items-center gap-1 font-mono text-[11px]"
+                              className="text-sky-400 hover:underline inline-flex items-center gap-1 font-mono text-[11px] break-all"
                             >
                               {p.canonical_url} <ExternalLink className="h-3 w-3" />
                             </a>

@@ -217,22 +217,27 @@ export default function AdminPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-white/[0.04]">
-              {(auditLogs.length > 0 ? auditLogs : [
-                { timestamp: "2026-10-03 10:30:14", actor: "System", action: "Schema Init", result: "SUCCESS", details: "Additive enterprise schema validated" },
-                { timestamp: "2026-10-03 10:15:22", actor: "Admin", action: "Auth Login", result: "SUCCESS", details: "JWT token generated with 24h expiry" }
-              ]).map((l, i) => (
-                <tr key={i} className="hover:bg-white/[0.02]">
-                  <td className="py-3 px-3 font-mono text-slate-400 text-[11px]">{l.timestamp}</td>
-                  <td className="py-3 px-3 text-slate-300 font-medium">{l.actor}</td>
-                  <td className="py-3 px-3 font-bold text-white">{l.action}</td>
-                  <td className="py-3 px-3">
-                    <span className="text-[10px] text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded font-bold">
-                      {l.result}
-                    </span>
+              {auditLogs.length > 0 ? (
+                auditLogs.map((l, i) => (
+                  <tr key={i} className="hover:bg-white/[0.02]">
+                    <td className="py-3 px-3 font-mono text-slate-400 text-[11px]">{l.timestamp}</td>
+                    <td className="py-3 px-3 text-slate-300 font-medium">{l.actor}</td>
+                    <td className="py-3 px-3 font-bold text-white">{l.action}</td>
+                    <td className="py-3 px-3">
+                      <span className="text-[10px] text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded font-bold">
+                        {l.result}
+                      </span>
+                    </td>
+                    <td className="py-3 px-3 text-slate-400">{l.details}</td>
+                  </tr>
+                ))
+              ) : (
+                <tr>
+                  <td colSpan={5} className="py-6 text-center text-slate-500 text-xs">
+                    No security audit logs recorded yet.
                   </td>
-                  <td className="py-3 px-3 text-slate-400">{l.details}</td>
                 </tr>
-              ))}
+              )}
             </tbody>
           </table>
         </div>

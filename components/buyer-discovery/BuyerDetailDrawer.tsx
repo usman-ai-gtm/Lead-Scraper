@@ -182,7 +182,7 @@ export function BuyerDetailDrawer({
           {snippets.length > 0 && (
             <div className="space-y-1 pt-1">
               {snippets.map((s, idx) => (
-                <div key={idx} className="rounded-lg bg-slate-900 p-2 text-[11px] text-slate-400 italic">"{s}"</div>
+                <div key={idx} className="rounded-lg bg-slate-900 p-2 text-[11px] text-slate-400 italic">&quot;{s}&quot;</div>
               ))}
             </div>
           )}

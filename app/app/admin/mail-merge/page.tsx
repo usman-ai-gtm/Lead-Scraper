@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import * as XLSX from "xlsx";
 import { useAuth } from "@/lib/auth-context";
@@ -28,6 +28,8 @@ export default function GoogleSheetsMailMergeStudioPage() {
   const { user, loading: authLoading } = useAuth();
 
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const hasLoadedRef = useRef(false);
   const [forbidden, setForbidden] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
@@ -72,8 +74,12 @@ export default function GoogleSheetsMailMergeStudioPage() {
     ...(getToken() ? { Authorization: `Bearer ${getToken()}` } : {}),
   });
 
-  const loadStudio = async (statusOverride?: "READY" | "MOVED_TO_SHEET" | "ALL") => {
-    setLoading(true);
+  const loadStudio = async (statusOverride?: "READY" | "MOVED_TO_SHEET" | "ALL", silent = false) => {
+    if (!silent && !hasLoadedRef.current) {
+      setLoading(true);
+    } else if (!silent) {
+      setRefreshing(true);
+    }
     try {
       const tab = statusOverride || poolStatusTab;
       const res = await fetch(`/api/mail-merge?pool_status=${tab}`, {
@@ -113,9 +119,13 @@ export default function GoogleSheetsMailMergeStudioPage() {
         setTransferCount(Number(data.config.effective_daily_quota || data.config.daily_quota || 5));
       }
     } catch (e: any) {
-      setError(e?.message || "Connection error");
+      if (!silent || !hasLoadedRef.current) {
+        setError(e?.message || "Connection error");
+      }
     } finally {
+      hasLoadedRef.current = true;
       setLoading(false);
+      setRefreshing(false);
     }
   };
 
@@ -360,10 +370,11 @@ export default function GoogleSheetsMailMergeStudioPage() {
           )}
           <button
             type="button"
-            onClick={() => void loadStudio()}
+            disabled={refreshing}
+            onClick={() => void loadStudio(undefined, false)}
             className="px-3 py-2 rounded-xl border border-white/10 bg-white/[0.04] text-xs font-semibold text-slate-200 inline-flex items-center gap-1.5"
           >
-            <RefreshCw className="h-3.5 w-3.5" /> Refresh
+            <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin text-emerald-400" : ""}`} /> Refresh
           </button>
         </div>
       </div>
@@ -669,7 +680,7 @@ export default function GoogleSheetsMailMergeStudioPage() {
                 type="button"
                 onClick={() => {
                   setPoolStatusTab(tab);
-                  void loadStudio(tab);
+                  void loadStudio(tab, true);
                 }}
                 className={`px-3 py-1 rounded-lg border font-semibold cursor-pointer ${
                   poolStatusTab === tab

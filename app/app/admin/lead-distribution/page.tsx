@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useAuth } from "@/lib/auth-context";
 import { extractDistributionLeadsFromWorkbook, DistributionLeadInput } from "@/lib/lead-distribution";
@@ -25,6 +25,8 @@ export default function MasterOwnerLeadDistributionPage() {
   const { user, loading: authLoading } = useAuth();
 
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const hasLoadedRef = useRef(false);
   const [forbidden, setForbidden] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
@@ -67,8 +69,13 @@ export default function MasterOwnerLeadDistributionPage() {
   const getToken = () =>
     typeof window !== "undefined" ? localStorage.getItem("usman_gtm_token") || "" : "";
 
-  const loadStudio = async (opts?: { distributionId?: string; slot?: string; page?: number }) => {
-    setLoading(true);
+  const loadStudio = async (opts?: { distributionId?: string; slot?: string; page?: number; silent?: boolean }) => {
+    const isSilent = opts?.silent ?? false;
+    if (!isSilent && !hasLoadedRef.current) {
+      setLoading(true);
+    } else if (!isSilent) {
+      setRefreshing(true);
+    }
     try {
       const qs = new URLSearchParams();
       if (opts?.distributionId) qs.set("distribution_id", opts.distributionId);
@@ -112,9 +119,13 @@ export default function MasterOwnerLeadDistributionPage() {
       setItems(data.items || []);
       if (data.pagination) setPagination(data.pagination);
     } catch (e: any) {
-      setError(e?.message || "Failed loading Lead Distribution Studio");
+      if (!isSilent || !hasLoadedRef.current) {
+        setError(e?.message || "Failed loading Lead Distribution Studio");
+      }
     } finally {
+      hasLoadedRef.current = true;
       setLoading(false);
+      setRefreshing(false);
     }
   };
 
@@ -333,10 +344,11 @@ export default function MasterOwnerLeadDistributionPage() {
 
         <button
           type="button"
+          disabled={refreshing}
           onClick={() => void loadStudio({ distributionId: activeDist?.id })}
           className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-700 text-xs font-semibold hover:bg-slate-800/60 cursor-pointer"
         >
-          <RefreshCw className="h-4 w-4" /> Refresh
+          <RefreshCw className={`h-4 w-4 ${refreshing ? "animate-spin text-purple-400" : ""}`} /> Refresh
         </button>
       </div>
 
@@ -699,7 +711,7 @@ export default function MasterOwnerLeadDistributionPage() {
                     onClick={() => {
                       const nextSlot = String(a.slot);
                       setSlotFilter(nextSlot);
-                      void loadStudio({ distributionId: activeDist.id, slot: nextSlot, page: 1 });
+                      void loadStudio({ distributionId: activeDist.id, slot: nextSlot, page: 1, silent: true });
                     }}
                     className="px-2.5 py-1.5 rounded-lg border border-slate-700 hover:bg-slate-800 text-[11px] text-slate-300 cursor-pointer"
                   >
@@ -784,7 +796,7 @@ export default function MasterOwnerLeadDistributionPage() {
                   value={slotFilter}
                   onChange={(e) => {
                     setSlotFilter(e.target.value);
-                    void loadStudio({ distributionId: activeDist.id, slot: e.target.value, page: 1 });
+                    void loadStudio({ distributionId: activeDist.id, slot: e.target.value, page: 1, silent: true });
                   }}
                   className="px-2.5 py-1 rounded-lg border border-slate-700 bg-slate-950 text-white text-xs"
                 >
@@ -800,7 +812,7 @@ export default function MasterOwnerLeadDistributionPage() {
                 <button
                   type="button"
                   disabled={pagination.page <= 1}
-                  onClick={() => void loadStudio({ distributionId: activeDist.id, slot: slotFilter, page: pagination.page - 1 })}
+                  onClick={() => void loadStudio({ distributionId: activeDist.id, slot: slotFilter, page: pagination.page - 1, silent: true })}
                   className="px-2.5 py-1 rounded border border-slate-700 disabled:opacity-40 cursor-pointer"
                 >
                   Prev
@@ -811,7 +823,7 @@ export default function MasterOwnerLeadDistributionPage() {
                 <button
                   type="button"
                   disabled={pagination.page >= pagination.total_pages}
-                  onClick={() => void loadStudio({ distributionId: activeDist.id, slot: slotFilter, page: pagination.page + 1 })}
+                  onClick={() => void loadStudio({ distributionId: activeDist.id, slot: slotFilter, page: pagination.page + 1, silent: true })}
                   className="px-2.5 py-1 rounded border border-slate-700 disabled:opacity-40 cursor-pointer"
                 >
                   Next
@@ -878,7 +890,7 @@ export default function MasterOwnerLeadDistributionPage() {
                     <td className="py-2 px-2.5 text-right space-x-1.5">
                       <button
                         type="button"
-                        onClick={() => void loadStudio({ distributionId: d.id, page: 1 })}
+                        onClick={() => void loadStudio({ distributionId: d.id, page: 1, silent: true })}
                         className="px-2 py-1 rounded border border-slate-700 hover:bg-slate-800 text-[10px] cursor-pointer"
                       >
                         Open

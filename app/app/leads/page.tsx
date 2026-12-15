@@ -1036,7 +1036,7 @@ function LeadsSearchComponent() {
                       <Building2 className="h-10 w-10 mx-auto text-slate-600" />
                       <div className="text-sm font-semibold text-white">Ready for Multi-Platform Lead Search</div>
                       <p className="text-xs text-slate-400">
-                        Enter your target keyword above, specify desired quantity, and click <span className="text-blue-400 font-semibold">"Start Real Lead Extraction"</span>. All qualified prospects with authentic emails will appear in one consolidated view.
+                        Enter your target keyword above, specify desired quantity, and click <span className="text-blue-400 font-semibold">&quot;Start Real Lead Extraction&quot;</span>. All qualified prospects with authentic emails will appear in one consolidated view.
                       </p>
                     </div>
                   </td>
