@@ -270,7 +270,7 @@ export async function probeProviderLight(def: DefaultProvider): Promise<Provider
           headers: { Authorization: `Bearer ${secretKey}` },
         });
         if (res.status === 404) {
-          res = await fetchWithTimeout("https://api.firecrawl.dev/v1/scrape", {
+          res = await fetchWithTimeout("https://api.firecrawl.dev/v2/scrape", {
             method: "POST",
             headers: { Authorization: `Bearer ${secretKey}`, "Content-Type": "application/json" },
             body: JSON.stringify({ url: "https://example.com", formats: ["markdown"] }),
@@ -535,9 +535,18 @@ export async function runApiHealthSweep(options: {
         .slice(0, 5)
         .map((f) => `${f.provider_name} (${f.status})`)
         .join(", ");
+      const ownerRow = await sql
+        .query(
+          `SELECT id, workspace_id FROM users
+           WHERE UPPER(COALESCE(role::text,'')) = 'SUPER_ADMIN' OR UPPER(COALESCE(account_type::text,'')) = 'MASTER_OWNER'
+           ORDER BY id ASC LIMIT 1`
+        )
+        .catch(() => []);
+      const targetUserId = Number(ownerRow?.[0]?.id || 2);
+      const targetWsId = Number(ownerRow?.[0]?.workspace_id || 5);
       await createSystemNotification({
-        workspaceId: 5,
-        userId: 2,
+        workspaceId: targetWsId,
+        userId: targetUserId,
         isAdminTarget: true,
         title: `API Health Alert: ${failures.length} provider(s) need attention`,
         message: `Automated health check flagged: ${names}${failures.length > 5 ? ` (+${failures.length - 5} more)` : ""}.`,

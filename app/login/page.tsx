@@ -251,7 +251,7 @@ function LoginForm() {
             <Link href="/signup" className="text-blue-400 hover:text-blue-300 font-bold underline">
               Create a free customer account
             </Link>{" "}
-            to pick Basic ($25), Annual Pro ($100/Yr), or a Custom plan &amp; submit payment proof.
+            to choose Starter ($9/mo or PKR 1,499/mo), Professional, Business, or Agency plans &amp; submit payment proof.
           </p>
           <p>
             WhatsApp Support: <strong className="text-emerald-400">+923174383702</strong>

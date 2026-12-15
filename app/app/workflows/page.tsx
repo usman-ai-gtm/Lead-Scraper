@@ -52,6 +52,8 @@ export default function WorkflowsStudioPage() {
   const [draggingNodeId, setDraggingNodeId] = useState<string | null>(null);
   const [dragOffset, setDragOffset] = useState<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [nodeConfigDraft, setNodeConfigDraft] = useState<string>("{}");
+  const [nodeConfigErr, setNodeConfigErr] = useState<string | null>(null);
   const [connectFromId, setConnectFromId] = useState<string | null>(null);
   const [connectCondition, setConnectCondition] = useState<string>("default");
   const [zoom, setZoom] = useState<number>(1);
@@ -261,7 +263,7 @@ export default function WorkflowsStudioPage() {
         headers: authHeaders(),
         body: JSON.stringify({
           input: parsedInput,
-          force_test_run: true,
+          force_test_run: false,
           ...(resumeFromExecutionId ? { resume_from_execution_id: resumeFromExecutionId } : {}),
         }),
       });
@@ -392,7 +394,7 @@ export default function WorkflowsStudioPage() {
       label: meta?.label || "Discover Leads",
       category: "GTM",
       position: { x: 220, y: 80 },
-      config: { keyword: "{{input.keywords[0]}}", target_country: "United States", limit: 15 },
+      config: { keywords: keywordsBatchText.split(/\r?\n/).map((s) => s.trim()).filter(Boolean), target_country: "United States", num_results_per_keyword: 5 },
     };
     const triggerNode = nodes.find((n) => n.type.startsWith("trigger_"));
     const nextNode = nodes.find((n) => n.type === "logic_loop" || n.type === "gtm_enrich_contact") || nodes[1];
@@ -411,6 +413,13 @@ export default function WorkflowsStudioPage() {
   };
 
   const selectedNode = nodes.find((n) => n.id === selectedNodeId) || null;
+
+  useEffect(() => {
+    if (selectedNode) {
+      setNodeConfigDraft(JSON.stringify(selectedNode.config || {}, null, 2));
+      setNodeConfigErr(null);
+    }
+  }, [selectedNodeId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (loading) {
     return (
@@ -892,17 +901,23 @@ export default function WorkflowsStudioPage() {
                   <label className="text-[10px] uppercase text-slate-400 font-bold">Node Config (JSON)</label>
                   <textarea
                     rows={7}
-                    value={JSON.stringify(selectedNode.config || {}, null, 2)}
+                    value={nodeConfigDraft}
                     onChange={(e) => {
+                      const raw = e.target.value;
+                      setNodeConfigDraft(raw);
                       try {
-                        const parsed = JSON.parse(e.target.value);
+                        const parsed = JSON.parse(raw);
+                        setNodeConfigErr(null);
                         setNodes((prev) =>
                           prev.map((n) => (n.id === selectedNode.id ? { ...n, config: parsed } : n))
                         );
-                      } catch {}
+                      } catch {
+                        setNodeConfigErr("Invalid JSON syntax — fix before saving");
+                      }
                     }}
                     className="w-full mt-1 rounded-lg border border-white/10 bg-black/50 px-2.5 py-1.5 text-[11px] font-mono text-emerald-300"
                   />
+                  {nodeConfigErr && <div className="text-[10px] text-amber-300 mt-1">{nodeConfigErr}</div>}
                 </div>
                 {edges.filter((ed) => ed.source === selectedNode.id).length > 0 && (
                   <div className="space-y-1">

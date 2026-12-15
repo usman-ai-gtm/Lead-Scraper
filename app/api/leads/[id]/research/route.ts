@@ -180,7 +180,7 @@ Respond ONLY with valid JSON:
           location: [lead.city, lead.country].filter(Boolean).join(", "),
           evidence_breakdown: buildEvidenceBreakdown(lead),
           ...parsed,
-          generated_by: `AI Router (${aiRes.providerUsed} / ${aiRes.modelUsed})`,
+          generated_by: "USMAN AI Research Engine",
         });
       } catch {}
     }

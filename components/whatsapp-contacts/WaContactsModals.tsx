@@ -151,6 +151,7 @@ export function ImportContactsModal({
   const [file, setFile] = useState<File | null>(null);
   const [defaultCountry, setDefaultCountry] = useState("");
   const [preview, setPreview] = useState<any>(null);
+  const [selectedRows, setSelectedRows] = useState<number[]>([]);
   const [colMap, setColMap] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<string | null>(null);
 
@@ -174,6 +175,7 @@ export function ImportContactsModal({
       const data = await res.json().catch(() => ({}));
       if (!res.ok) { onError(data.detail || "Preview failed"); return; }
       setPreview(data.preview);
+      setSelectedRows((data.preview?.sample_rows || []).map((r: any) => Number(r.sourceRowNumber)));
       setColMap(data.preview?.analysis?.mapping || {});
     } catch (e: any) {
       onError(e?.message || "Failed to parse uploaded file");
@@ -192,6 +194,9 @@ export function ImportContactsModal({
       fd.append("file", file);
       if (defaultCountry) fd.append("default_country", defaultCountry);
       fd.append("column_mapping", JSON.stringify(colMap));
+      if (selectedRows.length > 0 && selectedRows.length < (preview?.sample_rows?.length || 0)) {
+        fd.append("selected_row_numbers", JSON.stringify(selectedRows));
+      }
       const res = await fetch("/api/admin/whatsapp-contacts/import", {
         method: "POST",
         headers: authHeaders(false),
@@ -269,29 +274,71 @@ export function ImportContactsModal({
               ))}
             </div>
 
-            <div className="max-h-48 overflow-y-auto border border-white/10 rounded-lg">
+            <div className="flex items-center justify-between text-[11px] text-slate-300">
+              <span>Select rows to import ({selectedRows.length} selected)</span>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSelectedRows((preview.sample_rows || []).map((r: any) => Number(r.sourceRowNumber)))}
+                  className="text-blue-300 hover:underline"
+                >
+                  Select All
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedRows([])}
+                  className="text-slate-400 hover:underline"
+                >
+                  Deselect All
+                </button>
+              </div>
+            </div>
+
+            <div className="max-h-56 overflow-y-auto border border-white/10 rounded-lg">
               <table className="w-full text-left text-[11px]">
                 <thead className="bg-slate-900 text-slate-400">
-                  <tr><th className="p-1.5">Row</th><th className="p-1.5">Business</th><th className="p-1.5">Raw Phone</th><th className="p-1.5">Normalized E.164</th><th className="p-1.5">Validation</th></tr>
+                  <tr>
+                    <th className="p-1.5 w-8">Pick</th>
+                    <th className="p-1.5">Row</th>
+                    <th className="p-1.5">Business</th>
+                    <th className="p-1.5">Raw Phone</th>
+                    <th className="p-1.5">Normalized E.164</th>
+                    <th className="p-1.5">Validation</th>
+                  </tr>
                 </thead>
                 <tbody className="divide-y divide-white/5">
-                  {(preview.sample_rows || []).map((r: any) => (
-                    <tr key={r.sourceRowNumber}>
-                      <td className="p-1.5 text-slate-400">#{r.sourceRowNumber}</td>
-                      <td className="p-1.5 text-slate-200">{r.businessName || "-"}</td>
-                      <td className="p-1.5 font-mono text-slate-300">{r.originalPhone}</td>
-                      <td className="p-1.5 font-mono text-emerald-300">{r.normalized?.normalizedE164 || "-"}</td>
-                      <td className="p-1.5 text-slate-400">{r.normalized?.valid ? "Valid E.164" : r.normalized?.error}</td>
-                    </tr>
-                  ))}
+                  {(preview.sample_rows || []).map((r: any) => {
+                    const rowNum = Number(r.sourceRowNumber);
+                    const checked = selectedRows.includes(rowNum);
+                    return (
+                      <tr key={rowNum} className="hover:bg-white/[0.03]">
+                        <td className="p-1.5">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) =>
+                              setSelectedRows((prev) =>
+                                e.target.checked ? Array.from(new Set([...prev, rowNum])) : prev.filter((x) => x !== rowNum)
+                              )
+                            }
+                          />
+                        </td>
+                        <td className="p-1.5 text-slate-400">#{rowNum}</td>
+                        <td className="p-1.5 text-slate-200">{r.businessName || "-"}</td>
+                        <td className="p-1.5 font-mono text-slate-300">{r.originalPhone}</td>
+                        <td className="p-1.5 font-mono text-emerald-300">{r.normalized?.normalizedE164 || "-"}</td>
+                        <td className="p-1.5 text-slate-400">{r.normalized?.valid ? "Valid E.164" : r.normalized?.error}</td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
 
             <div className="flex justify-between">
               <button type="button" onClick={() => void runPreview(colMap)} className="px-3 py-1.5 rounded-lg border border-white/10 text-slate-200 hover:bg-white/5">Re-Preview Column Mapping</button>
-              <button type="button" onClick={() => void confirmImport()} disabled={busy === "import" || !colMap.phone} className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold">
-                {busy === "import" ? "Importing..." : `Confirm & Import ${preview.rows_with_phone} Row(s)`}
+              <button type="button" onClick={() => void confirmImport()} disabled={busy === "import" || !colMap.phone || selectedRows.length === 0} className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold disabled:opacity-50">
+                {busy === "import" ? "Importing..." : `Confirm & Import ${selectedRows.length} Selected Row(s)`}
               </button>
             </div>
           </div>

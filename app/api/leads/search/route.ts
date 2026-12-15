@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import {
   getCurrentUserFromRequest,
+  isAuthorizedOwner,
   verifyClientActiveSubscription,
   saveServerlessSearchRecordAndLeads,
   getPktDateTime,
@@ -447,7 +448,7 @@ export async function POST(req: Request) {
       return NextResponse.json(
         {
           status: "error",
-          message: "Search engine API provider is currently being configured by system administrator. Please ensure SerpAPI, Tavily, Exa, or Serper keys are configured.",
+          message: "Search discovery engine is currently unavailable. Please try again shortly or contact support.",
           qualified_count: 0,
           leads: [],
         },
@@ -1155,6 +1156,11 @@ export async function POST(req: Request) {
           } else if (savedRec) {
             dbInsertionsSuccessful = qualifiedLeads.length;
           }
+          try {
+            const { requireV3Feature, consumeV3Quota } = await import("@/lib/v3-entitlements");
+            const g = await requireV3Feature(req, "find_leads", { routePath: "/api/leads/search" });
+            if (g.access) await consumeV3Quota(g.access, "monthly_leads", qualifiedLeads.length).catch(() => {});
+          } catch {}
           if (authCheck.trialStatus?.isActive && authCheck.trialStatus.entitlementId && authCheck.trialStatus.windowNumber) {
             const sqlT = getNeonSql();
             await consumeFree48hFeatureQuota(
@@ -1244,8 +1250,22 @@ export async function POST(req: Request) {
       provider_errors: providerErrorDetails,
     };
 
+    const isOwnerCaller = Boolean(isAuthorizedOwner(authCheck.userRecord) || isAuthorizedOwner(currentUser));
+    const safeProviderErrors = isOwnerCaller
+      ? providerErrorDetails
+      : providerErrorDetails.map((e) => ({ ...e, provider: "Discovery Channel" }));
+    const safeFailedProviders = isOwnerCaller
+      ? Array.from(new Set(failedProviders))
+      : failedProviders.length > 0 ? ["Discovery Channel unavailable"] : [];
+    diagnostics.provider_errors = safeProviderErrors;
+
     if (allProvidersFailed) {
-      const topReason = providerErrorDetails[0]?.reason || "Search provider returned errors";
+      const rawTopReason = providerErrorDetails[0]?.reason || "Search provider returned errors";
+      const safeTopReason = isOwnerCaller
+        ? rawTopReason
+        : hasQuotaFailure
+        ? "Search capacity temporarily reached"
+        : "Public search channel temporarily unavailable";
       return NextResponse.json(
         {
           status: "error",
@@ -1259,15 +1279,17 @@ export async function POST(req: Request) {
           candidates_scanned: 0,
           duplicates_skipped: 0,
           missing_contact_skipped: 0,
-          failed_providers: Array.from(new Set(failedProviders)),
+          failed_providers: safeFailedProviders,
           sources_breakdown: Object.values(sourceStats),
           diagnostics,
           leads: [],
           partial_contact_leads: [],
           duration_ms: durationMs,
           message: hasQuotaFailure
-            ? `Search provider quota exhausted (${topReason}). Please recharge or update the search API key in Owner API Configuration.`
-            : `Search provider failed before returning results (${topReason}).`,
+            ? isOwnerCaller
+              ? `Search provider quota exhausted (${rawTopReason}). Please recharge or update the search API key in Owner API Configuration.`
+              : "Search discovery capacity is temporarily limited. Please try again shortly."
+            : `Search could not complete right now (${safeTopReason}).`,
         },
         { status: 503 }
       );
@@ -1300,7 +1322,7 @@ export async function POST(req: Request) {
       candidates_scanned: candidatesScanned,
       duplicates_skipped: excludedExistingDuplicates,
       missing_contact_skipped: missingContactCount,
-      failed_providers: Array.from(new Set(failedProviders)),
+      failed_providers: safeFailedProviders,
       duration_ms: durationMs,
       leads: qualifiedLeads,
       partial_contact_leads: partialContactLeads,

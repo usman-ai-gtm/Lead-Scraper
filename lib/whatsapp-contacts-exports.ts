@@ -1,7 +1,8 @@
 import * as XLSX from "xlsx";
 import { sanitizeSpreadsheetCell, escapeCsvCell } from "@/lib/export-formatter";
+import { buildStandardPdfBuffer } from "@/lib/pdf-table-export";
 
-export type ContactsExportFormat = "google_contacts_csv" | "csv" | "xlsx";
+export type ContactsExportFormat = "google_contacts_csv" | "csv" | "xlsx" | "pdf";
 export type ContactsExportScope = "all" | "selected" | "filtered";
 
 // Exact Google Contacts CSV columns matching Google Contacts importer & spec Section F
@@ -132,6 +133,44 @@ export function generateContactsExportFile(
       buffer: Buffer.from("\uFEFF" + csvText, "utf8"),
       mimeType: "text/csv; charset=utf-8",
       extension: "csv",
+      filenamePrefix: "usman_gtm_contacts",
+    };
+  }
+
+  if (format === "pdf") {
+    const pdfRows = contacts.map((c) => ({
+      gtm_id: c.gtm_id || "-",
+      business_name: c.business_name || "-",
+      phone: c.normalized_phone || c.raw_phone || "-",
+      country: c.country_name || c.country_iso || "-",
+      email: c.email || "-",
+      website: c.website || "-",
+      category: c.category || "-",
+      primary_source: c.primary_source || "-",
+      business_count: String(c.business_count || 1),
+    }));
+    const buffer = buildStandardPdfBuffer({
+      title: "USMAN AI GTM — Google Contacts Management Directory",
+      subtitle: "Sequential GTM Contacts & Multi-Source Business Relations",
+      filenamePrefix: "usman_gtm_contacts",
+      orientation: "landscape",
+      columns: [
+        { header: "GTM ID", key: "gtm_id", width: 20 },
+        { header: "Business Name", key: "business_name", width: 45 },
+        { header: "Phone", key: "phone", width: 32 },
+        { header: "Country", key: "country", width: 24 },
+        { header: "Email", key: "email", width: 42 },
+        { header: "Website", key: "website", width: 42 },
+        { header: "Category", key: "category", width: 28 },
+        { header: "Source", key: "primary_source", width: 28 },
+        { header: "Links", key: "business_count", width: 12 },
+      ],
+      rows: pdfRows,
+    });
+    return {
+      buffer,
+      mimeType: "application/pdf",
+      extension: "pdf",
       filenamePrefix: "usman_gtm_contacts",
     };
   }

@@ -64,7 +64,7 @@ export async function verifyStrictEnrichmentOwner(
 
   const sql = getEnrichmentSql()!;
   const rows = await sql.query(
-    `SELECT id, email, full_name, role, account_type, status, plan, workspace_id
+    `SELECT id, email, full_name, role, account_type, status, plan, workspace_id, subscription_expires_at
      FROM users WHERE id = $1 LIMIT 1`,
     [userId]
   );
@@ -78,18 +78,30 @@ export async function verifyStrictEnrichmentOwner(
   const typeUpper = String(dbUser.account_type || "").toUpperCase();
   const statusUpper = String(dbUser.status || "").toUpperCase();
 
-  // STRICT check: ONLY active true Master Owner (SUPER_ADMIN / MASTER_OWNER).
-  // Normal customers, Basic, Lifetime, Free Preview, and ordinary ADMIN accounts are ALL denied.
   const isTrueMasterOwner =
     statusUpper === "ACTIVE" &&
     (typeUpper === "MASTER_OWNER" || roleUpper === "SUPER_ADMIN");
 
   if (!isTrueMasterOwner) {
-    return {
-      ok: false,
-      status: 403,
-      detail: "Forbidden: Strictly restricted to verified Master Owner account.",
-    };
+    if (options?.isAgentRequest || tokenUser.username === "enrichment_agent") {
+      return {
+        ok: false,
+        status: 403,
+        detail: "Forbidden: Worker token restricted to verified Master Owner account.",
+      };
+    }
+    const privRes = await checkPrivateFeatureAccess(dbUser, "business_contact_enrichment_studio").catch(() => ({ allowed: false }));
+    const notExpired =
+      !dbUser.subscription_expires_at ||
+      Number.isNaN(Date.parse(dbUser.subscription_expires_at)) ||
+      Date.parse(dbUser.subscription_expires_at) > Date.now();
+    if (!(privRes?.allowed && statusUpper === "ACTIVE" && notExpired)) {
+      return {
+        ok: false,
+        status: 403,
+        detail: "Forbidden: Strictly restricted to verified Master Owner or explicitly authorized Private Feature client.",
+      };
+    }
   }
 
   if (options?.isAgentRequest || tokenUser.username === "enrichment_agent") {

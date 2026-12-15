@@ -77,7 +77,8 @@ export async function runCampaignInBackground(
 
   const queries = [campaign.keyword, ...variations.map((v: any) => v.query || v)];
 
-  const serperKey = (process.env.SERPER_API_KEY || "").trim();
+  const { resolveProviderKey } = await import("@/lib/provider-credentials");
+  const serperKey = (await resolveProviderKey("serper", "SERPER_API_KEY")) || "";
 
   try {
     for (let cIdx = 0; cIdx < countries.length; cIdx++) {

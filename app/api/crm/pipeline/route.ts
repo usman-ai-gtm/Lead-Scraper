@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getCurrentUserFromRequest, verifyClientActiveSubscription } from "@/lib/serverless-auth";
 import { getNeonSql, isNeonConfigured } from "@/lib/neon-db";
+import { isConfirmedRevenueDeal, isExcludedFromPipeline } from "@/lib/crm-helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -12,8 +13,21 @@ const STAGES = [
   "Meeting",
   "Proposal",
   "Won",
-  "Lost"
+  "Lost",
 ];
+
+function canonicalizeStage(raw: string): string {
+  const s = String(raw || "").trim().toUpperCase();
+  if (s === "NEW" || s === "NEW LEAD" || s === "NEW_LEAD") return "New Lead";
+  if (s === "QUALIFIED") return "Qualified";
+  if (s === "CONTACTED") return "Contacted";
+  if (s === "REPLIED") return "Replied";
+  if (s === "MEETING") return "Meeting";
+  if (s === "PROPOSAL" || s === "NEGOTIATION") return "Proposal";
+  if (s === "WON" || s === "CLOSED WON" || s === "CLOSED_WON") return "Won";
+  if (s === "LOST" || s === "CLOSED LOST" || s === "CLOSED_LOST") return "Lost";
+  return "New Lead";
+}
 
 export async function GET(req: Request) {
   const user = getCurrentUserFromRequest(req);
@@ -25,15 +39,15 @@ export async function GET(req: Request) {
     return NextResponse.json({ detail: subCheck.message }, { status: subCheck.statusCode || 403 });
   }
 
-  const workspaceId = Number(subCheck.userRecord?.workspace_id || user.workspace_id) || 1;
-
-  if (!isNeonConfigured()) {
+  const workspaceId = Number(subCheck.userRecord?.workspace_id || user.workspace_id || 0);
+  if (!workspaceId || !isNeonConfigured()) {
     return NextResponse.json({
       stages: STAGES,
       kanban: {},
       total_deals: 0,
       pipeline_value: 0,
       won_revenue: 0,
+      confirmed_revenue: 0,
     });
   }
 
@@ -45,15 +59,18 @@ export async function GET(req: Request) {
       total_deals: 0,
       pipeline_value: 0,
       won_revenue: 0,
+      confirmed_revenue: 0,
     });
   }
 
   try {
     const deals = await sql.query(
-      `SELECT d.*, l.business_name as company_name, l.email as contact_email, l.phone as contact_phone, l.website, l.lead_score, l.final_lead_score, l.qualification_level, l.buying_intent_score, l.buying_intent_level, l.buying_intent_category
+      `SELECT d.*, l.business_name as company_name, l.email as contact_email, l.phone as contact_phone,
+              l.website, l.lead_score, l.final_lead_score, l.qualification_level,
+              l.buying_intent_score, l.buying_intent_level, l.buying_intent_category
        FROM crm_deals d
        LEFT JOIN leads l ON d.lead_id = l.id AND l.workspace_id = d.workspace_id
-       WHERE d.workspace_id = $1
+       WHERE d.workspace_id = $1 AND COALESCE(d.is_legacy_unverified, FALSE) = FALSE
        ORDER BY d.id DESC`,
       [workspaceId]
     );
@@ -64,43 +81,43 @@ export async function GET(req: Request) {
     }
 
     let pipelineValue = 0;
-    let wonRevenue = 0;
+    let confirmedRevenue = 0;
 
     for (const d of deals || []) {
-      const stage = d.stage || "New Lead";
+      const stage = canonicalizeStage(d.stage);
       const item = {
         id: d.id,
         workspace_id: d.workspace_id,
-        title: d.title || "Sales Opportunity",
-        company_name: d.company_name || d.title?.split(" - ")[0] || "Target Company",
+        title: d.title || "Opportunity",
+        company_name: d.company_name || d.title?.split(" - ")[0] || "Account",
         amount: Number(d.amount) || 0,
-        stage: stage,
-        win_probability: Number(d.probability) || 50,
-        contact_name: d.owner || "Sales Lead",
+        currency: d.currency || "USD",
+        stage,
+        payment_status: d.payment_status || "UNPAID",
+        payment_method: d.payment_method || null,
+        deal_date: d.deal_date || null,
+        win_probability: Number(d.probability ?? 0),
+        contact_name: d.owner || "",
         contact_email: d.contact_email || null,
         contact_phone: d.contact_phone || null,
         website: d.website || null,
         expected_close_date: d.expected_close_date || null,
         created_at: d.created_at,
-        lead_score: d.lead_score ? Number(d.lead_score) : undefined,
-        final_lead_score: d.final_lead_score ? Number(d.final_lead_score) : undefined,
+        lead_score: d.lead_score != null ? Number(d.lead_score) : undefined,
+        final_lead_score: d.final_lead_score != null ? Number(d.final_lead_score) : undefined,
         qualification_level: d.qualification_level || undefined,
-        buying_intent_score: d.buying_intent_score ? Number(d.buying_intent_score) : undefined,
+        buying_intent_score: d.buying_intent_score != null ? Number(d.buying_intent_score) : undefined,
         buying_intent_level: d.buying_intent_level || undefined,
         buying_intent_category: d.buying_intent_category || undefined,
       };
 
-      if (kanban[stage]) {
-        kanban[stage].push(item);
-      } else {
-        kanban["New Lead"].push(item);
-      }
+      kanban[stage].push(item);
 
-      const amt = Number(d.amount) || 0;
-      if (stage.toUpperCase() === "WON") {
-        wonRevenue += amt;
-      } else if (stage.toUpperCase() !== "LOST") {
-        pipelineValue += amt;
+      if (!isExcludedFromPipeline(d)) {
+        pipelineValue += item.amount;
+      }
+      if (isConfirmedRevenueDeal(d)) {
+        confirmedRevenue += item.amount;
       }
     }
 
@@ -109,7 +126,8 @@ export async function GET(req: Request) {
       kanban,
       total_deals: (deals || []).length,
       pipeline_value: pipelineValue,
-      won_revenue: wonRevenue,
+      won_revenue: confirmedRevenue,
+      confirmed_revenue: confirmedRevenue,
     });
   } catch (err: any) {
     console.error("[CRM Pipeline GET Error]:", err);
@@ -119,6 +137,7 @@ export async function GET(req: Request) {
       total_deals: 0,
       pipeline_value: 0,
       won_revenue: 0,
+      confirmed_revenue: 0,
     });
   }
 }

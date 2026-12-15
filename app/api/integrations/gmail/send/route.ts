@@ -417,6 +417,12 @@ export async function POST(request: Request) {
     followupNotes: followup_notes || undefined,
   });
 
+  try {
+    const { requireV3Feature, consumeV3Quota } = await import("@/lib/v3-entitlements");
+    const g = await requireV3Feature(request, "cold_email", { routePath: "/api/integrations/gmail/send" });
+    if (g.access) await consumeV3Quota(g.access, "daily_emails", 1).catch(() => {});
+  } catch {}
+
   await logAccountAudit({
     adminId: userId,
     adminEmail: senderEmail,

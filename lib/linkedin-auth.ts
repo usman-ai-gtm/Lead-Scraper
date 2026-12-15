@@ -1,6 +1,7 @@
 import { getCurrentUserFromRequest } from "@/lib/serverless-auth";
 import { getNeonSql, isNeonConfigured } from "@/lib/neon-db";
 import { execEnrichmentSql } from "@/lib/enrichment-auth";
+import { checkPrivateFeatureAccess } from "@/lib/private-features";
 
 export function getLinkedInSql() {
   const rawSql = getNeonSql();
@@ -59,14 +60,6 @@ export async function verifyStrictLinkedInOwner(
     statusUpper === "ACTIVE" &&
     (typeUpper === "MASTER_OWNER" || roleUpper === "SUPER_ADMIN");
 
-  if (!isTrueMasterOwner) {
-    return {
-      ok: false,
-      status: 403,
-      detail: "Forbidden: Strictly restricted to verified Master Owner account.",
-    };
-  }
-
   // Respect explicit DISABLED override on private_features if toggled by owner
   const pfRows = await sql
     .query("SELECT access_level FROM private_features WHERE feature_key = $1 LIMIT 1", [featureKey])
@@ -77,6 +70,21 @@ export async function verifyStrictLinkedInOwner(
       status: 403,
       detail: "This owner research module is currently DISABLED in Private Features governance.",
     };
+  }
+
+  if (!isTrueMasterOwner) {
+    const privRes = await checkPrivateFeatureAccess(dbUser, featureKey).catch(() => ({ allowed: false }));
+    const notExpired =
+      !dbUser.subscription_expires_at ||
+      Number.isNaN(Date.parse(dbUser.subscription_expires_at)) ||
+      Date.parse(dbUser.subscription_expires_at) > Date.now();
+    if (!(privRes?.allowed && statusUpper === "ACTIVE" && notExpired)) {
+      return {
+        ok: false,
+        status: 403,
+        detail: "Forbidden: Strictly restricted to verified Master Owner or explicitly authorized Private Feature client.",
+      };
+    }
   }
 
   return {

@@ -173,6 +173,8 @@ export function extractDistributionLeadsFromWorkbook(buffer: ArrayBuffer): {
         normMap.email ||
         normMap.primaryemail ||
         normMap.businessemail ||
+        normMap.workemail ||
+        normMap.email1value ||
         normMap.contactemail ||
         normMap.emailaddress ||
         "";
@@ -181,17 +183,20 @@ export function extractDistributionLeadsFromWorkbook(buffer: ArrayBuffer): {
       const businessName =
         normMap.businessname ||
         normMap.companyname ||
+        normMap.organizationname ||
+        normMap.currentcompany ||
         normMap.company ||
+        normMap.fullname ||
         normMap.name ||
         "";
-      const phone = normMap.normalizedphone || normMap.phonenumber || normMap.phone || "";
-      const website = normMap.website || normMap.websiteurl || normMap.domain || "";
-      const keyword = normMap.originalkeyword || normMap.keyword || normMap.businesscategory || "";
+      const phone = normMap.normalizedphone || normMap.phonenumber || normMap.phone1value || normMap.phone || "";
+      const website = normMap.website || normMap.companywebsite || normMap.publicbusinesswebsite || normMap.websiteurl || normMap.domain || "";
+      const keyword = normMap.originalkeyword || normMap.keyword || normMap.businesscategory || normMap.headline || "";
       const subject = normMap.personalizedsubject || normMap.subject || normMap.emailsubject || "";
       const body = normMap.personalizedemailbody || normMap.personalizedbody || normMap.emailbody || normMap.message || "";
       const reviewSummary = normMap.negativereviewsummary || normMap.reviewsummary || "";
       const oppAnalysis = normMap.opportunityanalysis || normMap.opportunity || "";
-      const mapsUrl = normMap.googlemapsurl || normMap.mapsurl || "";
+      const mapsUrl = normMap.googlemapsurl || normMap.mapsurl || normMap.linkedinprofileurl || normMap.profileurl || "";
       const emailSrc = normMap.emailsourceurl || normMap.sourceurl || "";
 
       rows.push({

@@ -24,6 +24,113 @@ export const dynamic = "force-dynamic";
 export const fetchCache = "force-no-store";
 export const maxDuration = 60;
 
+function normalizeCountryToGl(country: string): string {
+  const c = String(country || "").trim().toLowerCase();
+  if (c.includes("pakistan")) return "pk";
+  if (c.includes("united kingdom") || c === "uk" || c.includes("britain")) return "uk";
+  if (c.includes("united arab emirates") || c === "uae" || c.includes("dubai")) return "ae";
+  if (c.includes("canada")) return "ca";
+  if (c.includes("australia")) return "au";
+  if (c.includes("germany")) return "de";
+  if (c.includes("saudi")) return "sa";
+  return "us";
+}
+
+function normalizeAutopilotStages(raw: unknown): AutomationPipelineStage[] {
+  const list = Array.isArray(raw) ? raw.map((s) => String(s || "").trim().toUpperCase()) : [];
+  if (list.length === 0) return DEFAULT_PIPELINE_STAGES;
+  const out = new Set<AutomationPipelineStage>(["KEYWORDS", "LEAD_DISCOVERY"]);
+  for (const s of list) {
+    if (s === "KEYWORD_DISCOVERY" || s === "LEAD_DISCOVERY") out.add("LEAD_DISCOVERY");
+    else if (s === "CONTACT_ENRICHMENT") out.add("CONTACT_ENRICHMENT");
+    else if (s === "WEBSITE_ANALYSIS") out.add("WEBSITE_ANALYSIS");
+    else if (s === "REVIEW_INTELLIGENCE") out.add("REVIEW_INTELLIGENCE");
+    else if (s === "AI_PERSONALIZATION") out.add("AI_PERSONALIZATION");
+    else if (s === "CRM" || s === "CRM_SYNC") out.add("CRM");
+    else if (s === "CAMPAIGN_QUEUE") out.add("CAMPAIGN_QUEUE");
+  }
+  return Array.from(out);
+}
+
+function deriveAutopilotStatus(run: any, campStatus: string): string {
+  if (!run) return campStatus || "QUEUED";
+  const rs = String(run.status || "").toUpperCase();
+  if (rs === "COMPLETED_WITH_ERRORS") return "PARTIALLY_COMPLETED";
+  if (["QUEUED", "PROCESSING", "WAITING_FOR_WORKER", "PAUSED", "CANCELLED", "COMPLETED", "FAILED", "RETRYING"].includes(rs)) {
+    return rs;
+  }
+  return campStatus || "QUEUED";
+}
+
+async function syncCampaignWithRun(sql: any, wsId: number, campaign: any) {
+  const runId = campaign.automation_run_id;
+  if (!runId) return campaign;
+  const [runRows, leadStats, auditStats, draftStats] = await Promise.all([
+    sql.query("SELECT * FROM automation_runs WHERE id = $1 AND workspace_id = $2 LIMIT 1", [runId, wsId]).catch(() => []),
+    sql
+      .query(
+        `SELECT COUNT(*)::int AS total_leads,
+                COUNT(*) FILTER (WHERE NULLIF(TRIM(COALESCE(email,'')),'') IS NOT NULL)::int AS enriched_leads
+         FROM leads WHERE workspace_id = $1 AND automation_run_id = $2`,
+        [wsId, runId]
+      )
+      .catch(() => [{ total_leads: 0, enriched_leads: 0 }]),
+    sql
+      .query(
+        `SELECT COUNT(*)::int AS audits_count
+         FROM website_audit_reports w
+         JOIN leads l ON l.id = w.lead_id
+         WHERE w.workspace_id = $1 AND l.automation_run_id = $2`,
+        [wsId, runId]
+      )
+      .catch(() => [{ audits_count: 0 }]),
+    sql
+      .query(
+        `SELECT COUNT(*)::int AS drafts_count
+         FROM personalized_email_drafts
+         WHERE workspace_id = $1 AND run_id = $2 AND generation_status != 'GENERATION_NEEDS_EVIDENCE'`,
+        [wsId, runId]
+      )
+      .catch(() => [{ drafts_count: 0 }]),
+  ]);
+
+  const run = runRows?.[0] || null;
+  const effectiveStatus = deriveAutopilotStatus(run, campaign.status);
+  const metrics = {
+    total_jobs: Number(run?.total_jobs || 0),
+    queued_jobs: Number(run?.queued_jobs || 0),
+    processing_jobs: Number(run?.processing_jobs || 0),
+    completed_jobs: Number(run?.completed_jobs || 0),
+    failed_jobs: Number(run?.failed_jobs || 0),
+    leads_discovered: Number(leadStats?.[0]?.total_leads || 0),
+    unique_leads: Number(leadStats?.[0]?.total_leads || 0),
+    enriched_leads: Number(leadStats?.[0]?.enriched_leads || 0),
+    audits_count: Number(auditStats?.[0]?.audits_count || 0),
+    drafts_count: Number(draftStats?.[0]?.drafts_count || 0),
+    waiting_reason: run?.waiting_reason || null,
+    last_error: run?.last_error || null,
+    last_executed_at: run?.updated_at || campaign.updated_at,
+  };
+
+  if (effectiveStatus !== campaign.status || JSON.stringify(campaign.metrics_json || {}) !== JSON.stringify(metrics)) {
+    await sql
+      .query(
+        `UPDATE autopilot_campaigns SET status = $1, metrics_json = $2::jsonb, updated_at = NOW() WHERE id = $3`,
+        [effectiveStatus, JSON.stringify(metrics), campaign.id]
+      )
+      .catch(() => {});
+  }
+
+  return {
+    ...campaign,
+    status: effectiveStatus,
+    metrics_json: metrics,
+    run_status: run?.status || effectiveStatus,
+    waiting_reason: run?.waiting_reason || null,
+    last_error: run?.last_error || null,
+  };
+}
+
 export async function GET(req: Request) {
   noStore();
   const gate = await requireV3Feature(req, "ai_gtm_autopilot", { routePath: "/api/autopilot" });
@@ -36,6 +143,7 @@ export async function GET(req: Request) {
       campaigns: [],
       leads: [],
       audits: [],
+      drafts: [],
       replies: [],
       proposals: [],
       gmailAccounts: [],
@@ -45,19 +153,32 @@ export async function GET(req: Request) {
   }
 
   const sql = getNeonSql()!;
-  const [campaigns, leads, audits] = await Promise.all([
+  const [rawCampaigns, leads, audits, drafts] = await Promise.all([
     sql.query("SELECT * FROM autopilot_campaigns WHERE workspace_id = $1 ORDER BY created_at DESC LIMIT 25", [wsId]).catch(() => []),
     sql
       .query(
         `SELECT id, business_name, email, phone, website, domain, country, city, category, industry,
                 rating, review_count, final_lead_score, qualification_level, email_status, email_status_v2,
-                source, source_url, crm_stage, last_contact, next_followup, created_at, enrichment_data
-         FROM leads WHERE workspace_id = $1 ORDER BY id DESC LIMIT 80`,
+                source, source_url, crm_stage, automation_run_id, last_contact, next_followup, created_at, enrichment_data,
+                personalized_email_subject, personalized_email_body, personalization_status_v2
+         FROM leads WHERE workspace_id = $1 ORDER BY id DESC LIMIT 100`,
         [wsId]
       )
       .catch(() => []),
     sql.query("SELECT * FROM website_audit_reports WHERE workspace_id = $1 ORDER BY created_at DESC LIMIT 40", [wsId]).catch(() => []),
+    sql
+      .query(
+        `SELECT id, run_id, lead_id, business_name, recipient_email, subject, plain_text_body, generation_status, approval_status, created_at
+         FROM personalized_email_drafts
+         WHERE workspace_id = $1
+         ORDER BY created_at DESC LIMIT 40`,
+        [wsId]
+      )
+      .catch(() => []),
   ]);
+
+  const campaigns = await Promise.all((rawCampaigns || []).map((c: any) => syncCampaignWithRun(sql, wsId, c)));
+
   const [replies, proposals, accounts] = await Promise.all([
     sql.query("SELECT * FROM email_replies WHERE workspace_id = $1 ORDER BY created_at DESC LIMIT 50", [wsId]).catch(() => []),
     sql.query("SELECT * FROM proposal_meeting_briefs WHERE workspace_id = $1 ORDER BY created_at DESC LIMIT 30", [wsId]).catch(() => []),
@@ -88,9 +209,7 @@ export async function GET(req: Request) {
     enrichedAccounts.push({
       ...acc,
       sent_today_utc: sentToday,
-      oauth_scopes: "https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/userinfo.email",
-      has_send_scope: true,
-      has_read_scope: false,
+      has_send_scope: Boolean(acc.is_active),
     });
   }
 
@@ -98,6 +217,7 @@ export async function GET(req: Request) {
     campaigns,
     leads,
     audits,
+    drafts,
     replies,
     proposals,
     gmailAccounts: enrichedAccounts,
@@ -153,7 +273,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ status: "planned", plan });
   }
 
-  // B. Launch Integrated Autopilot Campaign -> Persistent Automation Pipeline
+  // B. Launch Integrated Autopilot Campaign -> Persistent End-to-End Pipeline
   if (action === "launch") {
     const rawKeywords: string[] = Array.isArray(body.keywords)
       ? body.keywords.map((k: any) => String(k || "").trim()).filter(Boolean)
@@ -163,12 +283,10 @@ export async function POST(req: Request) {
           .filter(Boolean);
 
     if (rawKeywords.length === 0) {
-      return NextResponse.json({ detail: "At least one approved keyword is required to launch Autopilot." }, { status: 400 });
+      return NextResponse.json({ detail: "At least one keyword is required to launch Autopilot." }, { status: 400 });
     }
 
-    const enabledStages: AutomationPipelineStage[] = Array.isArray(body.enabled_stages) && body.enabled_stages.length > 0
-      ? body.enabled_stages
-      : DEFAULT_PIPELINE_STAGES;
+    const enabledStages = normalizeAutopilotStages(body.enabled_stages);
 
     if (enabledStages.includes("CONTACT_ENRICHMENT") && !fullAccess?.features?.contact_enrichment && !isOwner) {
       return NextResponse.json(
@@ -201,8 +319,11 @@ export async function POST(req: Request) {
     }
     const approvalMode = body.approval_mode !== false;
     const autoSendApproved = !approvalMode && body.auto_send_approved === true;
+    const targetCountry = String(body.target_country || "United States").slice(0, 160);
+    const targetCity = String(body.target_city || "").slice(0, 160);
+    const desiredLeads = Math.max(5, Math.min(500, Number(body.desired_leads || 25)));
 
-    const run = await createAutomationRunWithJobs(sql, {
+    let run = await createAutomationRunWithJobs(sql, {
       workspaceId: wsId,
       userId,
       name: String(body.name || `Autopilot: ${body.industry || rawKeywords[0]}`).slice(0, 160),
@@ -211,10 +332,20 @@ export async function POST(req: Request) {
       parsed,
       targetStages: enabledStages,
       concurrencyLimit: 2,
-      batchSize: Math.max(1, Math.min(25, Number(body.desired_leads || 10))),
-      settings: { includeLinkedInSource: includeLinkedInSource && isOwner },
+      batchSize: Math.max(5, Math.min(25, desiredLeads)),
+      settings: {
+        includeLinkedInSource: includeLinkedInSource && isOwner,
+        countryCode: normalizeCountryToGl(targetCountry),
+        targetCountry,
+        targetCity,
+        exclusions: String(body.exclusions || ""),
+        desiredLeads,
+        scoringRules: body.scoring_rules || {},
+        approvalMode,
+      },
     });
 
+    const initialStatus = execMode === "LOCAL_CHROME" ? "WAITING_FOR_WORKER" : "QUEUED";
     const campId = `ap_${crypto.randomBytes(6).toString("hex")}`;
     await sql.query(
       `INSERT INTO autopilot_campaigns (
@@ -222,7 +353,7 @@ export async function POST(req: Request) {
          target_profile, campaign_objective, exclusions, desired_leads, raw_keywords_json,
          ai_plan_json, scoring_rules_json, enabled_stages_json, execution_mode, approval_mode,
          auto_send_approved, include_linkedin_source, status, automation_run_id
-       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,$14::jsonb,$15::jsonb,$16::jsonb,$17,$18,$19,$20,'ACTIVE',$21)`,
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,$14::jsonb,$15::jsonb,$16::jsonb,$17,$18,$19,$20,$21,$22)`,
       [
         campId,
         wsId,
@@ -230,12 +361,12 @@ export async function POST(req: Request) {
         String(body.name || run?.name || "AI GTM Autopilot").slice(0, 180),
         String(body.industry || "").slice(0, 160),
         String(body.business_type || "").slice(0, 160),
-        String(body.target_country || "United States").slice(0, 160),
-        String(body.target_city || "").slice(0, 160),
+        targetCountry,
+        targetCity,
         String(body.target_profile || "").slice(0, 600),
         String(body.campaign_objective || "").slice(0, 600),
         String(body.exclusions || "").slice(0, 400),
-        Math.max(5, Math.min(500, Number(body.desired_leads || 25))),
+        desiredLeads,
         JSON.stringify(parsed.validKeywords),
         JSON.stringify(body.ai_plan || {}),
         JSON.stringify(body.scoring_rules || {}),
@@ -244,31 +375,143 @@ export async function POST(req: Request) {
         approvalMode,
         autoSendApproved,
         includeLinkedInSource && isOwner,
+        initialStatus,
         run?.id || null,
       ]
     );
 
     const immediateResults: any[] = [];
     if (execMode === "CLOUD" && body.run_initial_batch !== false && run?.id) {
-      for (let i = 0; i < 2; i++) {
-        const claimed = await claimNextAutomationJob(sql, `autopilot-${wsId}`, {
-          workspaceId: wsId,
-          runId: run.id,
-          includeLocalChrome: false,
-        });
-        if (!claimed) break;
-        const out = await executeAutomationJob(sql, claimed);
-        immediateResults.push({ job_id: claimed.id, job_type: claimed.job_type, status: out.status, error: out.error || null });
+      const workerId = `autopilot-${wsId}`;
+      await sql
+        .query(
+          `INSERT INTO automation_worker_heartbeats (
+             worker_id, worker_kind, workspace_id, status, concurrency, last_heartbeat_at, updated_at
+           ) VALUES ($1, 'SERVERLESS_TICK', $2, 'PROCESSING', 2, NOW(), NOW())
+           ON CONFLICT (worker_id) DO UPDATE SET status = 'PROCESSING', last_heartbeat_at = NOW(), updated_at = NOW()`,
+          [workerId, wsId]
+        )
+        .catch(() => {});
+
+      for (let i = 0; i < 3; i++) {
+        try {
+          const claimed = await claimNextAutomationJob(sql, workerId, {
+            workspaceId: wsId,
+            runId: run.id,
+            includeLocalChrome: false,
+          });
+          if (!claimed) break;
+          const out = await executeAutomationJob(sql, claimed);
+          immediateResults.push({
+            job_id: claimed.id,
+            job_type: claimed.job_type,
+            status: out.status,
+            error: out.error || null,
+          });
+        } catch (err: any) {
+          immediateResults.push({ status: "FAILED", error: err?.message || "Step error" });
+          break;
+        }
       }
-      await recomputeAutomationRunCounters(sql, run.id);
+      await sql
+        .query(
+          `UPDATE automation_worker_heartbeats SET status = 'IDLE', last_heartbeat_at = NOW(), updated_at = NOW() WHERE worker_id = $1`,
+          [workerId]
+        )
+        .catch(() => {});
+      run = (await recomputeAutomationRunCounters(sql, run.id)) || run;
     }
 
+    const campRows = await sql.query("SELECT * FROM autopilot_campaigns WHERE id = $1 LIMIT 1", [campId]);
+    const syncedCampaign = campRows?.[0] ? await syncCampaignWithRun(sql, wsId, campRows[0]) : null;
+
     return NextResponse.json({
-      status: "launched",
+      status: syncedCampaign?.status || initialStatus,
       autopilot_id: campId,
       automation_run_id: run?.id || null,
+      campaign: syncedCampaign,
       immediate_results: immediateResults,
     });
+  }
+
+  // B2. Execute Next Batch for an Existing Autopilot Campaign
+  if (action === "tick") {
+    const campId = String(body.autopilot_id || "").trim();
+    const campRows = campId
+      ? await sql.query("SELECT * FROM autopilot_campaigns WHERE id = $1 AND workspace_id = $2 LIMIT 1", [campId, wsId])
+      : [];
+    const camp = campRows?.[0];
+    if (!camp || !camp.automation_run_id) {
+      return NextResponse.json({ detail: "Autopilot campaign or run not found." }, { status: 404 });
+    }
+    const maxJobs = Math.max(1, Math.min(4, Number(body.max_jobs || 3)));
+    const workerId = `autopilot-${wsId}`;
+    await sql
+      .query(
+        `INSERT INTO automation_worker_heartbeats (
+           worker_id, worker_kind, workspace_id, status, concurrency, last_heartbeat_at, updated_at
+         ) VALUES ($1, 'SERVERLESS_TICK', $2, 'PROCESSING', $3, NOW(), NOW())
+         ON CONFLICT (worker_id) DO UPDATE SET status = 'PROCESSING', last_heartbeat_at = NOW(), updated_at = NOW()`,
+        [workerId, wsId, maxJobs]
+      )
+      .catch(() => {});
+
+    const stepResults: any[] = [];
+    for (let i = 0; i < maxJobs; i++) {
+      const claimed = await claimNextAutomationJob(sql, workerId, {
+        workspaceId: wsId,
+        runId: camp.automation_run_id,
+        includeLocalChrome: false,
+      });
+      if (!claimed) break;
+      const out = await executeAutomationJob(sql, claimed);
+      stepResults.push({
+        job_id: claimed.id,
+        job_type: claimed.job_type,
+        status: out.status,
+        error: out.error || null,
+      });
+    }
+    await sql
+      .query(
+        `UPDATE automation_worker_heartbeats SET status = 'IDLE', last_heartbeat_at = NOW(), updated_at = NOW() WHERE worker_id = $1`,
+        [workerId]
+      )
+      .catch(() => {});
+    await recomputeAutomationRunCounters(sql, camp.automation_run_id);
+    const updated = await syncCampaignWithRun(sql, wsId, camp);
+    return NextResponse.json({
+      status: "ok",
+      claimed_count: stepResults.length,
+      results: stepResults,
+      campaign: updated,
+    });
+  }
+
+  // B3. Campaign Controls (Pause / Resume / Cancel)
+  if (action === "control") {
+    const campId = String(body.autopilot_id || "").trim();
+    const controlAction = String(body.control_action || "").toLowerCase();
+    const campRows = await sql.query("SELECT * FROM autopilot_campaigns WHERE id = $1 AND workspace_id = $2 LIMIT 1", [campId, wsId]);
+    const camp = campRows?.[0];
+    if (!camp || !camp.automation_run_id) {
+      return NextResponse.json({ detail: "Autopilot campaign not found." }, { status: 404 });
+    }
+    if (controlAction === "pause") {
+      await sql.query("UPDATE automation_jobs SET status = 'PAUSED', updated_at = NOW() WHERE run_id = $1 AND status IN ('QUEUED', 'RETRYING')", [camp.automation_run_id]);
+      await sql.query("UPDATE automation_runs SET status = 'PAUSED', paused_at = NOW(), updated_at = NOW() WHERE id = $1", [camp.automation_run_id]);
+    } else if (controlAction === "resume") {
+      await sql.query("UPDATE automation_jobs SET status = 'QUEUED', updated_at = NOW() WHERE run_id = $1 AND status = 'PAUSED'", [camp.automation_run_id]);
+      await sql.query("UPDATE automation_runs SET status = 'QUEUED', paused_at = NULL, updated_at = NOW() WHERE id = $1", [camp.automation_run_id]);
+      await recomputeAutomationRunCounters(sql, camp.automation_run_id);
+    } else if (controlAction === "cancel") {
+      await sql.query("UPDATE automation_jobs SET status = 'CANCELLED', updated_at = NOW() WHERE run_id = $1 AND status IN ('QUEUED', 'RETRYING', 'PAUSED')", [camp.automation_run_id]);
+      await sql.query("UPDATE automation_runs SET status = 'CANCELLED', completed_at = NOW(), updated_at = NOW() WHERE id = $1", [camp.automation_run_id]);
+    } else {
+      return NextResponse.json({ detail: "Unsupported control action." }, { status: 400 });
+    }
+    const updated = await syncCampaignWithRun(sql, wsId, camp);
+    return NextResponse.json({ status: "ok", campaign: updated });
   }
 
   // C. Score & Qualify Existing Workspace Leads (Evidence-Grounded)
@@ -307,7 +550,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ status: "scored", count: scored.length, scored });
   }
 
-  // D. Safe Follow-Up Suggestions (Strictly excluding opted_out / replied / suppressed!)
+  // D. Safe Follow-Up Suggestions
   if (action === "followups_suggest") {
     const candidates = await sql.query(
       `SELECT r.id, r.campaign_id, r.email, r.business_name, r.website, r.subject, r.sent_at

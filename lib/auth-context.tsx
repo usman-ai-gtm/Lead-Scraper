@@ -110,18 +110,25 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     initAuth();
   }, []);
 
-  // Real-time synchronization: Poll every 8s and auto-sync on window focus
+  // Background sync: poll every 30s and throttle focus refreshes (>=10s gap) to keep UI flicker-free
   useEffect(() => {
     if (!user) return;
+    let lastSyncAt = Date.now();
+
+    const triggerSync = (force = false) => {
+      const now = Date.now();
+      if (!force && now - lastSyncAt < 10000) return;
+      if (typeof document !== "undefined" && document.hidden) return;
+      lastSyncAt = now;
+      refreshUser();
+    };
 
     const interval = setInterval(() => {
-      if (typeof document !== "undefined" && !document.hidden) {
-        refreshUser();
-      }
-    }, 3000);
+      triggerSync(true);
+    }, 30000);
 
     const onFocus = () => {
-      refreshUser();
+      triggerSync(false);
     };
 
     window.addEventListener("focus", onFocus);

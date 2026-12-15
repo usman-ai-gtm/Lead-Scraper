@@ -14,11 +14,26 @@ export interface V3PlanSelection {
   quotas: Record<string, { limit: number; label: string; unit: string }>;
 }
 
-const YEARLY_FALLBACK: Record<string, { display: string; amount: number; monthlyEq: string; savings: string }> = {
-  STARTER: { display: "$80", amount: 80, monthlyEq: "$9/mo", savings: "Save $28/yr (vs $108/yr)" },
-  PROFESSIONAL: { display: "$177", amount: 177, monthlyEq: "$19/mo", savings: "Save $51/yr (vs $228/yr)" },
-  BUSINESS: { display: "$440", amount: 440, monthlyEq: "$49/mo", savings: "Save $148/yr (vs $588/yr)" },
-  AGENCY: { display: "$890+", amount: 890, monthlyEq: "$99+/mo", savings: "Save $298+/yr (vs $1,188+/yr)" },
+const YEARLY_FALLBACK: Record<
+  string,
+  Record<"PKR" | "USD", { display: string; amount: number; monthlyEq: string; savings: string; startingFrom?: boolean }>
+> = {
+  STARTER: {
+    USD: { display: "$80", amount: 80, monthlyEq: "$9/mo", savings: "Save $28/yr (vs $108/yr)" },
+    PKR: { display: "PKR 13,324", amount: 13324, monthlyEq: "PKR 1,499/mo", savings: "Save PKR 4,664/yr (26% OFF)" },
+  },
+  PROFESSIONAL: {
+    USD: { display: "$177", amount: 177, monthlyEq: "$19/mo", savings: "Save $51/yr (vs $228/yr)" },
+    PKR: { display: "PKR 37,254", amount: 37254, monthlyEq: "PKR 3,999/mo", savings: "Save PKR 10,734/yr (22% OFF)" },
+  },
+  BUSINESS: {
+    USD: { display: "$440", amount: 440, monthlyEq: "$49/mo", savings: "Save $148/yr (vs $588/yr)" },
+    PKR: { display: "PKR 80,807", amount: 80807, monthlyEq: "PKR 8,999/mo", savings: "Save PKR 27,181/yr (25% OFF)" },
+  },
+  AGENCY: {
+    USD: { display: "$890+", amount: 890, monthlyEq: "$99+/mo", savings: "Save $298+/yr (vs $1,188+/yr)", startingFrom: true },
+    PKR: { display: "PKR 179,789+", amount: 179789, monthlyEq: "PKR 19,999+/mo", savings: "Save PKR 60,199+/yr (25% OFF)", startingFrom: true },
+  },
 };
 
 export function V3PlanSelector({
@@ -68,15 +83,16 @@ export function V3PlanSelector({
 
   const resolvePriceForPlan = (plan: any, cur: "PKR" | "USD", interval: "monthly" | "yearly") => {
     if (interval === "yearly") {
-      const yr = plan?.prices_by_interval?.yearly?.USD || YEARLY_FALLBACK[plan.plan_key];
-      const meta = plan?.yearly_meta || YEARLY_FALLBACK[plan.plan_key];
+      const fb = YEARLY_FALLBACK[plan.plan_key]?.[cur] || YEARLY_FALLBACK[plan.plan_key]?.USD;
+      const yr = plan?.prices_by_interval?.yearly?.[cur] || fb;
+      const meta = plan?.yearly_meta?.[cur] || fb;
       return {
-        currency: "USD" as const,
+        currency: cur,
         amount: Number(yr?.amount ?? meta?.amount ?? 0),
-        display_price: String(yr?.display_price || yr?.display || meta?.display || "$0"),
+        display_price: String(yr?.display_price || yr?.display || meta?.display || (cur === "PKR" ? "PKR 0" : "$0")),
         is_starting_from: Boolean(yr?.is_starting_from || meta?.startingFrom || plan.plan_key === "AGENCY"),
-        savingsText: String(meta?.savingsText || meta?.savings || ""),
-        monthlyEquivalent: String(meta?.monthlyEquivalent || meta?.monthlyEq || ""),
+        savingsText: String(meta?.savingsText || meta?.savings || fb?.savings || ""),
+        monthlyEquivalent: String(meta?.monthlyEquivalent || meta?.monthlyEq || fb?.monthlyEq || ""),
       };
     }
     const p = plan?.prices_by_interval?.monthly?.[cur] || plan?.prices?.[cur] || { amount: 0, display_price: cur === "PKR" ? "PKR 0" : "$0", is_starting_from: false };
@@ -170,32 +186,26 @@ export function V3PlanSelector({
           </button>
         </div>
 
-        {billingInterval === "monthly" ? (
-          <div className="inline-flex rounded-xl border border-white/10 bg-[#0d121f] p-1">
-            <button
-              type="button"
-              onClick={() => setCurrency("PKR")}
-              className={`px-4 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-                currency === "PKR" ? "bg-emerald-600 text-white" : "text-slate-400 hover:text-white"
-              }`}
-            >
-              Pakistan (PKR)
-            </button>
-            <button
-              type="button"
-              onClick={() => setCurrency("USD")}
-              className={`px-4 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-                currency === "USD" ? "bg-blue-600 text-white" : "text-slate-400 hover:text-white"
-              }`}
-            >
-              International (USD)
-            </button>
-          </div>
-        ) : (
-          <div className="text-[11px] text-slate-400 px-3 py-1.5 rounded-xl border border-white/10 bg-[#0d121f]">
-            Annual billing displayed in official <strong className="text-white">USD/year</strong> totals
-          </div>
-        )}
+        <div className="inline-flex rounded-xl border border-white/10 bg-[#0d121f] p-1">
+          <button
+            type="button"
+            onClick={() => setCurrency("PKR")}
+            className={`px-4 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+              currency === "PKR" ? "bg-emerald-600 text-white" : "text-slate-400 hover:text-white"
+            }`}
+          >
+            Pakistan (PKR)
+          </button>
+          <button
+            type="button"
+            onClick={() => setCurrency("USD")}
+            className={`px-4 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+              currency === "USD" ? "bg-blue-600 text-white" : "text-slate-400 hover:text-white"
+            }`}
+          >
+            International (USD)
+          </button>
+        </div>
       </div>
 
       {/* 4 Official Tiers Grid (Shows ONLY 4 Monthly OR 4 Yearly plans) */}

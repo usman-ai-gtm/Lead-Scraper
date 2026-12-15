@@ -12,32 +12,40 @@ import {
 export const dynamic = "force-dynamic";
 export const fetchCache = "force-no-store";
 
+const GENUINE_PRIVATE_MODULE_KEYS = new Set<string>([
+  "google_maps_research_studio",
+  "google_sheets_mail_merge",
+  "business_contact_enrichment_studio",
+  "linkedin_research_studio",
+  "linkedin_profile_enrichment",
+  "whatsapp_contacts_management",
+  "software_buyer_discovery",
+  "all_other_resources_research",
+  "lead_distribution_studio",
+]);
+
 async function syncDynamicCatalogToPrivateFeatures(sql: any) {
   const catalogRows = await sql
     .query(
       `SELECT feature_key, name, category, description, is_owner_controlled_release, sort_order
        FROM feature_catalog
+       WHERE is_owner_controlled_release = TRUE
        ORDER BY sort_order ASC`
     )
     .catch(() => []);
 
   for (const row of catalogRows || []) {
     const fk = String(row.feature_key || "").trim();
-    if (!fk) continue;
-    const isOwnerOnly =
-      Boolean(row.is_owner_controlled_release) ||
-      ["google_maps_research_studio", "google_sheets_mail_merge", "owner_live_research_studio"].includes(fk);
-    const defaultLevel: PrivateFeatureAccessLevel = isOwnerOnly ? "MASTER_OWNER_ONLY" : "SELECTED_CLIENTS";
+    if (!fk || !GENUINE_PRIVATE_MODULE_KEYS.has(fk)) continue;
+    const defaultLevel: PrivateFeatureAccessLevel = "MASTER_OWNER_ONLY";
     const routeHint =
       fk === "google_maps_research_studio"
         ? "/app/admin/maps-research"
         : fk === "google_sheets_mail_merge"
         ? "/app/admin/mail-merge"
-        : fk === "owner_live_research_studio"
-        ? "/app/owner-research"
-        : fk === "contact_enrichment"
+        : fk === "business_contact_enrichment_studio"
         ? "/app/admin/business-enrichment"
-        : fk === "lead_distribution"
+        : fk === "lead_distribution_studio"
         ? "/app/admin/lead-distribution"
         : null;
 
@@ -54,7 +62,7 @@ async function syncDynamicCatalogToPrivateFeatures(sql: any) {
           String(row.description || ""),
           defaultLevel,
           routeHint,
-          String(row.category || (isOwnerOnly ? "Owner Research" : "Workspace Tools")),
+          String(row.category || "Owner Research"),
         ]
       )
       .catch(() => {});
@@ -119,8 +127,17 @@ export async function GET(req: Request) {
     })
   );
 
+  const filteredFeatures = (data.features || []).filter((f: any) => {
+    const fk = String(f.feature_key || "");
+    const lvl = String(f.access_level || "").toUpperCase();
+    const cat = String(f.category || "");
+    if (lvl === "DISABLED") return false;
+    return GENUINE_PRIVATE_MODULE_KEYS.has(fk) || cat === "Owner Research" || cat === "Custom Private Tool";
+  });
+
   return NextResponse.json({
     ...data,
+    features: filteredFeatures,
     grants: allAccessRows,
     clients: enrichedClients,
   });

@@ -17,7 +17,8 @@ export async function GET(req: Request) {
   const url = new URL(req.url);
   const sessionId = String(url.searchParams.get("session_id") || "").trim();
   const rawFormat = String(url.searchParams.get("format") || "xlsx").toLowerCase();
-  const format: "xlsx" | "csv" | "json" = rawFormat === "csv" ? "csv" : rawFormat === "json" ? "json" : "xlsx";
+  const format: "xlsx" | "csv" | "json" | "pdf" =
+    rawFormat === "csv" ? "csv" : rawFormat === "json" ? "json" : rawFormat === "pdf" ? "pdf" : "xlsx";
   const fieldsParam = String(url.searchParams.get("fields") || "").trim();
   const selectedFields = fieldsParam ? fieldsParam.split(",").map((s) => s.trim()).filter(Boolean) : null;
 
@@ -49,6 +50,7 @@ export async function GET(req: Request) {
     selectedFields,
     format,
     sheetName: "LinkedIn_Profile_URLs",
+    pdfTitle: `LinkedIn Research Studio — ${sessRows[0].name}`,
   });
 
   const slug = String(sessRows[0].name || "linkedin_research").replace(/[^a-z0-9]+/gi, "_").toLowerCase().slice(0, 40);

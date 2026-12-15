@@ -1105,7 +1105,7 @@ export async function verifyClientActiveSubscription(
                 return {
                   allowed: false,
                   statusCode: 403,
-                  message: `The feature "${requiredFeature.replace(/_/g, " ")}" is not included in your 48-Hour Free Trial (30 leads max across Day 1 & Day 2). Upgrade to Basic ($25/mo) or Annual Pro ($100/year) to unlock it.`,
+                  message: `The feature "${requiredFeature.replace(/_/g, " ")}" is not included in your 48-Hour Free Trial (30 leads max across Day 1 & Day 2). Upgrade to Starter, Professional, Business, or Agency to unlock it.`,
                   userRecord: { ...u, status: "ACTIVE", plan: "FREE_PREVIEW" },
                   entitlements: trialEnt,
                   trialStatus,
@@ -1183,7 +1183,7 @@ export async function verifyClientActiveSubscription(
               allowed: false,
               statusCode: 403,
               message: isGoogleMapsReq
-                ? `Google Maps Lead Generator is not included in your current ${entitlements.planLabel}. Upgrade to the Annual Pro Plan ($100 / Year) or ask the Owner to enable Google Maps on a Custom Plan.`
+                ? `Google Maps Lead Generator is not included in your current ${entitlements.planLabel}. Upgrade your plan or ask the Owner to enable Google Maps on a Custom Plan.`
                 : `The feature "${requiredFeature.replace(/_/g, " ")}" is not enabled on your current ${entitlements.planLabel}.`,
               userRecord: { ...u, status: authoritative.status, plan: authoritative.plan },
               entitlements,

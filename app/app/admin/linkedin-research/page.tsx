@@ -147,7 +147,8 @@ export default function LinkedInResearchStudioPage() {
   // Load ONLY once when auth settles (never re-trigger on 3s AuthProvider refreshUser object ticks)
   useEffect(() => {
     if (authLoading) return;
-    if (!user || !isTrueMasterOwner) {
+    const hasAccess = isTrueMasterOwner || Boolean((user as any)?.features?.linkedin_research_studio);
+    if (!user || !hasAccess) {
       setForbidden(true);
       setLoading(false);
       return;
@@ -162,7 +163,8 @@ export default function LinkedInResearchStudioPage() {
   // Controlled silent polling ONLY while session is actively RUNNING without tearing down UI
   const activeSessionStatus = String(activeSession?.status || "").toUpperCase();
   useEffect(() => {
-    if (loading || forbidden || !isTrueMasterOwner) return;
+    const hasAccess = isTrueMasterOwner || Boolean((user as any)?.features?.linkedin_research_studio);
+    if (loading || forbidden || !hasAccess) return;
     if (activeSessionStatus !== "RUNNING" && !autoRunning) return;
     const timer = setInterval(() => {
       if (typeof document !== "undefined" && !document.hidden && !autoRunning) {
@@ -385,7 +387,7 @@ export default function LinkedInResearchStudioPage() {
     }
   };
 
-  const handleExport = async (format: "xlsx" | "csv" | "json") => {
+  const handleExport = async (format: "xlsx" | "csv" | "json" | "pdf") => {
     if (!activeSession?.id) return;
     const res = await fetch(
       `/api/admin/linkedin-research/export?session_id=${encodeURIComponent(activeSession.id)}&format=${format}`,
@@ -804,7 +806,7 @@ export default function LinkedInResearchStudioPage() {
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/10">
                   <div className="flex items-center gap-2">
                     <span className="text-[11px] text-slate-400">Export Discovered Profiles:</span>
-                    {(["xlsx", "csv", "json"] as const).map((fmt) => (
+                    {(["xlsx", "csv", "pdf", "json"] as const).map((fmt) => (
                       <button
                         key={fmt}
                         type="button"

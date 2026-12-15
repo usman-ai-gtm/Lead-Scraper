@@ -73,28 +73,33 @@ ${memoryContext || "None"}
 Recent Workspace Leads Sample (read-only tool context):
 ${leadSnapshot || "No leads saved yet."}`;
 
-  const aiRes = await callUnifiedAiRouter(promptText, { systemPrompt });
+  const aiRes = await callUnifiedAiRouter(promptText, {
+    systemPrompt,
+    preferredProvider: agent.provider_key || undefined,
+  });
 
   const latencyMs = Date.now() - startedAt;
   const responseText = aiRes.ok
     ? aiRes.text
-    : `AI provider unavailable in environment (${aiRes.errors.join("; ")}). Context evaluated with ${(scoredChunks || []).length} indexed knowledge chunks and ${(leads || []).length} workspace leads.`;
+    : gate.access.isMasterOwner
+    ? `AI service unavailable (${aiRes.errors.join("; ")}). Context checked: ${(scoredChunks || []).length} knowledge chunks, ${(leads || []).length} workspace leads.`
+    : `AI service is temporarily unavailable. Evaluated ${(scoredChunks || []).length} workspace knowledge chunks and ${(leads || []).length} leads; please retry in a moment.`;
 
   const inputTokens = Math.max(20, Math.ceil((systemPrompt.length + promptText.length) / 4));
   const outputTokens = Math.max(10, Math.ceil(responseText.length / 4));
-  const estCostUsd = Number(((inputTokens * 0.00000015) + (outputTokens * 0.0000006)).toFixed(6));
+  const estCostUsd = aiRes.ok ? Number(((inputTokens * 0.00000015) + (outputTokens * 0.0000006)).toFixed(6)) : 0;
 
   const pendingAction =
-    proposeAction && agent.require_approval_for_mutations
+    aiRes.ok && proposeAction && agent.require_approval_for_mutations
       ? {
           action: "create_crm_deal",
           deal_title: body.proposed_deal_title || `AI Agent Lead Deal (${new Date().toISOString().slice(0, 10)})`,
           stage: "Qualified",
-          amount: 2500,
+          amount: Math.max(0, Number(body.proposed_amount || 0)),
         }
       : null;
 
-  const execStatus = pendingAction ? "PENDING_APPROVAL" : "COMPLETED";
+  const execStatus = !aiRes.ok ? "FAILED" : pendingAction ? "PENDING_APPROVAL" : "COMPLETED";
   const execId = `agx_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`;
 
   const inserted = await sql.query(
@@ -111,8 +116,8 @@ ${leadSnapshot || "No leads saved yet."}`;
       gate.access.userId,
       promptText,
       responseText,
-      aiRes.ok ? aiRes.providerUsed : "fallback_context_engine",
-      aiRes.ok ? aiRes.modelUsed : "deterministic-rag",
+      gate.access.isMasterOwner ? (aiRes.ok ? aiRes.providerUsed : "unavailable") : "workspace_ai",
+      gate.access.isMasterOwner ? (aiRes.ok ? aiRes.modelUsed : "unavailable") : "configured_model",
       inputTokens,
       outputTokens,
       estCostUsd,
@@ -120,7 +125,7 @@ ${leadSnapshot || "No leads saved yet."}`;
       execStatus,
       pendingAction ? JSON.stringify(pendingAction) : null,
       JSON.stringify([
-        { tool: "retrieve_knowledge_docs", chunks_matched: topContext ? 4 : 0 },
+        { tool: "retrieve_knowledge_docs", chunks_matched: topContext ? Math.min(4, scoredChunks.length) : 0 },
         { tool: "read_workspace_leads", rows: (leads || []).length },
       ]),
     ]

@@ -80,7 +80,7 @@ export async function POST(req: Request) {
           error_code: "SPEECH_PROVIDER_NOT_CONFIGURED",
           recognized: false,
           detail:
-            "Server speech transcription service is not configured. Check server GEMINI_API_KEY configuration or use typing / Use ChatGPT Voice Instead.",
+            "Server speech transcription service is currently unavailable. Please type your query directly.",
         },
         { status: 503 }
       );

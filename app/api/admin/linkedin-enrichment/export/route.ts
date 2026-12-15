@@ -18,7 +18,8 @@ export async function GET(req: Request) {
   const url = new URL(req.url);
   const batchId = String(url.searchParams.get("batch_id") || "").trim();
   const rawFormat = String(url.searchParams.get("format") || "xlsx").toLowerCase();
-  const format: "xlsx" | "csv" | "json" = rawFormat === "csv" ? "csv" : rawFormat === "json" ? "json" : "xlsx";
+  const format: "xlsx" | "csv" | "json" | "pdf" =
+    rawFormat === "csv" ? "csv" : rawFormat === "json" ? "json" : rawFormat === "pdf" ? "pdf" : "xlsx";
   const filterKey = normalizeLinkedInFilterKey(url.searchParams.get("filter"));
   const scope = String(url.searchParams.get("scope") || "filter").toLowerCase();
   const search = String(url.searchParams.get("search") || "").trim();
@@ -66,6 +67,7 @@ export async function GET(req: Request) {
     selectedFields,
     format,
     sheetName: "LinkedIn_Enriched_Profiles",
+    pdfTitle: `LinkedIn Enrichment Batch — ${batchRows[0].name}`,
   });
 
   const slug = String(batchRows[0].name || "linkedin_enriched").replace(/[^a-z0-9]+/gi, "_").toLowerCase().slice(0, 36);

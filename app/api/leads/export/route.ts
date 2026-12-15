@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getCurrentUserFromRequest, verifyClientActiveSubscription } from "@/lib/serverless-auth";
+import { requireV3Feature } from "@/lib/v3-entitlements";
 import { getNeonLeads, isNeonConfigured, recordNeonExport } from "@/lib/neon-db";
 import { consumeRateLimit, rateLimitExceededResponse } from "@/lib/rate-limit";
 import {
@@ -115,6 +116,15 @@ export async function GET(req: Request) {
       { status: 400 }
     );
   }
+  if (format === "pdf") {
+    const pdfGate = await requireV3Feature(req, "pdf_exports", { routePath: "/api/leads/export" });
+    if (!pdfGate.allowed) {
+      return NextResponse.json(
+        { error: pdfGate.detail || "Executive PDF exports require Professional, Business, or Agency plan." },
+        { status: pdfGate.statusCode || 403 }
+      );
+    }
+  }
 
   const country = url.searchParams.get("country") || undefined;
   const keyword = url.searchParams.get("keyword") || undefined;
@@ -192,6 +202,15 @@ export async function POST(req: Request) {
       },
       { status: 400 }
     );
+  }
+  if (format === "pdf") {
+    const pdfGate = await requireV3Feature(req, "pdf_exports", { routePath: "/api/leads/export" });
+    if (!pdfGate.allowed) {
+      return NextResponse.json(
+        { error: pdfGate.detail || "Executive PDF exports require Professional, Business, or Agency plan." },
+        { status: pdfGate.statusCode || 403 }
+      );
+    }
   }
 
   const meta: ExportMeta = {

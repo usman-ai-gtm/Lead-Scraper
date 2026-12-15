@@ -48,11 +48,16 @@ export async function verifyStrictMasterOwner(
     (typeUpper === "MASTER_OWNER" || roleUpper === "SUPER_ADMIN");
 
   if (!isTrueMasterOwner) {
-    // Allow non-owner access ONLY if BOTH global platform release flag AND user entitlement are active
+    // Allow non-owner access if granted via subscription tier OR explicit Private Feature Client Access
     if (!options?.isAgentRequest) {
       const { requireV3Feature } = await import("@/lib/v3-entitlements");
+      const { checkPrivateFeatureAccess } = await import("@/lib/private-features");
       const gate = await requireV3Feature(req, "google_maps_research_studio", { routePath: "/api/admin/maps-research" });
       if (gate.allowed) {
+        return { ok: true, status: 200, ownerUser: dbUser, tokenUser };
+      }
+      const privRes = await checkPrivateFeatureAccess(dbUser, "google_maps_research_studio").catch(() => ({ allowed: false }));
+      if (privRes?.allowed && statusUpper === "ACTIVE") {
         return { ok: true, status: 200, ownerUser: dbUser, tokenUser };
       }
       return {

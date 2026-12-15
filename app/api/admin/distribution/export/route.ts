@@ -6,6 +6,7 @@ import {
   DISTRIBUTION_EXPORT_HEADERS,
 } from "@/lib/lead-distribution";
 import { escapeCsvCell } from "@/lib/export-formatter";
+import { buildStandardPdfBuffer } from "@/lib/pdf-table-export";
 
 export const dynamic = "force-dynamic";
 
@@ -49,6 +50,31 @@ export async function GET(req: Request) {
 
     if (type === "summary") {
       const assignments: any[] = Array.isArray(dist.sender_assignments_json) ? dist.sender_assignments_json : [];
+      if (format === "pdf") {
+        const pdfBuf = buildStandardPdfBuffer({
+          title: `Lead Distribution Summary — ${dist.name}`,
+          subtitle: `Distributed: ${dist.total_valid_leads || 0} leads · Duplicates Removed: ${dist.duplicates_removed || 0}`,
+          filenamePrefix: "distribution_summary",
+          orientation: "landscape",
+          columns: [
+            { header: "Slot", key: "slot", width: 24 },
+            { header: "Sender Account", key: "senderEmail", width: 95 },
+            { header: "Assigned Leads", key: "count", width: 45 },
+          ],
+          rows: assignments.map((a) => ({
+            slot: a.label || `Slot #${a.slot}`,
+            senderEmail: a.senderEmail || "Unlinked Sender Slot",
+            count: String(a.count || 0),
+          })),
+        });
+        return new NextResponse(chunkUint8Stream(new Uint8Array(pdfBuf)), {
+          status: 200,
+          headers: {
+            "Content-Type": "application/pdf",
+            "Content-Disposition": `attachment; filename="Distribution_Summary_${distributionId}.pdf"`,
+          },
+        });
+      }
       const bytes = buildDistributionSummaryXlsxUint8Array(dist, assignments);
       return new NextResponse(chunkUint8Stream(bytes), {
         status: 200,
@@ -73,6 +99,38 @@ export async function GET(req: Request) {
        ORDER BY id ASC`,
       [distributionId, ownerId, slot]
     );
+
+    if (format === "pdf") {
+      const pdfBuf = buildStandardPdfBuffer({
+        title: `Lead Distribution (${slotMeta.label}) — ${dist.name}`,
+        subtitle: `Sender: ${slotMeta.senderEmail || `Slot #${slot}`} · ${items.length} lead(s)`,
+        filenamePrefix: slotMeta.label || "distribution_slot",
+        orientation: "landscape",
+        columns: [
+          { header: "Business Name", key: "business_name", width: 48 },
+          { header: "Email", key: "email", width: 52 },
+          { header: "Phone", key: "phone", width: 32 },
+          { header: "Website", key: "website", width: 48 },
+          { header: "Keyword", key: "keyword", width: 36 },
+          { header: "Subject", key: "subject", width: 48 },
+        ],
+        rows: items.map((it: any) => ({
+          business_name: it.business_name || "-",
+          email: it.email || "-",
+          phone: it.phone || "-",
+          website: it.website || "-",
+          keyword: it.original_keyword || "-",
+          subject: it.personalized_subject || "-",
+        })),
+      });
+      return new NextResponse(chunkUint8Stream(new Uint8Array(pdfBuf)), {
+        status: 200,
+        headers: {
+          "Content-Type": "application/pdf",
+          "Content-Disposition": `attachment; filename="${slotMeta.label || `Gmail_${slot}`}_${distributionId}.pdf"`,
+        },
+      });
+    }
 
     if (format === "csv") {
       const lines = [

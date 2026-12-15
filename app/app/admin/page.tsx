@@ -111,20 +111,22 @@ export default function AdminPage() {
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
         <div className="p-4 rounded-2xl border border-white/[0.08] bg-[#0c1017]">
           <div className="text-[11px] text-slate-400 font-semibold mb-1">Total Registered Users</div>
-          <div className="text-2xl font-extrabold text-white">{overview?.users_count || 1}</div>
-          <div className="text-[10px] text-slate-500 mt-1">Multi-tenant isolation</div>
+          <div className="text-2xl font-extrabold text-white">{overview?.total_users ?? users.length}</div>
+          <div className="text-[10px] text-slate-500 mt-1">{overview?.active_seats_used ?? 0} Active Client Seat(s) · {overview?.total_workspaces ?? 1} Workspace(s)</div>
         </div>
 
         <div className="p-4 rounded-2xl border border-white/[0.08] bg-[#0c1017]">
-          <div className="text-[11px] text-slate-400 font-semibold mb-1">Database Footprint</div>
-          <div className="text-2xl font-extrabold text-blue-400">{overview?.database_size_mb || 1.15} MB</div>
-          <div className="text-[10px] text-emerald-400 mt-1">222 Schemas / Zero Bloat</div>
+          <div className="text-[11px] text-slate-400 font-semibold mb-1">Platform Lead &amp; Search Store</div>
+          <div className="text-2xl font-extrabold text-blue-400">{Number(overview?.total_leads ?? 0).toLocaleString()}</div>
+          <div className="text-[10px] text-emerald-400 mt-1">{Number(overview?.total_searches ?? 0).toLocaleString()} Searches · {Number(overview?.total_emails_sent ?? 0).toLocaleString()} Emails Sent</div>
         </div>
 
         <div className="p-4 rounded-2xl border border-white/[0.08] bg-[#0c1017]">
-          <div className="text-[11px] text-slate-400 font-semibold mb-1">System Health Score</div>
-          <div className="text-2xl font-extrabold text-emerald-400">{overview?.system_health_score || 99.4}%</div>
-          <div className="text-[10px] text-emerald-400 mt-1">Optimal runtime latency</div>
+          <div className="text-[11px] text-slate-400 font-semibold mb-1">Database Status &amp; Latency</div>
+          <div className="text-2xl font-extrabold text-emerald-400">{overview?.status || (loading ? "Checking" : "HEALTHY")}</div>
+          <div className="text-[10px] text-emerald-400 mt-1">
+            {overview?.database_latency_ms != null ? `${overview.database_latency_ms}ms query ping` : "Neon PostgreSQL Serverless"}
+          </div>
         </div>
 
         <div className="p-4 rounded-2xl border border-white/[0.08] bg-[#0c1017]">

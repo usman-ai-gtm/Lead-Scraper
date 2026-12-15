@@ -341,17 +341,30 @@ export default function GoogleMapsResearchStudioPage() {
             <Download className="h-4 w-4" /> Export Keyword Template (.csv)
           </button>
           {activeSession && (
-            <button
-              onClick={() =>
-                void handleAuthorizedDownload(
-                  `/api/admin/maps-research/export?session_id=${encodeURIComponent(activeSession.id)}&format=xlsx`,
-                  `google_maps_per_keyword_urls_${activeSession.id}.xlsx`
-                )
-              }
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-bold"
-            >
-              <Download className="h-4 w-4" /> EXPORT FULL GOOGLE MAPS URLS (.xlsx)
-            </button>
+            <>
+              <button
+                onClick={() =>
+                  void handleAuthorizedDownload(
+                    `/api/admin/maps-research/export?session_id=${encodeURIComponent(activeSession.id)}&format=xlsx`,
+                    `google_maps_per_keyword_urls_${activeSession.id}.xlsx`
+                  )
+                }
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-bold"
+              >
+                <Download className="h-4 w-4" /> EXPORT FULL GOOGLE MAPS URLS (.xlsx)
+              </button>
+              <button
+                onClick={() =>
+                  void handleAuthorizedDownload(
+                    `/api/admin/maps-research/export?session_id=${encodeURIComponent(activeSession.id)}&format=pdf`,
+                    `google_maps_urls_${activeSession.id}.pdf`
+                  )
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-rose-500/40 bg-rose-500/15 hover:bg-rose-500/25 text-rose-200 text-xs font-bold cursor-pointer"
+              >
+                <Download className="h-4 w-4" /> Export PDF
+              </button>
+            </>
           )}
         </div>
       </div>

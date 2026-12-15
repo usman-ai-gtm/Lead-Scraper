@@ -104,6 +104,15 @@ export function resolveSerperKey(): string {
   return (process.env.SERPER_API_KEY || "").trim();
 }
 
+export async function resolveSerperKeyAsync(): Promise<string> {
+  try {
+    const { resolveProviderKey } = await import("@/lib/provider-credentials");
+    const resolved = await resolveProviderKey("serper", "SERPER_API_KEY");
+    if (resolved) return resolved;
+  } catch {}
+  return (process.env.SERPER_API_KEY || "").trim();
+}
+
 export function parseContactRequirement(raw?: any): ContactRequirement {
   const r = String(raw || "").toUpperCase();
   if (r === "EMAIL_AND_PHONE" || r === "BOTH") return "EMAIL_AND_PHONE";
@@ -630,7 +639,7 @@ export async function processMapsBatchStep(
           country: task.country,
           city: task.city || "",
           address: String(c.place.address || "").trim(),
-          source: "Google Maps (Serper Places)",
+          source: "Google Maps Listings",
         });
 
         const { verifyLeadEmailTruthfully, evaluatePhoneQualityTruthfully } = await import("@/lib/contact-verification");
@@ -673,7 +682,7 @@ export async function processMapsBatchStep(
           rating: c.place.rating ? Number(c.place.rating) : undefined,
           rating_count: c.place.ratingCount ? Number(c.place.ratingCount) : undefined,
           place_id: c.placeId,
-          source: "Google Maps (Serper Places)",
+          source: "Google Maps Listings",
           source_url: mapsLink,
           snippet: disc.metaDescription || undefined,
           positive_signals: signals.join(" | ") || undefined,

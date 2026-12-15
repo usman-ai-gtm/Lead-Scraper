@@ -60,7 +60,8 @@ export type V3FeatureKey =
   | "google_maps_research_studio"
   | "google_sheets_mail_merge"
   | "ai_gtm_autopilot"
-  | "inbound_growth_studio";
+  | "inbound_growth_studio"
+  | "automation_center";
 
 export type V3QuotaKey =
   | "active_workflows"
@@ -101,12 +102,27 @@ export const OFFICIAL_PLAN_PRICES: Record<
 
 export const OFFICIAL_YEARLY_PRICES: Record<
   OfficialPlanKey,
-  { amount: number; display: string; monthlyEquivalent: string; savingsText: string; startingFrom?: boolean }
+  Record<
+    BillingCurrency,
+    { amount: number; display: string; monthlyEquivalent: string; savingsText: string; startingFrom?: boolean }
+  >
 > = {
-  STARTER: { amount: 80, display: "$80", monthlyEquivalent: "$9/mo", savingsText: "Save $28/yr vs monthly ($108/yr)" },
-  PROFESSIONAL: { amount: 177, display: "$177", monthlyEquivalent: "$19/mo", savingsText: "Save $51/yr vs monthly ($228/yr)" },
-  BUSINESS: { amount: 440, display: "$440", monthlyEquivalent: "$49/mo", savingsText: "Save $148/yr vs monthly ($588/yr)" },
-  AGENCY: { amount: 890, display: "$890+", monthlyEquivalent: "$99+/mo", savingsText: "Save $298+/yr vs monthly ($1,188+/yr)", startingFrom: true },
+  STARTER: {
+    USD: { amount: 80, display: "$80", monthlyEquivalent: "$9/mo", savingsText: "Save $28/yr vs monthly ($108/yr)" },
+    PKR: { amount: 13324, display: "PKR 13,324", monthlyEquivalent: "PKR 1,499/mo", savingsText: "Save PKR 4,664/yr (26% OFF)" },
+  },
+  PROFESSIONAL: {
+    USD: { amount: 177, display: "$177", monthlyEquivalent: "$19/mo", savingsText: "Save $51/yr vs monthly ($228/yr)" },
+    PKR: { amount: 37254, display: "PKR 37,254", monthlyEquivalent: "PKR 3,999/mo", savingsText: "Save PKR 10,734/yr (22% OFF)" },
+  },
+  BUSINESS: {
+    USD: { amount: 440, display: "$440", monthlyEquivalent: "$49/mo", savingsText: "Save $148/yr vs monthly ($588/yr)" },
+    PKR: { amount: 80807, display: "PKR 80,807", monthlyEquivalent: "PKR 8,999/mo", savingsText: "Save PKR 27,181/yr (25% OFF)" },
+  },
+  AGENCY: {
+    USD: { amount: 890, display: "$890+", monthlyEquivalent: "$99+/mo", savingsText: "Save $298+/yr vs monthly ($1,188+/yr)", startingFrom: true },
+    PKR: { amount: 179789, display: "PKR 179,789+", monthlyEquivalent: "PKR 19,999+/mo", savingsText: "Save PKR 60,199+/yr (25% OFF)", startingFrom: true },
+  },
 };
 
 export const OFFICIAL_DEFAULT_QUOTAS: Record<V3PlanKey, Record<V3QuotaKey, number>> = {
@@ -114,7 +130,7 @@ export const OFFICIAL_DEFAULT_QUOTAS: Record<V3PlanKey, Record<V3QuotaKey, numbe
     active_workflows: 2,
     monthly_workflow_executions: 500,
     monthly_leads: 2500,
-    daily_emails: 50,
+    daily_emails: 0,
     monthly_ai_agent_runs: 0,
     workspaces: 1,
   },
@@ -195,12 +211,12 @@ const STARTER_SET = new Set<string>([
   "business_profile",
   "basic_exports",
   "exports",
-  "gmail_connection",
   "email_signature",
   "email_templates",
   "ai_assistant",
   "ai_email_basic",
   "basic_analytics",
+  "automation_center",
   "workflow_builder",
   "workflow_standard_nodes",
   "ai_gtm_autopilot",
@@ -208,6 +224,7 @@ const STARTER_SET = new Set<string>([
 ]);
 
 const PROFESSIONAL_ONLY_SET = new Set<string>([
+  "gmail_connection",
   "multi_country_search",
   "multi_country_maps",
   "pdf_exports",
@@ -434,13 +451,22 @@ export async function getPlanCatalog(options?: { includeLegacy?: boolean }) {
     const mappedPlans = (plans || []).map((pl: any) => {
       const yearlyMeta = OFFICIAL_YEARLY_PRICES[pl.plan_key as OfficialPlanKey];
       const ivMap = intervalPriceMap.get(pl.plan_key) || { monthly: {}, yearly: {} };
-      if (!ivMap.yearly.USD && yearlyMeta) {
+      if (!ivMap.yearly.USD && yearlyMeta?.USD) {
         ivMap.yearly.USD = {
           currency: "USD",
-          amount: yearlyMeta.amount,
-          display_price: yearlyMeta.display,
+          amount: yearlyMeta.USD.amount,
+          display_price: yearlyMeta.USD.display,
           billing_interval: "yearly",
-          is_starting_from: Boolean(yearlyMeta.startingFrom),
+          is_starting_from: Boolean(yearlyMeta.USD.startingFrom),
+        };
+      }
+      if (!ivMap.yearly.PKR && yearlyMeta?.PKR) {
+        ivMap.yearly.PKR = {
+          currency: "PKR",
+          amount: yearlyMeta.PKR.amount,
+          display_price: yearlyMeta.PKR.display,
+          billing_interval: "yearly",
+          is_starting_from: Boolean(yearlyMeta.PKR.startingFrom),
         };
       }
       return {
@@ -491,7 +517,8 @@ function buildFallbackPlanCatalog(includeLegacy: boolean) {
         USD: { currency: "USD", amount: off.USD.amount, display_price: off.USD.display, billing_interval: "monthly", is_starting_from: Boolean(off.USD.startingFrom) },
       };
       const yearlyPrices = {
-        USD: { currency: "USD", amount: yr.amount, display_price: yr.display, billing_interval: "yearly", is_starting_from: Boolean(yr.startingFrom) },
+        PKR: { currency: "PKR", amount: yr.PKR.amount, display_price: yr.PKR.display, billing_interval: "yearly", is_starting_from: Boolean(yr.PKR.startingFrom) },
+        USD: { currency: "USD", amount: yr.USD.amount, display_price: yr.USD.display, billing_interval: "yearly", is_starting_from: Boolean(yr.USD.startingFrom) },
       };
       return {
         plan_key: d.plan_key,

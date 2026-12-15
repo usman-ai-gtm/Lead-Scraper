@@ -1,6 +1,7 @@
 import { getCurrentUserFromRequest } from "@/lib/serverless-auth";
 import { getNeonSql, isNeonConfigured } from "@/lib/neon-db";
 import { execEnrichmentSql } from "@/lib/enrichment-auth";
+import { checkPrivateFeatureAccess } from "@/lib/private-features";
 
 export function getOwnerModuleSql() {
   const rawSql = getNeonSql();
@@ -17,7 +18,7 @@ export function getOwnerModuleSql() {
  */
 export async function verifyStrictOwnerModule(
   req: Request,
-  featureKey: "whatsapp_contacts_management" | "software_buyer_discovery"
+  featureKey: "whatsapp_contacts_management" | "software_buyer_discovery" | "all_other_resources_research"
 ): Promise<{
   ok: boolean;
   status: number;
@@ -60,11 +61,18 @@ export async function verifyStrictOwnerModule(
     (typeUpper === "MASTER_OWNER" || roleUpper === "SUPER_ADMIN");
 
   if (!isTrueMasterOwner) {
-    return {
-      ok: false,
-      status: 403,
-      detail: "Forbidden: Strictly restricted to verified Master Owner account.",
-    };
+    const privRes = await checkPrivateFeatureAccess(dbUser, featureKey).catch(() => ({ allowed: false }));
+    const notExpired =
+      !dbUser.subscription_expires_at ||
+      Number.isNaN(Date.parse(dbUser.subscription_expires_at)) ||
+      Date.parse(dbUser.subscription_expires_at) > Date.now();
+    if (!(privRes?.allowed && statusUpper === "ACTIVE" && notExpired)) {
+      return {
+        ok: false,
+        status: 403,
+        detail: "Forbidden: Strictly restricted to verified Master Owner or authorized Private Feature clients.",
+      };
+    }
   }
 
   const pfRows = await sql

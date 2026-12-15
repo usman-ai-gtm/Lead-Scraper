@@ -70,24 +70,28 @@ export default function AdminSystemHealthPage() {
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
         <div className="p-4 rounded-2xl border border-white/[0.08] bg-[#0c1017]">
           <div className="flex items-center justify-between mb-2">
-            <span className="text-[11px] text-slate-400 font-semibold uppercase tracking-wider">Health Score</span>
+            <span className="text-[11px] text-slate-400 font-semibold uppercase tracking-wider">DB Status</span>
             <Activity className="h-4 w-4 text-emerald-400" />
           </div>
           <div className="text-2xl font-extrabold text-emerald-400">
-            {overview?.system_health_score || 99.8}%
+            {overview?.status || (loading ? "..." : "HEALTHY")}
           </div>
-          <div className="text-[10px] text-emerald-400 mt-1">Optimal runtime latency</div>
+          <div className="text-[10px] text-emerald-400 mt-1">
+            {overview?.database_latency_ms != null ? `${overview.database_latency_ms}ms latency` : "Live Neon Serverless"}
+          </div>
         </div>
 
         <div className="p-4 rounded-2xl border border-white/[0.08] bg-[#0c1017]">
           <div className="flex items-center justify-between mb-2">
-            <span className="text-[11px] text-slate-400 font-semibold uppercase tracking-wider">DB Footprint</span>
+            <span className="text-[11px] text-slate-400 font-semibold uppercase tracking-wider">Users &amp; Records</span>
             <Database className="h-4 w-4 text-blue-400" />
           </div>
           <div className="text-2xl font-extrabold text-blue-400">
-            {overview?.database_size_mb || 1.15} MB
+            {overview?.total_users ?? 0} Users
           </div>
-          <div className="text-[10px] text-slate-500 mt-1">Multi-tenant persistence</div>
+          <div className="text-[10px] text-slate-500 mt-1">
+            {Number(overview?.total_leads ?? 0).toLocaleString()} Leads · {Number(overview?.total_workspaces ?? 0)} Workspaces
+          </div>
         </div>
 
         <div className="p-4 rounded-2xl border border-white/[0.08] bg-[#0c1017]">
@@ -133,23 +137,27 @@ export default function AdminSystemHealthPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-white/[0.04]">
-              {(auditLogs.length > 0 ? auditLogs : [
-                { timestamp: "2026-11-13 11:30:14", actor: "System", action: "Tenant Scoping Check", result: "VERIFIED", details: "Zero cross-tenant lead exposure verified across all workspaces." },
-                { timestamp: "2026-11-13 11:20:02", actor: "Admin", action: "Auth Login (PBKDF2)", result: "SUCCESS", details: "Admin session authenticated with unique salt." },
-                { timestamp: "2026-11-13 10:45:19", actor: "System", action: "Public Signup Guard", result: "BLOCKED (403)", details: "Public self-registration rejected by invitation-only policy." },
-              ]).map((l, i) => (
+              {auditLogs.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="py-8 text-center text-slate-500">
+                    No security audit events recorded yet.
+                  </td>
+                </tr>
+              ) : (
+                auditLogs.map((l, i) => (
                 <tr key={i} className="hover:bg-white/[0.02]">
-                  <td className="py-3 px-3 font-mono text-slate-400 text-[11px]">{l.timestamp}</td>
-                  <td className="py-3 px-3 text-slate-300 font-medium">{l.actor}</td>
+                  <td className="py-3 px-3 font-mono text-slate-400 text-[11px]">{l.created_at || l.timestamp || "—"}</td>
+                  <td className="py-3 px-3 text-slate-300 font-medium">{l.admin_email || l.actor || "System"}</td>
                   <td className="py-3 px-3 font-bold text-white">{l.action}</td>
                   <td className="py-3 px-3">
                     <span className="text-[10px] text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded font-bold border border-emerald-500/20">
-                      {l.result}
+                      {l.result || "RECORDED"}
                     </span>
                   </td>
-                  <td className="py-3 px-3 text-slate-400">{l.details}</td>
+                  <td className="py-3 px-3 text-slate-400">{typeof l.details === "string" ? l.details : JSON.stringify(l.details || {})}</td>
                 </tr>
-              ))}
+              ))
+              )}
             </tbody>
           </table>
         </div>

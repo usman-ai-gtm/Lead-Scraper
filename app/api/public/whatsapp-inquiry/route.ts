@@ -149,8 +149,8 @@ export async function POST(req: Request) {
     if (leadId) {
       await sql
         .query(
-          `INSERT INTO crm_deals (workspace_id, title, stage, amount, currency, probability, owner, source, lead_id, created_at, updated_at)
-           VALUES ($1,$2,'NEW',1000,'USD',45,'Owner','Public WhatsApp Inbound',$3,NOW()::text,NOW()::text)`,
+          `INSERT INTO crm_deals (workspace_id, title, stage, amount, currency, probability, expected_value, owner, source, payment_status, is_manual, is_legacy_unverified, lead_id, created_at, updated_at)
+           VALUES ($1,$2,'NEW',0,'USD',45,0,'Owner','Public WhatsApp Inbound','UNPAID',FALSE,FALSE,$3,NOW()::text,NOW()::text)`,
           [ownerWsId, `${name} - WhatsApp Inbound (${serviceInterest})`, leadId]
         )
         .catch(() => {});

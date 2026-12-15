@@ -56,7 +56,7 @@ export default function AboutPage() {
           <div className="mb-12 rounded-2xl border border-white/[0.08] bg-[#0c1017] p-6 text-left text-xs text-slate-400 space-y-1.5">
             <div className="text-sm font-bold text-white mb-1">Operator &amp; Support Disclosure</div>
             <p>Platform Operator: <span className="text-slate-200 font-medium">USMAN AI GTM</span></p>
-            <p>Official Support Email: <a href="mailto:telegramtiktokn1@gmail.com" className="text-blue-400 hover:underline">telegramtiktokn1@gmail.com</a> • Official Support WhatsApp: <a href="tel:+923174383702" className="text-blue-400 hover:underline">+923174383702</a></p>
+            <p>Official Support Email: <a href="mailto:telegramtiktokn1@gmail.com" className="text-blue-400 hover:underline">telegramtiktokn1@gmail.com</a> • Official Support WhatsApp: <a href="https://wa.me/923174383702" target="_blank" rel="noopener noreferrer" className="text-blue-400 hover:underline">+923174383702</a></p>
             <p className="text-slate-500">Registered legal entity details and postal business address can be confirmed via official support upon written request.</p>
           </div>
 

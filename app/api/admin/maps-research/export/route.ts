@@ -3,6 +3,7 @@ import * as XLSX from "xlsx";
 import { getNeonSql } from "@/lib/neon-db";
 import { verifyStrictMasterOwner } from "@/lib/maps-research-auth";
 import { sanitizeSpreadsheetCell, escapeCsvCell } from "@/lib/export-formatter";
+import { buildStandardPdfBuffer } from "@/lib/pdf-table-export";
 
 export const dynamic = "force-dynamic";
 
@@ -79,6 +80,37 @@ export async function GET(req: Request) {
         sql.query("SELECT * FROM maps_keyword_items WHERE session_id = $1 ORDER BY sort_order ASC", [sessionId]),
       ]);
     }
+  }
+
+  if (format === "pdf") {
+    const pdfRows = urls.map((r: any, idx: number) => ({
+      num: String(idx + 1),
+      keyword: r.keyword || "-",
+      full_maps_url: r.full_maps_url || "-",
+      collected_at: [r.collected_date, r.collected_time].filter(Boolean).join(" ") || "-",
+      status: r.status || "COLLECTED",
+    }));
+    const pdfBuf = buildStandardPdfBuffer({
+      title: `Google Maps Research Studio — ${session?.name || "All Sessions"}`,
+      subtitle: `${items.length} Keyword(s) · ${urls.length} Full Maps URL(s)`,
+      filenamePrefix: "google_maps_urls",
+      orientation: "landscape",
+      columns: [
+        { header: "#", key: "num", width: 12 },
+        { header: "Keyword", key: "keyword", width: 60 },
+        { header: "Full Google Maps URL", key: "full_maps_url", width: 130 },
+        { header: "Collected At", key: "collected_at", width: 38 },
+        { header: "Status", key: "status", width: 22 },
+      ],
+      rows: pdfRows,
+    });
+    return new NextResponse(new Uint8Array(pdfBuf), {
+      status: 200,
+      headers: {
+        "Content-Type": "application/pdf",
+        "Content-Disposition": `attachment; filename="google_maps_urls_${sessionId || "all"}.pdf"`,
+      },
+    });
   }
 
   if (format === "csv") {

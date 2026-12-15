@@ -133,7 +133,7 @@ function SubscriptionPageInner() {
   const initialInterval: "monthly" | "yearly" =
     String(searchParams.get("interval") || "monthly").toLowerCase() === "yearly" ? "yearly" : "monthly";
   const initialCurrency: "PKR" | "USD" =
-    initialInterval === "yearly" ? "USD" : String(searchParams.get("currency") || "USD").toUpperCase() === "PKR" ? "PKR" : "USD";
+    String(searchParams.get("currency") || "USD").toUpperCase() === "PKR" ? "PKR" : "USD";
 
   const [loading, setLoading] = useState(true);
   const [nowTick, setNowTick] = useState<number>(Date.now());
@@ -166,14 +166,22 @@ function SubscriptionPageInner() {
     currency: initialCurrency,
     billingInterval: initialInterval,
     amount: initialInterval === "yearly"
-      ? (initialPlanKey === "STARTER" ? 80 : initialPlanKey === "BUSINESS" ? 440 : initialPlanKey === "AGENCY" ? 890 : 177)
+      ? initialCurrency === "PKR"
+        ? (initialPlanKey === "STARTER" ? 13324 : initialPlanKey === "BUSINESS" ? 80807 : initialPlanKey === "AGENCY" ? 179789 : 37254)
+        : (initialPlanKey === "STARTER" ? 80 : initialPlanKey === "BUSINESS" ? 440 : initialPlanKey === "AGENCY" ? 890 : 177)
       : initialCurrency === "PKR"
       ? (initialPlanKey === "STARTER" ? 1499 : initialPlanKey === "BUSINESS" ? 8999 : initialPlanKey === "AGENCY" ? 19999 : 3999)
       : (initialPlanKey === "STARTER" ? 9 : initialPlanKey === "BUSINESS" ? 49 : initialPlanKey === "AGENCY" ? 99 : 19),
-    displayPrice: initialInterval === "yearly" ? "$177" : initialCurrency === "PKR" ? "PKR 3,999" : "$19",
+    displayPrice: initialInterval === "yearly"
+      ? (initialCurrency === "PKR" ? "PKR 37,254" : "$177")
+      : initialCurrency === "PKR"
+      ? "PKR 3,999"
+      : "$19",
     isStartingFrom: initialPlanKey === "AGENCY",
     quotas: {},
   });
+  const [agencyAddonOptions, setAgencyAddonOptions] = useState<Array<{ feature_key: string; name: string; description: string }>>([]);
+  const [selectedPrivateAddons, setSelectedPrivateAddons] = useState<string[]>([]);
 
   // Payment method choice ("OTHER" or method id) & proof upload state
   const [selectedMethodId, setSelectedMethodId] = useState<string>("");
@@ -198,12 +206,16 @@ function SubscriptionPageInner() {
 
   const loadSubscriptionData = async () => {
     try {
-      const [meRes, metricsRes, payCfgRes, subsRes] = await Promise.all([
+      const [meRes, metricsRes, payCfgRes, subsRes, plansRes] = await Promise.all([
         api.get<any>("/auth/me").catch(() => null),
         api.get<any>("/workspace/metrics").catch(() => null),
         api.get<any>("/payments/config").catch(() => null),
         api.get<any>("/payments/submissions").catch(() => null),
+        api.get<any>("/plans").catch(() => null),
       ]);
+      if (plansRes && Array.isArray(plansRes.agency_addon_options)) {
+        setAgencyAddonOptions(plansRes.agency_addon_options);
+      }
       if (meRes) setProfile(meRes);
       if (metricsRes || meRes) {
         const isUnlim = Boolean(metricsRes?.is_unlimited_quota) || meRes?.max_leads_quota === null;
@@ -278,7 +290,7 @@ function SubscriptionPageInner() {
   const waDigits = whatsappNumber ? whatsappNumber.replace(/[^0-9]/g, "") : "";
   const WHATSAPP_LINK = waDigits
     ? `https://wa.me/${waDigits}?text=${encodeURIComponent(
-        `Hello Usman, I need help with payment / subscription.\nUsername: ${displayUsername}\nSelected Package: ${v3Selection.planName} (${v3Selection.displayPrice}/mo ${v3Selection.currency})\nCurrent Plan: ${displayCurrentPlan}`
+        `Hello Usman, I need help with payment / subscription.\nUsername: ${displayUsername}\nSelected Package: ${v3Selection.planName} (${v3Selection.displayPrice}/${v3Selection.billingInterval === "yearly" ? "yr" : "mo"} ${v3Selection.currency})\nCurrent Plan: ${displayCurrentPlan}`
       )}`
     : null;
 
@@ -352,6 +364,9 @@ function SubscriptionPageInner() {
       formData.append("payment_method_id", String(activeMethod.id));
       formData.append("payment_method_name", activeMethod.name);
       formData.append("idempotency_key", idempotencyKey);
+      if (v3Selection.planKey === "AGENCY" && selectedPrivateAddons.length > 0) {
+        formData.append("selected_private_features", JSON.stringify(selectedPrivateAddons.slice(0, 2)));
+      }
       if (paymentReference.trim()) formData.append("payment_reference", paymentReference.trim());
       if (customerNote.trim()) formData.append("customer_note", customerNote.trim());
 
@@ -1118,7 +1133,9 @@ function SubscriptionPageInner() {
             </div>
             <div className="p-3 rounded-xl bg-white/[0.03] border border-white/10 min-w-0">
               <span className="text-[10px] text-slate-400 font-sans block mb-0.5">Billing Interval</span>
-              <strong className="text-purple-300 break-words block leading-snug">Monthly (30 Days)</strong>
+              <strong className="text-purple-300 break-words block leading-snug">
+                {v3Selection.billingInterval === "yearly" ? "Yearly (365 Days)" : "Monthly (30 Days)"}
+              </strong>
             </div>
             <div className="p-3 rounded-xl bg-white/[0.03] border border-white/10 min-w-0">
               <span className="text-[10px] text-slate-400 font-sans block mb-0.5">Lead Allowance</span>
@@ -1168,6 +1185,50 @@ function SubscriptionPageInner() {
           )}
 
           <form onSubmit={handleUploadProof} className="space-y-4 text-xs">
+            {v3Selection.planKey === "AGENCY" && agencyAddonOptions.length > 0 && (
+              <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-3.5 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-bold text-emerald-300">
+                    Agency Bonus: Choose Up to 2 Private Feature Add-Ons ({selectedPrivateAddons.length}/2 selected)
+                  </span>
+                  <span className="text-[10px] text-slate-400">Provisioned automatically after Owner approval</span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                  {agencyAddonOptions.map((opt) => {
+                    const checked = selectedPrivateAddons.includes(opt.feature_key);
+                    const disabled = !checked && selectedPrivateAddons.length >= 2;
+                    return (
+                      <label
+                        key={opt.feature_key}
+                        className={`flex items-start gap-2 rounded-lg border px-2.5 py-2 cursor-pointer text-[11px] ${
+                          checked
+                            ? "border-emerald-400 bg-emerald-500/15 text-emerald-200"
+                            : disabled
+                            ? "border-white/5 bg-black/20 text-slate-600 cursor-not-allowed"
+                            : "border-white/10 bg-black/30 text-slate-300 hover:border-white/25"
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          disabled={disabled}
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setSelectedPrivateAddons((prev) => [...prev, opt.feature_key].slice(0, 2));
+                            } else {
+                              setSelectedPrivateAddons((prev) => prev.filter((k) => k !== opt.feature_key));
+                            }
+                          }}
+                        />
+                        <span className="leading-snug">
+                          <strong className="block">{opt.name}</strong>
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
                 <label className="block font-semibold text-slate-300 mb-1">

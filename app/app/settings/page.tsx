@@ -186,10 +186,10 @@ export default function SettingsPage() {
     }
   }, [activeTab]);
 
-  const handleConnectGmail = async () => {
+  const handleConnectGmail = async (replace = false) => {
     setGmailActionLoading(true);
     try {
-      const res = await fetch("/api/integrations/gmail/url", {
+      const res = await fetch(`/api/integrations/gmail/url${replace ? "?replace=1" : ""}`, {
         headers: getAuthHeaders(),
       });
       const data = await res.json();
@@ -197,7 +197,7 @@ export default function SettingsPage() {
         window.location.href = data.auth_url;
       } else {
         alert(
-          "Google OAuth credentials (GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET) are not yet configured or pending propagation in production environment.\n\nPlease verify Vercel Project Settings > Environment Variables."
+          data.detail || "Google OAuth credentials are not yet configured or could not initiate connection."
         );
       }
     } catch (e: any) {
@@ -232,7 +232,9 @@ export default function SettingsPage() {
     if (!dnsDomain.trim()) return;
     setDnsLoading(true);
     try {
-      const res = await fetch(`/api/integrations/dns-check?domain=${encodeURIComponent(dnsDomain.trim())}&selector=${encodeURIComponent(dnsSelector.trim())}`);
+      const res = await fetch(`/api/integrations/dns-check?domain=${encodeURIComponent(dnsDomain.trim())}&selector=${encodeURIComponent(dnsSelector.trim())}`, {
+        headers: getAuthHeaders(),
+      });
       if (res.ok) {
         const data: DnsCheckData = await res.json();
         setDnsResult(data);
@@ -817,7 +819,7 @@ export default function SettingsPage() {
                         {gmailActionLoading ? "Disconnecting..." : "Disconnect Gmail"}
                       </button>
                       <button
-                        onClick={handleConnectGmail}
+                        onClick={() => handleConnectGmail(true)}
                         disabled={gmailActionLoading}
                         className="px-3.5 py-1.5 rounded-xl border border-white/10 bg-white/[0.04] text-slate-300 hover:text-white hover:bg-white/[0.08] font-semibold text-xs transition-colors cursor-pointer"
                       >
@@ -826,7 +828,7 @@ export default function SettingsPage() {
                     </>
                   ) : gmailStatus?.status_code === "RECONNECT_REQUIRED" ? (
                     <button
-                      onClick={handleConnectGmail}
+                      onClick={() => handleConnectGmail(true)}
                       disabled={gmailActionLoading}
                       className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-bold text-xs shadow-glow-sm flex items-center gap-1.5 cursor-pointer"
                     >
@@ -844,7 +846,7 @@ export default function SettingsPage() {
                     </button>
                   ) : (
                     <button
-                      onClick={handleConnectGmail}
+                      onClick={() => void handleConnectGmail(false)}
                       disabled={gmailActionLoading}
                       className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs shadow-glow-sm flex items-center gap-1.5 cursor-pointer"
                     >

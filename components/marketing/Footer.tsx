@@ -33,7 +33,7 @@ export const Footer: React.FC = () => {
             </div>
             <div className="mt-4 pt-4 border-t border-white/[0.06] text-xs text-slate-400 space-y-1">
               <div>Email: <a href="mailto:telegramtiktokn1@gmail.com" className="text-slate-300 hover:text-white transition-colors">telegramtiktokn1@gmail.com</a></div>
-              <div>WhatsApp / Support: <a href="tel:+923174383702" className="text-slate-300 hover:text-white transition-colors">+923174383702</a></div>
+              <div>WhatsApp / Support: <a href="https://wa.me/923174383702" target="_blank" rel="noopener noreferrer" className="text-slate-300 hover:text-white transition-colors">+923174383702</a></div>
             </div>
           </div>
 

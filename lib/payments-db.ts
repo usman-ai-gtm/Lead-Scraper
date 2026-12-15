@@ -558,7 +558,8 @@ export async function listAdminPaymentSubmissions() {
             ps.currency, ps.exchange_rate, ps.converted_amount, ps.lead_allowance,
             ps.payment_method_id, ps.payment_method_name, ps.payment_reference,
             ps.customer_note, ps.custom_duration_value, ps.custom_duration_unit,
-            ps.custom_features_json, ps.screenshot_filename, ps.screenshot_mime,
+            ps.custom_features_json, COALESCE(ps.selected_private_features_json, '[]'::jsonb) AS selected_private_features_json,
+            ps.screenshot_filename, ps.screenshot_mime,
             ps.screenshot_size, ps.status, ps.admin_notes, ps.reviewed_by,
             ps.reviewed_at, ps.created_at, ps.updated_at,
             u.status AS current_user_status,
@@ -717,16 +718,14 @@ export async function reviewPaymentSubmission(
         ? "yearly"
         : "monthly";
     const billingCurrency =
-      billingInterval === "yearly"
-        ? "USD"
-        : String(sub.billing_currency || sub.currency || "USD").toUpperCase() === "PKR"
+      String(sub.billing_currency || sub.currency || "USD").toUpperCase() === "PKR"
         ? "PKR"
         : "USD";
     const quotedAmount =
       sub.quoted_amount != null
         ? Number(sub.quoted_amount)
         : billingInterval === "yearly"
-        ? OFFICIAL_YEARLY_PRICES[v3Key].amount
+        ? OFFICIAL_YEARLY_PRICES[v3Key][billingCurrency].amount
         : billingCurrency === "PKR"
         ? OFFICIAL_PLAN_PRICES[v3Key].PKR.amount
         : finalPrice;
@@ -736,7 +735,7 @@ export async function reviewPaymentSubmission(
       sub.plan_label ||
       `${v3Key.charAt(0) + v3Key.slice(1).toLowerCase()} (${
         billingInterval === "yearly"
-          ? `${OFFICIAL_YEARLY_PRICES[v3Key].display}/yr`
+          ? `${OFFICIAL_YEARLY_PRICES[v3Key][billingCurrency].display}/yr`
           : `${OFFICIAL_PLAN_PRICES[v3Key][billingCurrency].display}/mo`
       })`;
     const durationDays = billingInterval === "yearly" ? 365 : 30;
@@ -788,7 +787,11 @@ export async function reviewPaymentSubmission(
         v3Key,
         v3Key,
         v3Label,
-        billingInterval === "yearly" ? quotedAmount : billingCurrency === "USD" ? quotedAmount : OFFICIAL_PLAN_PRICES[v3Key].USD.amount,
+        billingCurrency === "USD"
+          ? quotedAmount
+          : billingInterval === "yearly"
+          ? OFFICIAL_YEARLY_PRICES[v3Key].USD.amount
+          : OFFICIAL_PLAN_PRICES[v3Key].USD.amount,
         defaults.monthly_leads,
         defaults.daily_emails,
         JSON.stringify(v3Features),
@@ -803,6 +806,38 @@ export async function reviewPaymentSubmission(
        VALUES ($1, $2, $3, $4, $5, $6, 'PAYMENT_APPROVED', $7, $8)`,
       [client.id, client.workspace_id, client.plan || null, v3Key, billingCurrency, quotedAmount, `Approved submission #${submissionId}`, admin.id]
     ).catch(() => {});
+
+    // Provision up to 2 selected Private Feature add-ons for Agency / Enterprise approvals
+    const rawAddons = Array.isArray((sub as any).selected_private_features_json)
+      ? (sub as any).selected_private_features_json
+      : [];
+    const allowedAgencyAddons = Array.from(new Set(rawAddons.map((k: any) => String(k).trim()).filter(Boolean))).slice(0, 2);
+    if (v3Key === "AGENCY" && allowedAgencyAddons.length > 0) {
+      await sql.query(
+        `UPDATE private_feature_access SET is_active = FALSE, updated_at = NOW() WHERE user_id = $1 AND is_agency_addon = TRUE`,
+        [client.id]
+      ).catch(() => {});
+      for (const fk of allowedAgencyAddons) {
+        await sql.query(
+          `INSERT INTO private_feature_access (feature_key, user_id, granted_by_user_id, is_active, is_agency_addon, reason, granted_at, updated_at)
+           VALUES ($1, $2, $3, TRUE, TRUE, $4, NOW(), NOW())
+           ON CONFLICT (feature_key, user_id) DO UPDATE SET
+             is_active = TRUE,
+             is_agency_addon = TRUE,
+             granted_by_user_id = EXCLUDED.granted_by_user_id,
+             reason = EXCLUDED.reason,
+             updated_at = NOW()`,
+          [fk, client.id, admin.id, `Agency add-on selected on payment #${submissionId}`]
+        ).catch(() => {});
+        await sql.query(
+          `UPDATE private_features
+           SET access_level = CASE WHEN access_level = 'MASTER_OWNER_ONLY' THEN 'SELECTED_CLIENTS' ELSE access_level END,
+               updated_at = NOW()
+           WHERE feature_key = $1`,
+          [fk]
+        ).catch(() => {});
+      }
+    }
   } else if (reqPlan === "ANNUAL" || reqPlan === "LIFETIME") {
     const allFeaturesStr = JSON.stringify(ALL_FEATURES_ENABLED);
     await sql.query(

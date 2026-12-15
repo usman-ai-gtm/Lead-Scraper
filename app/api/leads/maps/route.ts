@@ -11,7 +11,7 @@ import {
 } from "@/lib/neon-db";
 import { consumeFree48hFeatureQuota } from "@/lib/free-48h";
 import {
-  resolveSerperKey,
+  resolveSerperKeyAsync,
   parseContactRequirement,
   parseMapsCountriesAndCities,
   buildInitialMapsQueue,
@@ -119,13 +119,13 @@ export async function POST(req: Request) {
       );
     }
 
-    const serperKey = resolveSerperKey();
+    const serperKey = await resolveSerperKeyAsync();
     if (!serperKey) {
       return NextResponse.json(
         {
           status: "error",
           code: "PROVIDER_NOT_CONFIGURED",
-          message: "Search provider key (SERPER_API_KEY) is not configured on the server.",
+          message: "Google Maps discovery service is temporarily unavailable.",
         },
         { status: 503 }
       );
@@ -217,12 +217,17 @@ export async function POST(req: Request) {
             keyword,
             country: countrySummary,
             city: citySummary,
-            sources: ["Google Maps (Serper Places)"],
+            sources: ["Google Maps Listings"],
             requested_quantity: requestedQuantity,
             search_record_id: searchRecordId,
           },
           qualifiedLeads
         );
+        try {
+          const { requireV3Feature, consumeV3Quota } = await import("@/lib/v3-entitlements");
+          const g = await requireV3Feature(req, "google_maps", { routePath: "/api/leads/maps" });
+          if (g.access) await consumeV3Quota(g.access, "monthly_leads", qualifiedLeads.length).catch(() => {});
+        } catch {}
         if (subCheck.trialStatus?.isActive && subCheck.trialStatus.entitlementId && subCheck.trialStatus.windowNumber) {
           await consumeFree48hFeatureQuota(
             subCheck.trialStatus.entitlementId,
@@ -281,7 +286,7 @@ export async function POST(req: Request) {
       errors_count: errorsCount,
       provider_errors: Array.from(new Set(providerErrors)).slice(0, 10),
       shortfall_reason: shortfall,
-      source: "Google Maps (Serper Places Engine) & Public Business Websites",
+      source: "Google Maps Listings & Public Business Websites",
       message:
         shortfall ||
         `Discovered and saved ${qualifiedLeads.length} unique qualified leads for "${keyword}".`,

@@ -48,7 +48,7 @@ export async function POST(req: Request) {
         valid_phone_count: parsed.validPhoneCount,
         invalid_or_ambiguous_count: parsed.invalidOrAmbiguousCount,
         duplicate_phone_count: parsed.duplicatePhoneCount,
-        sample_rows: parsed.rows.slice(0, 25),
+        sample_rows: parsed.rows.slice(0, 250),
       },
     });
   }
@@ -61,12 +61,29 @@ export async function POST(req: Request) {
       return NextResponse.json({ detail: "No rows with phone numbers found in uploaded file." }, { status: 400 });
     }
 
+    let rowsToImport = parsed.rows;
+    let skippedUnselected = 0;
+    const rawSelected = fd.get("selected_row_numbers");
+    if (rawSelected) {
+      try {
+        const selectedArr = JSON.parse(String(rawSelected));
+        if (Array.isArray(selectedArr) && selectedArr.length > 0) {
+          const allowedSet = new Set(selectedArr.map((n: any) => Number(n)));
+          rowsToImport = parsed.rows.filter((r) => allowedSet.has(Number(r.sourceRowNumber)));
+          skippedUnselected = parsed.rows.length - rowsToImport.length;
+        }
+      } catch {}
+    }
+    if (rowsToImport.length === 0) {
+      return NextResponse.json({ detail: "No rows selected for import." }, { status: 400 });
+    }
+
     const sql = getOwnerModuleSql()!;
     const ownerId = auth.ownerUser.id;
     const workspaceId = auth.workspaceId || 5;
     const jobId = `OCJ-${Date.now()}-${randomUUID().slice(0, 6)}`;
 
-    const candidates: IncomingOwnerContactItem[] = parsed.rows.map((r) => ({
+    const candidates: IncomingOwnerContactItem[] = rowsToImport.map((r) => ({
       source_table: "file_upload",
       source_record_id: `${jobId}:row:${r.sourceRowNumber}`,
       source_category: "FILE_IMPORT",
@@ -125,7 +142,13 @@ export async function POST(req: Request) {
       )
       .catch(() => {});
 
-    return NextResponse.json({ imported: true, job_id: jobId, ...res });
+    return NextResponse.json({
+      imported: true,
+      job_id: jobId,
+      skipped_unselected: skippedUnselected,
+      successfully_imported: res.newContactsCreated + res.mergedIntoExisting,
+      ...res,
+    });
   }
 
   return NextResponse.json({ detail: `Unsupported import action: ${action}` }, { status: 400 });

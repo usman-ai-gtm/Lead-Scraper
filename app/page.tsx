@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { Header } from "@/components/marketing/Header";
 import { Footer } from "@/components/marketing/Footer";
@@ -28,6 +28,13 @@ import {
 export default function HomePage() {
   const [billingInterval, setBillingInterval] = useState<"monthly" | "yearly">("monthly");
   const [currencyMode, setCurrencyMode] = useState<"USD" | "PKR">("USD");
+  const [healthStatus, setHealthStatus] = useState<"checking" | "online" | "degraded">("checking");
+
+  useEffect(() => {
+    fetch("/api/health", { cache: "no-store" })
+      .then((r) => setHealthStatus(r.ok ? "online" : "degraded"))
+      .catch(() => setHealthStatus("degraded"));
+  }, []);
 
   const threeSteps = [
     {
@@ -376,29 +383,27 @@ export default function HomePage() {
                   </span>
                 </button>
               </div>
-              {billingInterval === "monthly" && (
-                <div className="inline-flex rounded-xl border border-white/10 bg-[#0c1018] p-1">
-                  <button
-                    type="button"
-                    onClick={() => setCurrencyMode("USD")}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${currencyMode === "USD" ? "bg-blue-600 text-white" : "text-slate-400 hover:text-white"}`}
-                  >
-                    USD ($)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setCurrencyMode("PKR")}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${currencyMode === "PKR" ? "bg-emerald-600 text-white" : "text-slate-400 hover:text-white"}`}
-                  >
-                    Pakistan (PKR)
-                  </button>
-                </div>
-              )}
+              <div className="inline-flex rounded-xl border border-white/10 bg-[#0c1018] p-1">
+                <button
+                  type="button"
+                  onClick={() => setCurrencyMode("USD")}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${currencyMode === "USD" ? "bg-blue-600 text-white" : "text-slate-400 hover:text-white"}`}
+                >
+                  USD ($)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCurrencyMode("PKR")}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${currencyMode === "PKR" ? "bg-emerald-600 text-white" : "text-slate-400 hover:text-white"}`}
+                >
+                  Pakistan (PKR)
+                </button>
+              </div>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
-            <div className="rounded-2xl border border-white/[0.08] bg-[#0c1018] p-6 flex flex-col justify-between">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+            <div className="rounded-2xl border border-white/[0.08] bg-[#0c1018] p-7 flex flex-col justify-between transition-all hover:border-sky-400/35">
               <div>
                 <div className="flex items-center justify-between mb-3">
                   <span className="text-xs font-bold uppercase tracking-wider text-sky-400">Starter</span>
@@ -406,23 +411,24 @@ export default function HomePage() {
                 </div>
                 {billingInterval === "monthly" ? (
                   <>
-                    <div className="text-2xl font-black text-white mb-1">{currencyMode === "PKR" ? "PKR 1,499" : "$9"} <span className="text-xs font-medium text-slate-400">/ mo</span></div>
+                    <div className="text-3xl font-black text-white mb-1">{currencyMode === "PKR" ? "PKR 1,499" : "$9"} <span className="text-xs font-medium text-slate-400">/ mo</span></div>
                     <div className="text-xs font-bold text-emerald-400 mb-3">{currencyMode === "PKR" ? "$9 USD / month" : "PKR 1,499 / month"}</div>
                   </>
                 ) : (
                   <>
-                    <div className="text-2xl font-black text-white mb-1">$80 <span className="text-xs font-medium text-slate-400">/ year</span></div>
-                    <div className="text-xs font-bold text-emerald-400 mb-3">Save $28/yr (vs $9/mo = $108)</div>
+                    <div className="text-3xl font-black text-white mb-1">{currencyMode === "PKR" ? "PKR 13,324" : "$80"} <span className="text-xs font-medium text-slate-400">/ year</span></div>
+                    <div className="text-xs font-bold text-emerald-400 mb-3">{currencyMode === "PKR" ? "Save PKR 4,664/yr (26% OFF)" : "Save $28/yr (vs $108/yr)"}</div>
                   </>
                 )}
-                <p className="text-xs text-slate-400 mb-4">Lead discovery, Basic CRM, Exports, AI email draft &amp; 2 visual workflows (500 runs/mo)</p>
+                <p className="text-xs text-slate-400 mb-5 leading-relaxed">B2B lead discovery, Google Maps &amp; saved leads, Basic CRM, CSV/XLSX/JSON exports &amp; 2 visual workflows.</p>
               </div>
-              <Link href={`/app/subscription?plan=STARTER&interval=${billingInterval}&currency=${billingInterval === "yearly" ? "USD" : currencyMode}`} className="w-full text-center py-2.5 rounded-xl bg-white/[0.07] hover:bg-blue-600 text-xs font-bold text-white transition-colors">
+              <Link href={`/app/subscription?plan=STARTER&interval=${billingInterval}&currency=${currencyMode}`} className="w-full text-center py-3 rounded-xl bg-white/[0.07] hover:bg-blue-600 text-xs font-bold text-white transition-colors">
                 Select Starter
               </Link>
             </div>
 
-            <div className="rounded-2xl border border-amber-400/35 bg-gradient-to-b from-[#131926] to-[#0c1018] p-6 flex flex-col justify-between">
+            <div className="relative rounded-2xl border-2 border-amber-400/60 bg-gradient-to-b from-[#161e30] to-[#0c1018] p-7 flex flex-col justify-between shadow-[0_18px_45px_-20px_rgba(245,158,11,0.45)]">
+              <span className="absolute -top-3 left-1/2 -translate-x-1/2 px-3 py-0.5 rounded-full bg-amber-400 text-slate-950 text-[10px] font-black uppercase tracking-wider">Most Popular</span>
               <div>
                 <div className="flex items-center justify-between mb-3">
                   <span className="text-xs font-bold uppercase tracking-wider text-amber-300">Professional</span>
@@ -430,23 +436,23 @@ export default function HomePage() {
                 </div>
                 {billingInterval === "monthly" ? (
                   <>
-                    <div className="text-2xl font-black text-white mb-1">{currencyMode === "PKR" ? "PKR 3,999" : "$19"} <span className="text-xs font-medium text-slate-400">/ mo</span></div>
+                    <div className="text-3xl font-black text-white mb-1">{currencyMode === "PKR" ? "PKR 3,999" : "$19"} <span className="text-xs font-medium text-slate-400">/ mo</span></div>
                     <div className="text-xs font-bold text-emerald-400 mb-3">{currencyMode === "PKR" ? "$19 USD / month" : "PKR 3,999 / month"}</div>
                   </>
                 ) : (
                   <>
-                    <div className="text-2xl font-black text-white mb-1">$177 <span className="text-xs font-medium text-slate-400">/ year</span></div>
-                    <div className="text-xs font-bold text-emerald-400 mb-3">Save $51/yr (vs $19/mo = $228)</div>
+                    <div className="text-3xl font-black text-white mb-1">{currencyMode === "PKR" ? "PKR 37,254" : "$177"} <span className="text-xs font-medium text-slate-400">/ year</span></div>
+                    <div className="text-xs font-bold text-emerald-400 mb-3">{currencyMode === "PKR" ? "Save PKR 10,734/yr (22% OFF)" : "Save $51/yr (vs $228/yr)"}</div>
                   </>
                 )}
-                <p className="text-xs text-slate-300 mb-4">Full email campaigns, Enrichment, 10 workflows (10,000 runs/mo) &amp; Gmail health</p>
+                <p className="text-xs text-slate-300 mb-5 leading-relaxed">Cold Email &amp; Gmail OAuth (200/day), PDF exports, Contact Enrichment, AI Personalization &amp; 10 workflows.</p>
               </div>
-              <Link href={`/app/subscription?plan=PROFESSIONAL&interval=${billingInterval}&currency=${billingInterval === "yearly" ? "USD" : currencyMode}`} className="w-full text-center py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-xs font-bold text-slate-950 transition-colors">
+              <Link href={`/app/subscription?plan=PROFESSIONAL&interval=${billingInterval}&currency=${currencyMode}`} className="w-full text-center py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-xs font-bold text-slate-950 transition-colors">
                 Select Professional
               </Link>
             </div>
 
-            <div className="rounded-2xl border border-white/[0.08] bg-[#0c1018] p-6 flex flex-col justify-between">
+            <div className="rounded-2xl border border-white/[0.08] bg-[#0c1018] p-7 flex flex-col justify-between transition-all hover:border-purple-400/35">
               <div>
                 <div className="flex items-center justify-between mb-3">
                   <span className="text-xs font-bold uppercase tracking-wider text-purple-300">Business</span>
@@ -454,23 +460,23 @@ export default function HomePage() {
                 </div>
                 {billingInterval === "monthly" ? (
                   <>
-                    <div className="text-2xl font-black text-white mb-1">{currencyMode === "PKR" ? "PKR 8,999" : "$49"} <span className="text-xs font-medium text-slate-400">/ mo</span></div>
+                    <div className="text-3xl font-black text-white mb-1">{currencyMode === "PKR" ? "PKR 8,999" : "$49"} <span className="text-xs font-medium text-slate-400">/ mo</span></div>
                     <div className="text-xs font-bold text-emerald-400 mb-3">{currencyMode === "PKR" ? "$49 USD / month" : "PKR 8,999 / month"}</div>
                   </>
                 ) : (
                   <>
-                    <div className="text-2xl font-black text-white mb-1">$440 <span className="text-xs font-medium text-slate-400">/ year</span></div>
-                    <div className="text-xs font-bold text-emerald-400 mb-3">Save $148/yr (vs $49/mo = $588)</div>
+                    <div className="text-3xl font-black text-white mb-1">{currencyMode === "PKR" ? "PKR 80,807" : "$440"} <span className="text-xs font-medium text-slate-400">/ year</span></div>
+                    <div className="text-xs font-bold text-emerald-400 mb-3">{currencyMode === "PKR" ? "Save PKR 27,181/yr (25% OFF)" : "Save $148/yr (vs $588/yr)"}</div>
                   </>
                 )}
-                <p className="text-xs text-slate-400 mb-4">AI Agents, JS/Script nodes, Review Intelligence, Lead Distribution, Developer API &amp; 50 workflows</p>
+                <p className="text-xs text-slate-400 mb-5 leading-relaxed">AI Agents, Script nodes, Negative Review Intel, Lead Distribution, Developer API &amp; 50 workflows.</p>
               </div>
-              <Link href={`/app/subscription?plan=BUSINESS&interval=${billingInterval}&currency=${billingInterval === "yearly" ? "USD" : currencyMode}`} className="w-full text-center py-2.5 rounded-xl bg-white/[0.07] hover:bg-purple-600 text-xs font-bold text-white transition-colors">
+              <Link href={`/app/subscription?plan=BUSINESS&interval=${billingInterval}&currency=${currencyMode}`} className="w-full text-center py-3 rounded-xl bg-white/[0.07] hover:bg-purple-600 text-xs font-bold text-white transition-colors">
                 Select Business
               </Link>
             </div>
 
-            <div className="rounded-2xl border border-emerald-400/30 bg-[#0c1018] p-6 flex flex-col justify-between">
+            <div className="rounded-2xl border border-emerald-400/30 bg-[#0c1018] p-7 flex flex-col justify-between transition-all hover:border-emerald-400/60">
               <div>
                 <div className="flex items-center justify-between mb-3">
                   <span className="text-xs font-bold uppercase tracking-wider text-emerald-300">Agency / Enterprise</span>
@@ -478,27 +484,31 @@ export default function HomePage() {
                 </div>
                 {billingInterval === "monthly" ? (
                   <>
-                    <div className="text-2xl font-black text-white mb-1">{currencyMode === "PKR" ? "PKR 19,999+" : "$99+"} <span className="text-xs font-medium text-slate-400">/ mo</span></div>
+                    <div className="text-3xl font-black text-white mb-1">{currencyMode === "PKR" ? "PKR 19,999+" : "$99+"} <span className="text-xs font-medium text-slate-400">/ mo</span></div>
                     <div className="text-xs font-bold text-emerald-400 mb-3">{currencyMode === "PKR" ? "$99+ USD / month" : "PKR 19,999+ / month"}</div>
                   </>
                 ) : (
                   <>
-                    <div className="text-2xl font-black text-white mb-1">$890+ <span className="text-xs font-medium text-slate-400">/ year</span></div>
-                    <div className="text-xs font-bold text-emerald-400 mb-3">Starting annual price (vs $99+/mo = $1,188+)</div>
+                    <div className="text-3xl font-black text-white mb-1">{currencyMode === "PKR" ? "PKR 179,789+" : "$890+"} <span className="text-xs font-medium text-slate-400">/ year</span></div>
+                    <div className="text-xs font-bold text-emerald-400 mb-3">{currencyMode === "PKR" ? "Save PKR 60,199+/yr (25% OFF)" : "Save $298+/yr (vs $1,188+/yr)"}</div>
                   </>
                 )}
-                <p className="text-xs text-slate-400 mb-4">Multi-client workspaces, team governance, client quota delegation &amp; custom scale</p>
+                <p className="text-xs text-slate-400 mb-5 leading-relaxed">Multi-client Agency Workspaces, up to 2 selectable Private Feature add-ons, client quota delegation &amp; custom scale.</p>
               </div>
-              <Link href={`/app/subscription?plan=AGENCY&interval=${billingInterval}&currency=${billingInterval === "yearly" ? "USD" : currencyMode}`} className="w-full text-center py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white transition-colors">
+              <Link href={`/app/subscription?plan=AGENCY&interval=${billingInterval}&currency=${currencyMode}`} className="w-full text-center py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white transition-colors">
                 Select Agency
               </Link>
             </div>
           </div>
 
           <div className="mt-10 flex flex-wrap items-center justify-center gap-6 text-xs text-slate-400">
+            <span className="flex items-center gap-1.5">
+              <span className={`h-2 w-2 rounded-full ${healthStatus === "online" ? "bg-emerald-400" : healthStatus === "degraded" ? "bg-rose-400" : "bg-amber-400 animate-pulse"}`} />
+              Platform Status: {healthStatus === "online" ? "Operational" : healthStatus === "degraded" ? "Check Status" : "Verifying..."}
+            </span>
             <span className="flex items-center gap-1.5"><Shield className="h-3.5 w-3.5 text-emerald-400" /> Official Google OAuth 2.0 (<code className="font-mono text-slate-300">gmail.send</code>)</span>
             <span className="flex items-center gap-1.5"><CheckCircle2 className="h-3.5 w-3.5 text-blue-400" /> Neon PostgreSQL Workspace Isolation</span>
-            <span className="flex items-center gap-1.5"><MessageSquare className="h-3.5 w-3.5 text-amber-300" /> Direct Owner WhatsApp Support (+923174383702)</span>
+            <a href="https://wa.me/923174383702" target="_blank" rel="noopener noreferrer" className="flex items-center gap-1.5 hover:text-amber-300 transition-colors"><MessageSquare className="h-3.5 w-3.5 text-amber-300" /> WhatsApp Support (+923174383702)</a>
           </div>
         </div>
       </section>

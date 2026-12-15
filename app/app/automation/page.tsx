@@ -169,7 +169,7 @@ export default function AutomationControlCenterPage() {
         setSelectedRunId(newRunId);
         setNotice(`${action === "quick_run" ? "Quick Automation Run started" : "Created run"} "${json.run?.name}". ${json.local_chrome_notice || ""}`);
         await loadData();
-        if (executionMode === "CLOUD" && newRunId && action === "create_and_start") {
+        if (executionMode === "CLOUD" && newRunId && (action === "create_and_start" || action === "quick_run")) {
           void runCloudQueueLoop(newRunId);
         }
       }
@@ -232,7 +232,7 @@ export default function AutomationControlCenterPage() {
     let totalDone = 0;
     let totalFail = 0;
     try {
-      while (!autoRunAbortRef.aborted && ticks < 25) {
+      while (!autoRunAbortRef.aborted && ticks < 120) {
         ticks++;
         const res = await fetch("/api/automation/worker/tick", {
           method: "POST",
@@ -862,8 +862,8 @@ export default function AutomationControlCenterPage() {
                     Approve Campaign
                   </button>
                 ) : (
-                  <Link href="/app/cold-campaigns" className="px-3 py-1.5 rounded-lg bg-blue-600/30 border border-blue-500/40 text-blue-200 text-[11px] font-bold">
-                    Open Campaign Studio
+                  <Link href="/app/outreach" className="px-3 py-1.5 rounded-lg bg-blue-600/30 border border-blue-500/40 text-blue-200 text-[11px] font-bold">
+                    Open Cold Email
                   </Link>
                 )}
               </div>

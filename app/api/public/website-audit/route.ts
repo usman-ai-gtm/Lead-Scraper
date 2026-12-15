@@ -162,8 +162,8 @@ export async function POST(req: Request) {
     if (crmLeadId) {
       await sql
         .query(
-          `INSERT INTO crm_deals (workspace_id, title, stage, amount, currency, probability, owner, source, lead_id, created_at, updated_at)
-           VALUES ($1,$2,'QUALIFIED',1200,'USD',55,'Owner','Website Audit Lead Magnet',$3,NOW()::text,NOW()::text)`,
+          `INSERT INTO crm_deals (workspace_id, title, stage, amount, currency, probability, expected_value, owner, source, payment_status, is_manual, is_legacy_unverified, lead_id, created_at, updated_at)
+           VALUES ($1,$2,'QUALIFIED',0,'USD',55,0,'Owner','Website Audit Lead Magnet','UNPAID',FALSE,FALSE,$3,NOW()::text,NOW()::text)`,
           [ownerWsId, `${companyName || audit.normalized_domain} - Free Website Audit`, crmLeadId]
         )
         .catch(() => {});

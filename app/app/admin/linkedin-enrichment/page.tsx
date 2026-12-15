@@ -178,7 +178,8 @@ export default function LinkedInProfileEnrichmentPage() {
   // Load ONLY once when auth settles (never re-trigger on 3s AuthProvider refreshUser object ticks)
   useEffect(() => {
     if (authLoading) return;
-    if (!user || !isTrueMasterOwner) {
+    const hasAccess = isTrueMasterOwner || Boolean((user as any)?.features?.linkedin_profile_enrichment);
+    if (!user || !hasAccess) {
       setForbidden(true);
       setLoading(false);
       return;
@@ -196,7 +197,8 @@ export default function LinkedInProfileEnrichmentPage() {
   // Controlled silent background sync ONLY while batch is RUNNING (never touches loading spinner)
   const activeBatchStatus = String(activeBatch?.status || "").toUpperCase();
   useEffect(() => {
-    if (loading || forbidden || !isTrueMasterOwner) return;
+    const hasAccess = isTrueMasterOwner || Boolean((user as any)?.features?.linkedin_profile_enrichment);
+    if (loading || forbidden || !hasAccess) return;
     if (activeBatchStatus !== "RUNNING" && !autoRunning) return;
     const timer = setInterval(() => {
       if (typeof document !== "undefined" && !document.hidden && !autoRunning) {
@@ -320,7 +322,7 @@ export default function LinkedInProfileEnrichmentPage() {
     }
   };
 
-  const handleExport = async (format: "xlsx" | "csv" | "json") => {
+  const handleExport = async (format: "xlsx" | "csv" | "json" | "pdf") => {
     if (!activeBatch?.id) return;
     const params = new URLSearchParams({
       batch_id: activeBatch.id,
@@ -715,7 +717,7 @@ export default function LinkedInProfileEnrichmentPage() {
                     </button>
                   </div>
                   <div className="flex items-center gap-1.5">
-                    {(["xlsx", "csv", "json"] as const).map((fmt) => (
+                    {(["xlsx", "csv", "pdf", "json"] as const).map((fmt) => (
                       <button
                         key={fmt}
                         type="button"

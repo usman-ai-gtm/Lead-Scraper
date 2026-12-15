@@ -2,17 +2,24 @@
 
 import React, { useState, useEffect } from "react";
 import { api } from "@/lib/api";
+import { useAuth } from "@/lib/auth-context";
 import { AIProvider } from "@/lib/types";
 import {
   SlidersHorizontal, RefreshCw, CheckCircle2, AlertTriangle,
-  Zap, Key, ShieldCheck, Activity, ArrowRight
+  Zap, Key, ShieldCheck, Activity, ArrowRight, Lock
 } from "lucide-react";
 
 export default function ProvidersPage() {
+  const { user, loading: authLoading } = useAuth();
   const [providers, setProviders] = useState<AIProvider[]>([]);
   const [loading, setLoading] = useState(true);
   const [testingId, setTestingId] = useState<number | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+
+  const isTrueMasterOwner =
+    user?.role === "SUPER_ADMIN" ||
+    (user as any)?.account_type === "MASTER_OWNER" ||
+    String((user as any)?.plan || "").toUpperCase() === "OWNER_LIFETIME";
 
   const fetchProviders = async () => {
     setLoading(true);
@@ -27,8 +34,24 @@ export default function ProvidersPage() {
   };
 
   useEffect(() => {
-    fetchProviders();
-  }, []);
+    if (!authLoading && isTrueMasterOwner) {
+      fetchProviders();
+    } else if (!authLoading) {
+      setLoading(false);
+    }
+  }, [authLoading, isTrueMasterOwner]);
+
+  if (!authLoading && !isTrueMasterOwner) {
+    return (
+      <div className="max-w-xl mx-auto mt-16 rounded-2xl border border-rose-500/30 bg-rose-950/20 p-8 text-center space-y-3">
+        <Lock className="h-10 w-10 text-rose-400 mx-auto" />
+        <h1 className="text-xl font-bold text-white">Restricted Master Owner Infrastructure</h1>
+        <p className="text-sm text-slate-300">
+          API provider configuration, failover routing, and server key telemetry are strictly private to the Master Owner account.
+        </p>
+      </div>
+    );
+  }
 
   const handleTestPing = async (id: number) => {
     setTestingId(id);
@@ -62,7 +85,7 @@ export default function ProvidersPage() {
             <span className="text-xs font-bold uppercase tracking-wider text-purple-400 bg-purple-500/10 px-2.5 py-0.5 rounded border border-purple-500/20">
               Autonomous Failover Cluster
             </span>
-            <span className="text-xs text-slate-500 font-mono">29 API Providers Registered</span>
+            <span className="text-xs text-slate-500 font-mono">{providers.length || 24} API Providers Registered</span>
           </div>
           <h1 className="text-2xl font-extrabold text-white">Multi-AI & Search Provider Health</h1>
           <p className="text-xs text-slate-400">

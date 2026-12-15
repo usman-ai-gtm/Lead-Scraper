@@ -49,6 +49,7 @@ export async function GET(req: Request) {
     byCountryRows,
     byCategoryRows,
     bySearchRows,
+    totalSearchesCountRows,
     pipelineRows,
     campaignStatsRows,
     outreachStatsRows,
@@ -81,6 +82,10 @@ export async function GET(req: Request) {
       `SELECT id, keyword, country, qualified_quantity, search_date
        FROM search_records WHERE workspace_id = $1
        ORDER BY created_at DESC LIMIT 15`,
+      [workspaceId]
+    ),
+    sql.query(
+      `SELECT COUNT(*)::int AS cnt FROM search_records WHERE workspace_id = $1`,
       [workspaceId]
     ),
     sql.query(
@@ -124,7 +129,7 @@ export async function GET(req: Request) {
     leads_with_email: Number(ls.leads_with_email || 0),
     leads_with_phone: Number(ls.leads_with_phone || 0),
     leads_with_both: Number(ls.leads_with_both || 0),
-    searches_count: bySearchRows.length,
+    searches_count: Number(totalSearchesCountRows?.[0]?.cnt ?? bySearchRows.length),
     campaigns_created: Number(campaignStatsRows[0]?.total_campaigns || 0),
     emails_submitted: Number(os.submitted || 0) + Number(cs.submitted || 0),
     failed_emails: Number(os.failed || 0) + Number(cs.failed || 0),

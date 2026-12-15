@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
-import { getCurrentUserFromRequest, isAuthorizedOwner } from "@/lib/serverless-auth";
-import { getNeonSql, isNeonConfigured } from "@/lib/neon-db";
+import { getCurrentUserFromRequest, isAuthorizedOwner, verifyClientActiveSubscription } from "@/lib/serverless-auth";
+import { getNeonSql, isNeonConfigured, getNeonEmailsSentTodayUtc } from "@/lib/neon-db";
 import {
   GOOGLE_CLOUD_CONSOLE_LINKS,
   classifyGoogleOAuthError,
@@ -19,7 +19,9 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: "Authentication required." }, { status: 401 });
   }
 
-  const workspaceId = Number(user.workspace_id) || 1;
+  const subCheck = await verifyClientActiveSubscription(user).catch(() => null);
+  const workspaceId = Number(subCheck?.userRecord?.workspace_id || user.workspace_id) || 1;
+  const authoritativeLimit = subCheck?.entitlements?.dailyEmailLimit ?? 0;
   const isOwner = isAuthorizedOwner(user);
   const [platformSettings, resolvedCreds] = await Promise.all([
     getOwnerPlatformSettings(),
@@ -35,7 +37,7 @@ export async function GET(req: Request) {
     const sql = getNeonSql();
     if (sql) {
       try {
-        workspaceMailboxes = await sql.query(
+        const rawRows = await sql.query(
           `SELECT id, sender_email, health_status, last_error, is_active, last_refreshed_at, revoked_at,
                   COALESCE(sent_today, 0)::int AS sent_today,
                   COALESCE(daily_limit, 10)::int AS daily_limit
@@ -43,6 +45,16 @@ export async function GET(req: Request) {
            WHERE workspace_id = $1 AND is_active = 1
            ORDER BY id DESC`,
           [workspaceId]
+        );
+        workspaceMailboxes = await Promise.all(
+          (rawRows || []).map(async (m: any) => {
+            const liveSentToday = await getNeonEmailsSentTodayUtc(workspaceId, m.sender_email).catch(() => Number(m.sent_today || 0));
+            return {
+              ...m,
+              sent_today: liveSentToday,
+              daily_limit: authoritativeLimit > 0 ? authoritativeLimit : Number(m.daily_limit || 0),
+            };
+          })
         );
       } catch {
         workspaceMailboxes = [];

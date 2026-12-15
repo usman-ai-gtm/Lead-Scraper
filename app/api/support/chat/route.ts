@@ -47,7 +47,7 @@ GENUINE PLATFORM INFORMATION:
    - Step 1: Sign in with Google on https://lead-scraper-mxs5.vercel.app/login.
    - Step 2: New accounts start in LOCKED / Preview status for safety (48-hour Free Trial unlocks after approval).
    - Step 3: Message the Founder directly on WhatsApp at +923174383702 (https://wa.me/923174383702).
-   - Step 4: Pay via Bank Transfer / EasyPaisa / JazzCash / Crypto / Card ($25 for Basic or $100/Year for Annual Pro).
+   - Step 4: Pay via Bank Transfer / EasyPaisa / JazzCash / Crypto / Card using Monthly or Annual PKR / USD pricing (Starter, Professional, Business, or Agency).
    - Step 5: The Founder instantly activates the account and all features unlock immediately!
 
 4. CONTACT & WHATSAPP SUPPORT:

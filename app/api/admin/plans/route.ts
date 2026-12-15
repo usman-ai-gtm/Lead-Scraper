@@ -57,6 +57,7 @@ export async function POST(req: Request) {
   if (action === "update_plan_price") {
     const planKey = String(body.plan_key || "").toUpperCase() as OfficialPlanKey;
     const currency = String(body.currency || "USD").toUpperCase();
+    const billingInterval = String(body.billing_interval || "monthly").toLowerCase() === "yearly" ? "yearly" : "monthly";
     const amount = Number(body.amount);
     if (!OFFICIAL_PLAN_ORDER.includes(planKey)) {
       return NextResponse.json({ detail: "Invalid official plan_key" }, { status: 400 });
@@ -74,13 +75,13 @@ export async function POST(req: Request) {
 
     await sql.query(
       `INSERT INTO plan_prices (plan_key, currency, billing_interval, amount, display_price, is_starting_from, is_active, updated_at)
-       VALUES ($1, $2, 'monthly', $3, $4, $5, TRUE, NOW())
+       VALUES ($1, $2, $6, $3, $4, $5, TRUE, NOW())
        ON CONFLICT (plan_key, currency, billing_interval) DO UPDATE SET
          amount = EXCLUDED.amount,
          display_price = EXCLUDED.display_price,
          is_starting_from = EXCLUDED.is_starting_from,
          updated_at = NOW()`,
-      [planKey, currency, amount, displayPrice, isStartingFrom]
+      [planKey, currency, amount, displayPrice, isStartingFrom, billingInterval]
     );
     return NextResponse.json({ status: "success", plan_key: planKey, currency, amount, display_price: displayPrice });
   }

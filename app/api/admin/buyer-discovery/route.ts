@@ -67,7 +67,7 @@ export async function GET(req: Request) {
     sql.query(
       `SELECT * FROM owner_buyer_prospects
        WHERE ${whereSql}
-       ORDER BY qualification_score DESC, id DESC
+       ORDER BY CASE WHEN geography_scope = 'PAKISTAN' AND is_pakistan_phone THEN 0 ELSE 1 END ASC, qualification_score DESC, id DESC
        LIMIT $${nextIdx} OFFSET $${nextIdx + 1}`,
       [...values, limit, offset]
     ),
@@ -129,7 +129,7 @@ export async function POST(req: Request) {
     const targetCountry = body.target_country ? String(body.target_country).trim() : null;
     const buyerCategory = String(body.buyer_category || "Software acquisition companies").trim();
     const customQuery = body.custom_query ? String(body.custom_query).trim() : null;
-    const resultsLimit = Math.max(3, Math.min(35, Number(body.results_limit || 12)));
+    const resultsLimit = Math.max(3, Math.min(50, Number(body.results_limit || 12)));
 
     if (geographyMode === "PAKISTAN_CITY" && !targetCity) {
       return NextResponse.json({ detail: "Select or enter a Pakistani city." }, { status: 400 });
@@ -179,6 +179,20 @@ export async function POST(req: Request) {
         resultsLimit,
         JSON.stringify(queriesPayload),
         queriesPayload.length,
+      ]
+    );
+    await sql.query(
+      `UPDATE owner_buyer_search_jobs
+       SET is_recurring = $2,
+           schedule_interval_hours = CASE WHEN $2 THEN $3 ELSE NULL END,
+           next_scheduled_run_at = CASE WHEN $2 THEN NOW() + make_interval(hours => $3) ELSE NULL END,
+           include_all_categories = $4
+       WHERE id = $1`,
+      [
+        jobId,
+        Boolean(body.is_recurring),
+        Math.max(1, Math.min(720, Number(body.schedule_interval_hours || 24))),
+        Boolean(body.buyer_category === "All Categories"),
       ]
     );
 
@@ -323,6 +337,89 @@ export async function POST(req: Request) {
       .catch(() => {});
 
     return NextResponse.json({ updated: true, prospect: upd[0] });
+  }
+
+  if (action === "toggle_schedule") {
+    const jobId = String(body.job_id || "").trim();
+    if (!jobId) return NextResponse.json({ detail: "job_id is required" }, { status: 400 });
+    const isRecurring = Boolean(body.is_recurring);
+    const intervalHours = Math.max(1, Math.min(720, Number(body.schedule_interval_hours || 24)));
+    const upd = await sql.query(
+      `UPDATE owner_buyer_search_jobs
+       SET is_recurring = $2,
+           schedule_interval_hours = CASE WHEN $2 THEN $3 ELSE NULL END,
+           next_scheduled_run_at = CASE WHEN $2 THEN NOW() + make_interval(hours => $3) ELSE NULL END,
+           updated_at = NOW()
+       WHERE id = $1 AND owner_user_id = $4
+       RETURNING *`,
+      [jobId, isRecurring, intervalHours, ownerId]
+    );
+    if (!upd?.length) return NextResponse.json({ detail: "Search job not found" }, { status: 404 });
+    return NextResponse.json({ job: upd[0] });
+  }
+
+  if (action === "run_scheduled_due") {
+    const dueJobs = await sql.query(
+      `SELECT * FROM owner_buyer_search_jobs
+       WHERE owner_user_id = $1
+         AND is_recurring = TRUE
+         AND status IN ('COMPLETED', 'COMPLETED_WITH_ERRORS')
+         AND (next_scheduled_run_at IS NULL OR next_scheduled_run_at <= NOW())
+       ORDER BY COALESCE(next_scheduled_run_at, updated_at) ASC
+       LIMIT 1`,
+      [ownerId]
+    );
+    if (!dueJobs?.length) {
+      return NextResponse.json({ triggered_job: null, message: "No repeatable buyer search jobs are currently due." });
+    }
+    const tpl = dueJobs[0];
+    const newJobId = `buyer_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const queries = buildBuyerSearchQueries({
+      geography_mode: tpl.geography_mode,
+      target_city: tpl.target_city,
+      target_country: tpl.target_country,
+      buyer_category: tpl.buyer_category || "All Categories",
+      custom_query: tpl.custom_query,
+    });
+    const queriesPayload = queries.map((q) => ({ ...q, status: "PENDING", resultCount: 0 }));
+    await sql.query(
+      `INSERT INTO owner_buyer_search_jobs (
+         id, owner_user_id, workspace_id, name, geography_mode, target_city, target_country,
+         buyer_category, custom_query, results_limit, status, queries_json, queries_total,
+         is_recurring, schedule_interval_hours, include_all_categories
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'RUNNING',$11::jsonb,$12,TRUE,$13,$14)`,
+      [
+        newJobId,
+        ownerId,
+        workspaceId,
+        `${tpl.name} (Scheduled Run)`,
+        tpl.geography_mode,
+        tpl.target_city,
+        tpl.target_country,
+        tpl.buyer_category,
+        tpl.custom_query,
+        tpl.results_limit || 15,
+        JSON.stringify(queriesPayload),
+        queriesPayload.length,
+        tpl.schedule_interval_hours || 24,
+        Boolean(tpl.include_all_categories || tpl.buyer_category === "All Categories"),
+      ]
+    );
+    await sql.query(
+      `UPDATE owner_buyer_search_jobs
+       SET last_scheduled_run_at = NOW(),
+           next_scheduled_run_at = NOW() + make_interval(hours => COALESCE(schedule_interval_hours, 24)),
+           updated_at = NOW()
+       WHERE id = $1`,
+      [tpl.id]
+    );
+    const stepRes = await processBuyerDiscoveryJobStep(sql, newJobId, ownerId, workspaceId);
+    return NextResponse.json({
+      triggered_job: stepRes.job,
+      step_action: stepRes.stepAction,
+      step_message: stepRes.stepMessage,
+      has_more_steps: stepRes.hasMoreSteps,
+    });
   }
 
   if (action === "delete_prospect") {

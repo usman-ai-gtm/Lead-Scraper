@@ -21,7 +21,8 @@ export async function GET(req: Request) {
       const sql = getNeonSql();
       if (sql && userId > 0) {
         const uRows = await sql`
-          SELECT workspace_id, COALESCE(session_version, 1) AS session_version
+          SELECT workspace_id, COALESCE(session_version, 1) AS session_version,
+                 UPPER(COALESCE(plan_type, plan, 'STARTER')) AS eff_plan
           FROM users WHERE id = ${userId} LIMIT 1
         `;
         if (!uRows || uRows.length === 0) {
@@ -34,22 +35,23 @@ export async function GET(req: Request) {
         if (uRows[0].workspace_id) {
           targetWsId = Number(uRows[0].workspace_id);
         }
+        const effPlan = String(uRows[0].eff_plan || "STARTER");
 
         const wsRows = await sql`
-          SELECT id, name, created_at
+          SELECT id, name, client_label, created_at
           FROM workspaces
-          WHERE id = ${targetWsId}
-          LIMIT 1
+          WHERE id = ${targetWsId} OR agency_parent_workspace_id = ${targetWsId}
+          ORDER BY id ASC
         `;
         if (wsRows && wsRows.length > 0) {
-          return NextResponse.json([
-            {
-              id: wsRows[0].id,
-              name: wsRows[0].name,
-              plan: "ENTERPRISE",
-              created_at: wsRows[0].created_at || new Date().toISOString(),
-            },
-          ]);
+          return NextResponse.json(
+            wsRows.map((w: any) => ({
+              id: w.id,
+              name: w.client_label || w.name,
+              plan: effPlan,
+              created_at: w.created_at || new Date().toISOString(),
+            }))
+          );
         }
       }
     } catch {}

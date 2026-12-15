@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import {
   BUYER_CATEGORIES,
+  BUYER_CATEGORY_DESCRIPTIONS,
   PAKISTAN_CITIES,
   INTERNATIONAL_COUNTRIES,
   BUYER_CRM_STAGES,
@@ -56,6 +57,8 @@ export default function SoftwareBuyerDiscoveryPage() {
   const [buyerCategory, setBuyerCategory] = useState<string>(BUYER_CATEGORIES[0]);
   const [customQuery, setCustomQuery] = useState("");
   const [resultsLimit, setResultsLimit] = useState(12);
+  const [isRecurring, setIsRecurring] = useState(false);
+  const [scheduleIntervalHours, setScheduleIntervalHours] = useState(24);
 
   // Filters
   const [searchFilter, setSearchFilter] = useState("");
@@ -70,7 +73,7 @@ export default function SoftwareBuyerDiscoveryPage() {
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [showExportModal, setShowExportModal] = useState(false);
   const [exportScope, setExportScope] = useState("all");
-  const [exportFormat, setExportFormat] = useState<"csv" | "xlsx">("xlsx");
+  const [exportFormat, setExportFormat] = useState<"csv" | "xlsx" | "pdf">("xlsx");
   const [exporting, setExporting] = useState(false);
   const [showLogs, setShowLogs] = useState(false);
   const [detailDrawer, setDetailDrawer] = useState<any>(null);
@@ -85,6 +88,7 @@ export default function SoftwareBuyerDiscoveryPage() {
     user?.role === "SUPER_ADMIN" ||
     (user as any)?.account_type === "MASTER_OWNER" ||
     String((user as any)?.plan || "").toUpperCase() === "OWNER_LIFETIME";
+  const hasStudioAccess = isTrueMasterOwner || Boolean((user as any)?.features?.software_buyer_discovery);
 
   const getToken = () => (typeof window !== "undefined" ? localStorage.getItem("usman_gtm_token") || "" : "");
   const authHeaders = (json = true): Record<string, string> => ({
@@ -164,7 +168,7 @@ export default function SoftwareBuyerDiscoveryPage() {
 
   useEffect(() => {
     if (authLoading) return;
-    if (!user || !isTrueMasterOwner) {
+    if (!user || !hasStudioAccess) {
       setForbidden(true);
       setLoading(false);
       return;
@@ -174,7 +178,7 @@ export default function SoftwareBuyerDiscoveryPage() {
       hasLoadedRef.current = true;
       void loadWorkspace({ silent: false });
     }
-  }, [authLoading, user?.id, isTrueMasterOwner]);
+  }, [authLoading, user?.id, hasStudioAccess]);
 
   const runJobStepsLoop = async (jobId: string) => {
     stopRunnerRef.current = false;
@@ -233,6 +237,8 @@ export default function SoftwareBuyerDiscoveryPage() {
           buyer_category: buyerCategory,
           custom_query: customQuery.trim() || null,
           results_limit: resultsLimit,
+          is_recurring: isRecurring,
+          schedule_interval_hours: isRecurring ? scheduleIntervalHours : null,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -259,13 +265,13 @@ export default function SoftwareBuyerDiscoveryPage() {
     }
   };
 
-  const handleJobControl = async (action: "pause" | "resume" | "stop" | "delete_job", jobId: string) => {
+  const handleJobControl = async (action: "pause" | "resume" | "stop" | "delete_job" | "toggle_schedule", jobId: string, extra?: Record<string, any>) => {
     if (action === "pause" || action === "stop") stopRunnerRef.current = true;
     try {
       const res = await fetch("/api/admin/buyer-discovery", {
         method: "POST",
         headers: authHeaders(true),
-        body: JSON.stringify({ action, job_id: jobId }),
+        body: JSON.stringify({ action, job_id: jobId, ...(extra || {}) }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) { setErrorMsg(data.detail || "Job control failed"); return; }
@@ -273,10 +279,32 @@ export default function SoftwareBuyerDiscoveryPage() {
         setActiveJob(data.job);
         await runJobStepsLoop(data.job.id);
       } else {
-        await loadWorkspace({ silent: false });
+        await loadWorkspace({ jobId, silent: false });
       }
     } catch (e: any) {
       setErrorMsg(e?.message || "Job action failed");
+    }
+  };
+
+  const handleRunDueScheduled = async () => {
+    setErrorMsg("");
+    setSuccessMsg("");
+    try {
+      const res = await fetch("/api/admin/buyer-discovery", {
+        method: "POST",
+        headers: authHeaders(true),
+        body: JSON.stringify({ action: "run_scheduled_due" }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) { setErrorMsg(data.detail || "Failed to trigger scheduled jobs"); return; }
+      if (data.triggered_job?.id) {
+        setActiveJob(data.triggered_job);
+        await runJobStepsLoop(data.triggered_job.id);
+      } else {
+        setSuccessMsg(data.message || "No repeatable buyer search jobs are due right now.");
+      }
+    } catch (e: any) {
+      setErrorMsg(e?.message || "Failed to check scheduled jobs");
     }
   };
 
@@ -390,6 +418,9 @@ export default function SoftwareBuyerDiscoveryPage() {
         </div>
 
         <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={() => void handleRunDueScheduled()} className="px-3 py-2 rounded-xl border border-indigo-500/30 bg-indigo-500/10 hover:bg-indigo-500/20 text-xs font-semibold text-indigo-200 flex items-center gap-1.5">
+            <Play className="h-3.5 w-3.5" /> Run Scheduled
+          </button>
           <button type="button" onClick={() => setShowLogs((v) => !v)} className="px-3 py-2 rounded-xl border border-white/10 bg-slate-900 hover:bg-white/5 text-xs font-semibold flex items-center gap-1.5">
             <Terminal className="h-3.5 w-3.5 text-blue-400" /> Activity Logs ({logs.length})
           </button>
@@ -510,8 +541,8 @@ export default function SoftwareBuyerDiscoveryPage() {
           </div>
 
           <div className="lg:col-span-1">
-            <label className="text-[11px] text-slate-400 block mb-1">Limit</label>
-            <input type="number" min={3} max={35} value={resultsLimit} onChange={(e) => setResultsLimit(Number(e.target.value))} className="w-full rounded-xl bg-slate-950 border border-white/10 px-2.5 py-2" />
+            <label className="text-[11px] text-slate-400 block mb-1">Limit (max 50)</label>
+            <input type="number" min={3} max={50} value={resultsLimit} onChange={(e) => setResultsLimit(Number(e.target.value))} className="w-full rounded-xl bg-slate-950 border border-white/10 px-2.5 py-2" />
           </div>
 
           <div className="lg:col-span-2 flex items-end gap-2">
@@ -524,6 +555,26 @@ export default function SoftwareBuyerDiscoveryPage() {
               {runningSteps ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
               Start Search
             </button>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-slate-400">
+          <span>
+            <strong className="text-indigo-300">{buyerCategory}:</strong> {BUYER_CATEGORY_DESCRIPTIONS[buyerCategory] || "Searches public buyer websites matching this acquisition profile."}
+          </span>
+          <div className="flex items-center gap-2 shrink-0">
+            <label className="flex items-center gap-1.5 cursor-pointer text-slate-300">
+              <input type="checkbox" checked={isRecurring} onChange={(e) => setIsRecurring(e.target.checked)} />
+              Repeatable Search Schedule
+            </label>
+            {isRecurring && (
+              <select value={scheduleIntervalHours} onChange={(e) => setScheduleIntervalHours(Number(e.target.value))} className="rounded-lg bg-slate-950 border border-white/10 px-2 py-1 text-[11px] text-slate-200">
+                <option value={12}>Every 12 hours</option>
+                <option value={24}>Daily (24h)</option>
+                <option value={72}>Every 3 days</option>
+                <option value={168}>Weekly (7d)</option>
+              </select>
+            )}
           </div>
         </div>
 
@@ -546,6 +597,13 @@ export default function SoftwareBuyerDiscoveryPage() {
                 </span>
               </div>
               <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleJobControl("toggle_schedule", activeJob.id, { is_recurring: !activeJob.is_recurring, schedule_interval_hours: activeJob.schedule_interval_hours || 24 })}
+                  className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold ${activeJob.is_recurring ? "bg-indigo-500/20 border-indigo-400/40 text-indigo-200" : "bg-slate-900 border-white/10 text-slate-300"}`}
+                >
+                  {activeJob.is_recurring ? `Scheduled (${activeJob.schedule_interval_hours || 24}h)` : "Make Repeatable"}
+                </button>
                 {runningSteps || activeJob.status === "RUNNING" ? (
                   <button type="button" onClick={() => void handleJobControl("pause", activeJob.id)} className="px-3 py-1 rounded-lg bg-amber-600 text-white font-bold flex items-center gap-1">
                     <Pause className="h-3 w-3" /> Pause
@@ -677,7 +735,7 @@ export default function SoftwareBuyerDiscoveryPage() {
                           {p.normalized_phone || p.primary_phone}
                           {p.is_pakistan_phone && <span className="text-[9px] px-1 rounded bg-emerald-500/20 border border-emerald-500/30">+92</span>}
                         </div>
-                      ) : <span className="text-slate-500">No public phone</span>}
+                      ) : <span className="text-slate-500">No verified public phone found</span>}
                       {p.primary_email ? (
                         <div className="text-amber-200 truncate max-w-[200px]">{p.primary_email}</div>
                       ) : <div className="text-slate-500">No public email</div>}
@@ -750,6 +808,7 @@ export default function SoftwareBuyerDiscoveryPage() {
             <div className="flex gap-2">
               <button type="button" onClick={() => setExportFormat("xlsx")} className={`flex-1 py-2 rounded-xl border font-bold ${exportFormat === "xlsx" ? "bg-blue-600/25 border-blue-400 text-blue-200" : "bg-slate-950 border-white/10"}`}>Excel (.XLSX)</button>
               <button type="button" onClick={() => setExportFormat("csv")} className={`flex-1 py-2 rounded-xl border font-bold ${exportFormat === "csv" ? "bg-blue-600/25 border-blue-400 text-blue-200" : "bg-slate-950 border-white/10"}`}>CSV (.CSV)</button>
+              <button type="button" onClick={() => setExportFormat("pdf")} className={`flex-1 py-2 rounded-xl border font-bold ${exportFormat === "pdf" ? "bg-blue-600/25 border-blue-400 text-blue-200" : "bg-slate-950 border-white/10"}`}>PDF (.PDF)</button>
             </div>
             <button type="button" onClick={() => void handleExport()} disabled={exporting} className="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 font-bold text-white">
               {exporting ? "Exporting..." : `Download ${exportFormat.toUpperCase()}`}

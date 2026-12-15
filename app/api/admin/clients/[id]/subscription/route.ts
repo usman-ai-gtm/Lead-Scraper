@@ -118,10 +118,10 @@ export async function POST(req: Request, { params }: RouteParams) {
         }
         const v3Key = v3KeyRaw as "STARTER" | "PROFESSIONAL" | "BUSINESS" | "AGENCY";
         const billingInterval = String(body.billing_interval || "monthly").toLowerCase() === "yearly" ? "yearly" : "monthly";
-        const billingCurrency = billingInterval === "yearly" ? "USD" : (String(body.billing_currency || "USD").toUpperCase() === "PKR" ? "PKR" : "USD");
+        const billingCurrency = String(body.billing_currency || "USD").toUpperCase() === "PKR" ? "PKR" : "USD";
         const officialAmount =
           billingInterval === "yearly"
-            ? OFFICIAL_YEARLY_PRICES[v3Key].amount
+            ? OFFICIAL_YEARLY_PRICES[v3Key][billingCurrency].amount
             : OFFICIAL_PLAN_PRICES[v3Key][billingCurrency].amount;
         const finalAmount =
           body.custom_amount !== undefined && body.custom_amount !== null && !Number.isNaN(Number(body.custom_amount))
@@ -131,7 +131,7 @@ export async function POST(req: Request, { params }: RouteParams) {
         const customExpiryIso = body.expires_at ? new Date(String(body.expires_at)).toISOString() : null;
         const displayPrice =
           billingInterval === "yearly"
-            ? OFFICIAL_YEARLY_PRICES[v3Key].display
+            ? OFFICIAL_YEARLY_PRICES[v3Key][billingCurrency].display
             : OFFICIAL_PLAN_PRICES[v3Key][billingCurrency].display;
         const planLabel = `${v3Key.charAt(0) + v3Key.slice(1).toLowerCase()} (${displayPrice}/${billingInterval === "yearly" ? "yr" : "mo"})`;
         const defaults = OFFICIAL_DEFAULT_QUOTAS[v3Key];
@@ -197,7 +197,11 @@ export async function POST(req: Request, { params }: RouteParams) {
             v3Key,
             planLabel,
             durationDays,
-            billingCurrency === "USD" ? finalAmount : OFFICIAL_PLAN_PRICES[v3Key].USD.amount,
+            billingCurrency === "USD"
+              ? finalAmount
+              : billingInterval === "yearly"
+              ? OFFICIAL_YEARLY_PRICES[v3Key].USD.amount
+              : OFFICIAL_PLAN_PRICES[v3Key].USD.amount,
             defaults.monthly_leads,
             defaults.daily_emails,
             featStr,

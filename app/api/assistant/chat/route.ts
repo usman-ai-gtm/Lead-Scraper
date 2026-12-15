@@ -8,6 +8,7 @@ import {
 } from "@/lib/neon-db";
 import { getCurrentUserFromRequest, verifyClientActiveSubscription } from "@/lib/serverless-auth";
 import { resolveProviderKey } from "@/lib/provider-credentials";
+import { callUnifiedAiRouter } from "@/lib/ai-router";
 
 export const dynamic = "force-dynamic";
 
@@ -193,80 +194,93 @@ export async function POST(req: Request) {
     ];
 
     const apiKey = await resolveProviderKey("gemini", "GEMINI_API_KEY");
-    if (!apiKey || apiKey.length < 10) {
-      const fallbackReply = `**Workspace Summary (${wsCtx.plan_label}):**\n• Saved Leads: **${wsCtx.total_leads}** total (**${wsCtx.today_leads}** added today)\n• Connected Gmail Accounts: **${wsCtx.connected_gmails}**\n• Business Profile: ${wsCtx.profile?.business_name ? `Configured (${wsCtx.profile.business_name})` : "Not set yet — describe your business under Business Profile!"}\n\nTo generate custom strategies, personalized emails, or translations, ask any specific question or click a recommended action below.`;
-      await addNeonChatMessage(conversationId, workspaceId, "assistant", fallbackReply, dynamicActions).catch(() => {});
-      return NextResponse.json({
-        conversation_id: conversationId,
-        reply: fallbackReply,
-        language: detected.label,
-        suggested_actions: dynamicActions,
-      });
-    }
-
     const contextBlock = buildContextSummaryPrompt(wsCtx);
     const recentTurns = history.slice(-8);
-    const contents: Array<{ role: "user" | "model"; parts: any[] }> = [];
 
-    if (recentTurns.length > 1) {
-      for (let i = 0; i < recentTurns.length - 1; i++) {
-        const item = recentTurns[i];
-        contents.push({
-          role: item.role === "assistant" ? "model" : "user",
-          parts: [{ text: i === 0 ? `${SYSTEM_PROMPT}\n${contextBlock}\n\n${item.content}` : item.content }],
+    if (apiKey && apiKey.length >= 10) {
+      const contents: Array<{ role: "user" | "model"; parts: any[] }> = [];
+
+      if (recentTurns.length > 1) {
+        for (let i = 0; i < recentTurns.length - 1; i++) {
+          const item = recentTurns[i];
+          contents.push({
+            role: item.role === "assistant" ? "model" : "user",
+            parts: [{ text: i === 0 ? `${SYSTEM_PROMPT}\n${contextBlock}\n\n${item.content}` : item.content }],
+          });
+        }
+      }
+
+      const lastUserParts: any[] = [
+        {
+          text:
+            recentTurns.length <= 1
+              ? `${SYSTEM_PROMPT}\n${contextBlock}\n\nUser message (${detected.label}):\n${rawMessage || "Please listen to my attached voice question/instruction and reply helpfully in the same language."}`
+              : rawMessage || "Please respond to the attached voice recording.",
+        },
+      ];
+      if (audioBase64 && audioBase64.length > 100) {
+        lastUserParts.push({
+          inline_data: {
+            mime_type: audioMime || "audio/webm",
+            data: audioBase64,
+          },
         });
       }
-    }
+      contents.push({ role: "user", parts: lastUserParts });
 
-    const lastUserParts: any[] = [
-      {
-        text:
-          recentTurns.length <= 1
-            ? `${SYSTEM_PROMPT}\n${contextBlock}\n\nUser message (${detected.label}):\n${rawMessage || "Please listen to my attached voice question/instruction and reply helpfully in the same language."}`
-            : rawMessage || "Please respond to the attached voice recording.",
-      },
-    ];
-    if (audioBase64 && audioBase64.length > 100) {
-      lastUserParts.push({
-        inline_data: {
-          mime_type: audioMime || "audio/webm",
-          data: audioBase64,
-        },
-      });
-    }
-    contents.push({ role: "user", parts: lastUserParts });
-
-    const res = await fetch(
-      "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent",
-      {
-        method: "POST",
-        headers: {
-          "x-goog-api-key": apiKey,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          contents,
-          generationConfig: {
-            temperature: 0.55,
-            maxOutputTokens: 1000,
+      const res = await fetch(
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent",
+        {
+          method: "POST",
+          headers: {
+            "x-goog-api-key": apiKey,
+            "Content-Type": "application/json",
           },
-        }),
-      }
-    );
+          body: JSON.stringify({
+            contents,
+            generationConfig: {
+              temperature: 0.55,
+              maxOutputTokens: 1000,
+            },
+          }),
+        }
+      );
 
-    if (res.ok) {
-      const data = await res.json();
-      const replyText = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-      if (replyText) {
-        await addNeonChatMessage(conversationId, workspaceId, "assistant", replyText, dynamicActions).catch(() => {});
+      if (res.ok) {
+        const data = await res.json();
+        const replyText = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+        if (replyText) {
+          await addNeonChatMessage(conversationId, workspaceId, "assistant", replyText, dynamicActions).catch(() => {});
+          return NextResponse.json({
+            conversation_id: conversationId,
+            reply: replyText,
+            language: detected.label,
+            suggested_actions: dynamicActions,
+          });
+        }
+      }
+    }
+
+    // Unified Multi-AI Router fallback (never hard-fails if primary model is throttled/unconfigured)
+    try {
+      const histText = recentTurns
+        .slice(0, -1)
+        .map((h: any) => `${h.role === "assistant" ? "Assistant" : "User"}: ${h.content}`)
+        .join("\n");
+      const routerRes = await callUnifiedAiRouter(
+        `${SYSTEM_PROMPT}\n${contextBlock}\n\n${histText ? `Recent History:\n${histText}\n\n` : ""}User (${detected.label}): ${rawMessage || "Summarize my workspace status."}`
+      );
+      if (routerRes?.text && routerRes.text.trim()) {
+        const cleaned = routerRes.text.trim();
+        await addNeonChatMessage(conversationId, workspaceId, "assistant", cleaned, dynamicActions).catch(() => {});
         return NextResponse.json({
           conversation_id: conversationId,
-          reply: replyText,
+          reply: cleaned,
           language: detected.label,
           suggested_actions: dynamicActions,
         });
       }
-    }
+    } catch {}
 
     const honestFallback = `**Workspace Status (${wsCtx.plan_label}):** You currently have **${wsCtx.total_leads} saved leads** (${wsCtx.today_leads} saved today) and **${wsCtx.connected_gmails} connected Gmail account(s)**. The conversational engine was temporarily busy — please retry in a few seconds.`;
     await addNeonChatMessage(conversationId, workspaceId, "assistant", honestFallback, dynamicActions).catch(() => {});

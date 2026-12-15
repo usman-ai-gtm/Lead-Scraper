@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
-import { proxyToBackend } from "@/lib/backend-proxy";
+import { getNeonLeadsForDate, isNeonConfigured } from "@/lib/neon-db";
 import { getCurrentUserFromRequest, verifyClientActiveSubscription, getServerlessLeadsForDate } from "@/lib/serverless-auth";
+
+export const dynamic = "force-dynamic";
 
 export async function GET(req: Request, { params }: { params: { date: string } }) {
   const currentUser = getCurrentUserFromRequest(req);
@@ -11,19 +13,18 @@ export async function GET(req: Request, { params }: { params: { date: string } }
   if (!subCheck.allowed) {
     return NextResponse.json({ detail: subCheck.message }, { status: subCheck.statusCode || 403 });
   }
-  const workspaceId = Number(subCheck.userRecord?.workspace_id || currentUser.workspace_id) || 1;
+  const workspaceId = Number(subCheck.userRecord?.workspace_id || currentUser.workspace_id || 0);
   const dateStr = decodeURIComponent(params.date);
 
-  const fallbackHandler = () => {
-    const leads = getServerlessLeadsForDate(workspaceId, dateStr);
-    return {
-      status: "success",
-      workspace_id: workspaceId,
-      date: dateStr,
-      count: leads.length,
-      leads,
-    };
-  };
+  const leads = isNeonConfigured()
+    ? await getNeonLeadsForDate(workspaceId, dateStr).catch(() => getServerlessLeadsForDate(workspaceId, dateStr))
+    : getServerlessLeadsForDate(workspaceId, dateStr);
 
-  return proxyToBackend(`/api/searches/date/${encodeURIComponent(dateStr)}/leads?workspace_id=${workspaceId}`, req, fallbackHandler);
+  return NextResponse.json({
+    status: "success",
+    workspace_id: workspaceId,
+    date: dateStr,
+    count: leads.length,
+    leads,
+  });
 }

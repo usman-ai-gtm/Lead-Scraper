@@ -134,6 +134,16 @@ export function buildBuyerSearchQueries(params: {
     ],
   };
 
+  if (cat === "All Categories") {
+    const expanded: Array<{ q: string; gl: string; label: string }> = [];
+    for (const [k, tplList] of Object.entries(catTemplates)) {
+      if (tplList[0]) {
+        expanded.push({ q: tplList[0], gl, label: `${k} (All Categories)` });
+      }
+    }
+    return expanded.slice(0, 8);
+  }
+
   const baseQueries = catTemplates[cat] || [
     `"${cat}" software SaaS ${geoTerm}`.trim(),
     `${cat} acquisition contact ${geoTerm}`.trim(),
@@ -278,11 +288,10 @@ export async function upsertDiscoveredBuyerProspect(
   }
 ): Promise<{ prospectId: number; mergedDuplicate: boolean }> {
   const sortedPhones = [...params.phones].sort((a, b) => {
-    if (params.geographyScope === "PAKISTAN") {
-      if (a.isPk && !b.isPk) return -1;
-      if (!a.isPk && b.isPk) return 1;
-    }
-    return 0;
+    const aPk = a.isPk || String(a.e164 || a.raw || "").startsWith("+92") ? 1 : 0;
+    const bPk = b.isPk || String(b.e164 || b.raw || "").startsWith("+92") ? 1 : 0;
+    if (aPk !== bPk) return bPk - aPk;
+    return (b.e164 ? 1 : 0) - (a.e164 ? 1 : 0);
   });
 
   const primaryPhoneObj = sortedPhones[0] || null;
@@ -471,7 +480,7 @@ export async function processBuyerDiscoveryJobStep(
 
   const queries: any[] = Array.isArray(job.queries_json) ? [...job.queries_json] : [];
   const candidates: any[] = Array.isArray(job.candidate_urls_json) ? [...job.candidate_urls_json] : [];
-  const targetLimit = Math.max(3, Math.min(40, Number(job.results_limit || 15)));
+  const targetLimit = Math.max(3, Math.min(50, Number(job.results_limit || 15)));
 
   // Step Phase A: Run next pending search query if we haven't finished search queries yet
   const pendingQueryIdx = queries.findIndex((q) => q.status === "PENDING");
@@ -512,7 +521,8 @@ export async function processBuyerDiscoveryJobStep(
       }
     }
 
-    const cappedCandidates = candidates.slice(0, targetLimit);
+    const generousCap = Math.max(targetLimit * 3, 30);
+    const cappedCandidates = candidates.slice(0, generousCap);
     const completedQCount = queries.filter((q) => q.status !== "PENDING").length;
     const anyQSuccess = queries.some((q) => q.status === "COMPLETED");
     const lastErr = qObj.error || job.last_error || null;
@@ -568,7 +578,28 @@ export async function processBuyerDiscoveryJobStep(
     };
   }
 
-  // Step Phase B: Research & qualify up to 2 pending candidate URLs in this step
+  // Step Phase B: Check if target prospect quota already satisfied, else research up to 2 pending candidates
+  const jobTargetLimit = Math.max(3, Math.min(50, Number(job.results_limit || 15)));
+  if (Number(job.prospects_saved || 0) >= jobTargetLimit) {
+    const hasErr = queries.some((q) => q.status === "FAILED");
+    const finalStatus = hasErr ? "COMPLETED_WITH_ERRORS" : "COMPLETED";
+    const upd = await sql.query(
+      `UPDATE owner_buyer_search_jobs
+       SET status = $2,
+           completed_at = NOW(),
+           next_scheduled_run_at = CASE WHEN is_recurring AND COALESCE(schedule_interval_hours, 0) > 0 THEN NOW() + make_interval(hours => schedule_interval_hours) ELSE next_scheduled_run_at END,
+           updated_at = NOW()
+       WHERE id = $1 RETURNING *`,
+      [jobId, finalStatus]
+    );
+    return {
+      job: upd[0],
+      stepAction: "DONE",
+      stepMessage: `Target reached (${upd[0].prospects_saved}/${jobTargetLimit} buyer prospect(s) saved).`,
+      hasMoreSteps: false,
+    };
+  }
+
   const pendingCandIndices: number[] = [];
   for (let i = 0; i < candidates.length && pendingCandIndices.length < 2; i++) {
     if (candidates[i].status === "PENDING") pendingCandIndices.push(i);
@@ -577,16 +608,26 @@ export async function processBuyerDiscoveryJobStep(
   if (pendingCandIndices.length === 0) {
     const hasErr = queries.some((q) => q.status === "FAILED");
     const finalStatus = hasErr ? "COMPLETED_WITH_ERRORS" : "COMPLETED";
+    const totalSaved = Number(job.prospects_saved || 0);
+    const failedCandCount = candidates.filter((c) => c.status === "FAILED").length;
+    const shortfallNote =
+      totalSaved < jobTargetLimit
+        ? `Searched ${candidates.length} candidate domain(s); saved ${totalSaved} of ${jobTargetLimit} requested (${failedCandCount} unreachable or skipped).`
+        : null;
     const upd = await sql.query(
       `UPDATE owner_buyer_search_jobs
-       SET status = $2, completed_at = NOW(), updated_at = NOW()
+       SET status = $2,
+           last_error = COALESCE($3, last_error),
+           completed_at = NOW(),
+           next_scheduled_run_at = CASE WHEN is_recurring AND COALESCE(schedule_interval_hours, 0) > 0 THEN NOW() + make_interval(hours => schedule_interval_hours) ELSE next_scheduled_run_at END,
+           updated_at = NOW()
        WHERE id = $1 RETURNING *`,
-      [jobId, finalStatus]
+      [jobId, finalStatus, shortfallNote]
     );
     return {
       job: upd[0],
       stepAction: "DONE",
-      stepMessage: `Discovery completed (${upd[0].prospects_saved} prospect(s) saved).`,
+      stepMessage: shortfallNote || `Discovery completed (${upd[0].prospects_saved} prospect(s) saved).`,
       hasMoreSteps: false,
     };
   }
@@ -694,11 +735,18 @@ export async function processBuyerDiscoveryJobStep(
   }
 
   const processedTotal = candidates.filter((c) => c.status !== "PENDING").length;
-  const stillPending = candidates.some((c) => c.status === "PENDING");
+  const totalSavedAfterStep = Number(job.prospects_saved || 0) + savedNow;
+  const reachedTarget = totalSavedAfterStep >= jobTargetLimit;
+  const stillPending = !reachedTarget && candidates.some((c) => c.status === "PENDING");
   const curJobStatusRes = await sql.query("SELECT status FROM owner_buyer_search_jobs WHERE id = $1", [jobId]);
   let finalJobStatus = String(curJobStatusRes?.[0]?.status || "RUNNING");
+  let shortfallNote: string | null = null;
   if (finalJobStatus === "RUNNING" && !stillPending) {
     finalJobStatus = queries.some((q) => q.status === "FAILED") ? "COMPLETED_WITH_ERRORS" : "COMPLETED";
+    if (!reachedTarget && totalSavedAfterStep < jobTargetLimit) {
+      const failedCandCount = candidates.filter((c) => c.status === "FAILED").length;
+      shortfallNote = `Searched ${candidates.length} candidate domain(s); saved ${totalSavedAfterStep} of ${jobTargetLimit} requested (${failedCandCount} unreachable or skipped).`;
+    }
   }
 
   const upd = await sql.query(
@@ -708,10 +756,12 @@ export async function processBuyerDiscoveryJobStep(
          prospects_saved = prospects_saved + $4,
          duplicates_merged = duplicates_merged + $5,
          status = $6,
+         last_error = COALESCE($7, last_error),
          completed_at = CASE WHEN $6 IN ('COMPLETED','COMPLETED_WITH_ERRORS') THEN NOW() ELSE NULL END,
+         next_scheduled_run_at = CASE WHEN $6 IN ('COMPLETED','COMPLETED_WITH_ERRORS') AND is_recurring AND COALESCE(schedule_interval_hours, 0) > 0 THEN NOW() + make_interval(hours => schedule_interval_hours) ELSE next_scheduled_run_at END,
          updated_at = NOW()
      WHERE id = $1 RETURNING *`,
-    [jobId, JSON.stringify(candidates), processedTotal, savedNow, dupNow, finalJobStatus]
+    [jobId, JSON.stringify(candidates), processedTotal, savedNow, dupNow, finalJobStatus, shortfallNote]
   );
 
   return {

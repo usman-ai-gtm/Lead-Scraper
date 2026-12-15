@@ -76,7 +76,7 @@ export async function POST(req: Request) {
     business_name: r.title,
     source_url: r.link,
     snippet: r.snippet,
-    source_provider: searchRes.providerUsed,
+    source_provider: "Public Business Index",
     country,
     city,
   }));

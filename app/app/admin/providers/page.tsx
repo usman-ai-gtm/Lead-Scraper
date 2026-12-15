@@ -224,7 +224,7 @@ export default function AdminProvidersPage() {
           </div>
           <h1 className="text-2xl font-extrabold text-white">Search & AI Provider Infrastructure</h1>
           <p className="text-xs text-slate-400">
-            Real-time health monitoring, latency inspection, and key management across all 29 Search and AI engines.
+            Real-time health monitoring, latency inspection, and key management across all {providers.length || 24} registered Search and AI engines.
           </p>
         </div>
 
@@ -496,15 +496,15 @@ export default function AdminProvidersPage() {
         )}
       </div>
 
-      {/* Full 29 Providers Grid */}
+      {/* Registered Providers Grid */}
       <div className="space-y-3">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-base font-bold text-white flex items-center gap-2">
             <Activity className="h-4 w-4 text-blue-400" />
-            <span>All 29 Registered Engine Endpoints</span>
+            <span>All {providers.length || 24} Registered Engine Endpoints</span>
           </h2>
           <span className="text-xs text-slate-400 font-mono">
-            {providers.filter((p) => p.has_key).length} Configured • {providers.length} Total
+            {providers.filter((p) => p.has_key).length} Configured • {providers.length} Total (Bulk Excel Key Import Prep Ready for Future Owner Workflow)
           </span>
         </div>
 

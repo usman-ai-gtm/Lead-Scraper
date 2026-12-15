@@ -43,6 +43,8 @@ export type AutomationPipelineStage =
   | "REVIEW_INTELLIGENCE"
   | "AI_PERSONALIZATION"
   | "CRM"
+  | "CRM_SYNC"
+  | "KEYWORD_DISCOVERY"
   | "CAMPAIGN_QUEUE";
 
 export type AutomationJobStatus =
@@ -268,7 +270,7 @@ export async function recomputeAutomationRunCounters(sql: any, runId: string) {
      hb AS (
        SELECT EXISTS (
          SELECT 1 FROM automation_worker_heartbeats
-         WHERE worker_kind = 'CLOUD_WORKER'
+         WHERE worker_kind IN ('CLOUD_WORKER', 'SERVERLESS_TICK')
            AND status IN ('ONLINE', 'PROCESSING', 'IDLE')
            AND last_heartbeat_at >= NOW() - INTERVAL '90 seconds'
        ) AS has_cloud_worker,
@@ -289,8 +291,8 @@ export async function recomputeAutomationRunCounters(sql: any, runId: string) {
          waiting_reason = CASE
            WHEN r.status IN ('CANCELLED', 'PAUSED') THEN NULL
            WHEN agg.processing_jobs > 0 THEN NULL
-           WHEN agg.local_pending_jobs > 0 AND NOT hb.has_local_worker THEN 'Waiting for Local Chrome Agent on owner PC (MAPS_LOCAL_CAPTURE queued).'
-           WHEN (agg.queued_jobs > 0 OR agg.retrying_jobs > 0) AND NOT hb.has_cloud_worker THEN 'Waiting for Cloud Worker or manual "Process Next Cloud Batch" step.'
+           WHEN agg.local_pending_jobs > 0 AND NOT hb.has_local_worker THEN 'Waiting for Local Chrome Agent on owner PC (local Maps tasks queued).'
+           WHEN (agg.queued_jobs > 0 OR agg.retrying_jobs > 0) AND NOT hb.has_cloud_worker THEN 'Queued for background batch execution — click Process Next Batch or wait for worker.'
            ELSE NULL
          END,
          status = CASE
@@ -703,16 +705,25 @@ export async function executeAutomationJob(
       let providerUsed = candidates.length > 0 ? "SeedPayload" : "Fallback";
       let searchError = "";
 
+      const runSettings = typeof run?.settings_json === "object" && run.settings_json ? run.settings_json : {};
+      const exclusions = String(runSettings.exclusions || "")
+        .split(/[\n,]/)
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean);
+      const effectiveCountryCode = String(payload.countryCode || runSettings.countryCode || "us").toLowerCase();
+
       if (candidates.length === 0) {
         const searchRes = await executeMultiProviderSearch(kw, {
           numResults: Math.min(20, targetCount),
-          countryCode: String(payload.countryCode || "us").toLowerCase(),
+          countryCode: effectiveCountryCode,
         });
         providerUsed = searchRes.providerUsed;
         searchError = String(searchRes.error || "");
         for (const r of searchRes.results || []) {
           const dom = cleanDomain(r.link);
           if (!dom || isSocialOrDirectoryHost(dom)) continue;
+          const hay = `${dom} ${r.title || ""} ${r.snippet || ""}`.toLowerCase();
+          if (exclusions.some((ex) => ex && hay.includes(ex))) continue;
           candidates.push({
             business_name: sanitizeSnippet(r.title).split(/[-|]/)[0].trim() || dom,
             website: `https://${dom}`,
@@ -725,8 +736,8 @@ export async function executeAutomationJob(
       if (candidates.length === 0) {
         throw new Error(
           searchError
-            ? `LEAD_DISCOVERY_FAILED: No usable domains for "${kw}" (${searchError})`
-            : `LEAD_DISCOVERY_EMPTY: Search provider (${providerUsed}) returned 0 valid business domains for "${kw}".`
+            ? `No usable business websites discovered for "${kw}". Search service is currently unavailable or exhausted.`
+            : `No valid business websites returned for "${kw}". Try broadening keywords or location.`
         );
       }
 
@@ -914,7 +925,7 @@ export async function executeAutomationJob(
         `UPDATE leads
          SET enrichment_data = $1::jsonb,
              snippet = COALESCE(NULLIF($2, ''), snippet),
-             email = $3,
+             email = COALESCE(NULLIF($3, ''), email),
              source_url = COALESCE($4, source_url),
              email_status = $5,
              email_status_v2 = $5,
@@ -958,7 +969,7 @@ export async function executeAutomationJob(
           priority: 300,
           payload: { leadId },
         });
-      } else if (stages.includes("CRM")) {
+      } else if (stages.includes("CRM") || stages.includes("CRM_SYNC")) {
         await enqueueStageJobIdempotent(sql, {
           runId: job.run_id,
           workspaceId: wsId,
@@ -1020,7 +1031,7 @@ export async function executeAutomationJob(
           priority: 300,
           payload: { leadId },
         });
-      } else if (stages.includes("CRM")) {
+      } else if (stages.includes("CRM") || stages.includes("CRM_SYNC")) {
         await enqueueStageJobIdempotent(sql, {
           runId: job.run_id,
           workspaceId: wsId,
@@ -1094,7 +1105,7 @@ export async function executeAutomationJob(
           ]
         );
         await sql.query(
-          "UPDATE leads SET personalization_status_v2 = 'GENERATION_NEEDS_EVIDENCE', updated_at = NOW() WHERE id = $1",
+          "UPDATE leads SET personalization_status_v2 = 'GENERATION_NEEDS_EVIDENCE', updated_at = NOW()::text WHERE id = $1",
           [leadId]
         );
       } else {
@@ -1173,7 +1184,7 @@ export async function executeAutomationJob(
         }
       }
 
-      if (stages.includes("CRM")) {
+      if (stages.includes("CRM") || stages.includes("CRM_SYNC")) {
         await enqueueStageJobIdempotent(sql, {
           runId: job.run_id,
           workspaceId: wsId,

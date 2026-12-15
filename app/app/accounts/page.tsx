@@ -362,7 +362,10 @@ function EmailAccountsContent() {
     setDnsResults(null);
     try {
       const clean = checkDomain.replace(/^https?:\/\//, "").replace(/\/.*$/, "").trim();
-      const res = await fetch(`/api/integrations/dns-check?domain=${encodeURIComponent(clean)}`);
+      const token = typeof window !== "undefined" ? localStorage.getItem("usman_gtm_token") : "";
+      const res = await fetch(`/api/integrations/dns-check?domain=${encodeURIComponent(clean)}`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
       const data = await res.json();
       setDnsResults(data);
     } catch (err: any) {
@@ -502,33 +505,22 @@ function EmailAccountsContent() {
                   <Send className="h-3.5 w-3.5" />
                   <span>Send Test Email</span>
                 </button>
-                {(user?.role === "SUPER_ADMIN" || (user as any)?.account_type === "MASTER_OWNER") ? (
-                  <button
-                    onClick={() => handleConnectGmail()}
-                    disabled={connecting}
-                    className="px-3 py-2 text-xs font-semibold text-slate-200 bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 rounded-xl transition-all flex items-center gap-1.5"
-                  >
-                    <Mail className="h-3.5 w-3.5 text-blue-400" />
-                    <span>+ Connect Another Gmail</span>
-                  </button>
-                ) : (
-                  <button
-                    onClick={() => handleConnectGmail(undefined, true)}
-                    disabled={connecting}
-                    className="px-3 py-2 text-xs font-semibold text-slate-200 bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 rounded-xl transition-all flex items-center gap-1.5"
-                    title="Client workspaces support 1 active Gmail account at a time"
-                  >
-                    <Mail className="h-3.5 w-3.5 text-blue-400" />
-                    <span>Switch / Replace Gmail (1 Max)</span>
-                  </button>
-                )}
+                <button
+                  onClick={() => handleConnectGmail(undefined, true)}
+                  disabled={connecting}
+                  className="px-3 py-2 text-xs font-semibold text-slate-200 bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 rounded-xl transition-all flex items-center gap-1.5"
+                  title="Reconnect or replace your active workspace email connection"
+                >
+                  <Mail className="h-3.5 w-3.5 text-blue-400" />
+                  <span>Reconnect / Switch Email</span>
+                </button>
                 <button
                   onClick={() => handleDisconnect()}
                   disabled={disconnecting}
                   className="px-3 py-2 text-xs font-semibold text-rose-400 hover:text-white bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/20 rounded-xl transition-all flex items-center gap-1.5 disabled:opacity-50"
                 >
                   <Power className="h-3.5 w-3.5" />
-                  <span>{disconnecting ? "..." : "Disconnect All"}</span>
+                  <span>{disconnecting ? "..." : "Disconnect"}</span>
                 </button>
               </>
             ) : (
@@ -643,10 +635,10 @@ function EmailAccountsContent() {
                 Daily Sending Quota
               </div>
               <div className="text-sm font-bold text-white font-mono">
-                {statusData.account.sent_today || 0} / {statusData.account.daily_limit || 500} sent today
+                {statusData.account.sent_today || 0} / {statusData.daily_quota ?? statusData.account.daily_limit ?? 0} sent today
               </div>
               <div className="text-[10px] text-slate-400 mt-1">
-                {Math.max(0, (statusData.account.daily_limit || 500) - (statusData.account.sent_today || 0))} emails remaining today
+                {Math.max(0, (statusData.daily_quota ?? statusData.account.daily_limit ?? 0) - (statusData.account.sent_today || 0))} emails remaining today
               </div>
             </div>
 
@@ -678,9 +670,9 @@ function EmailAccountsContent() {
           <div className="p-4 rounded-xl bg-blue-500/5 border border-blue-500/15 flex items-start gap-3 text-xs text-slate-300">
             <Shield className="h-5 w-5 text-blue-400 shrink-0 mt-0.5" />
             <div className="space-y-1">
-              <div className="font-semibold text-blue-300">Multi-Account Isolation &amp; Encryption</div>
+              <div className="font-semibold text-blue-300">Single-Mailbox Workspace Isolation &amp; Encryption</div>
               <p className="text-slate-400 text-[11px] leading-relaxed">
-                Multiple Gmail mailboxes can be connected per workspace for sending selection and rotation. All OAuth refresh tokens are encrypted with AES-256-GCM at rest and strictly isolated to your workspace.
+                Each workspace connects one verified Gmail OAuth mailbox at a time to ensure reliable token lifecycle and daily pacing. All OAuth refresh tokens are encrypted with AES-256-GCM at rest.
               </p>
             </div>
           </div>
@@ -897,7 +889,7 @@ function EmailAccountsContent() {
                 {dnsResults.mx?.status || "UNKNOWN"}
               </div>
               <div className="text-[10px] text-slate-500 mt-1 truncate">
-                {dnsResults.mx?.records?.[0]?.exchange || "No MX record"}
+                {dnsResults.mx?.records?.[0] || "No MX record"}
               </div>
             </div>
 
@@ -936,13 +928,13 @@ function EmailAccountsContent() {
                 DKIM (Signature)
               </div>
               <div
-                className={`text-xs font-bold ${dnsResults.dkim?.status === "PASS" ? "text-emerald-400" : "text-slate-400"
+                className={`text-xs font-bold ${dnsResults.dkim?.status === "PASS" ? "text-emerald-400" : dnsResults.dkim?.status === "FAILED" ? "text-rose-400" : "text-amber-300"
                   }`}
               >
-                {dnsResults.dkim?.status || "PASS (Default)"}
+                {dnsResults.dkim?.status || "UNABLE TO VERIFY"}
               </div>
               <div className="text-[10px] text-slate-500 mt-1 truncate">
-                Google auto-signs
+                {dnsResults.dkim?.summary || "Specify DKIM selector in Gmail Health to verify"}
               </div>
             </div>
           </div>

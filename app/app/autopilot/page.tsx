@@ -11,13 +11,23 @@ import {
 type AutopilotTab = "planner" | "audits" | "replies" | "reports";
 
 const ALL_STAGES = [
-  { id: "KEYWORD_DISCOVERY", label: "Lead Discovery" },
+  { id: "LEAD_DISCOVERY", label: "Lead Discovery" },
   { id: "CONTACT_ENRICHMENT", label: "Contact Enrichment" },
   { id: "WEBSITE_ANALYSIS", label: "Website Audit & Scoring" },
   { id: "REVIEW_INTELLIGENCE", label: "Negative Review Intel" },
   { id: "AI_PERSONALIZATION", label: "AI Email Drafts" },
-  { id: "CRM_SYNC", label: "CRM Sync" },
+  { id: "CRM", label: "CRM Sync" },
 ];
+
+function autopilotStatusBadge(status: string) {
+  const s = String(status || "QUEUED").toUpperCase();
+  if (s === "COMPLETED") return "bg-emerald-500/20 text-emerald-300 border-emerald-500/30";
+  if (s === "PARTIALLY_COMPLETED" || s === "WAITING_FOR_WORKER" || s === "PAUSED") {
+    return "bg-amber-500/20 text-amber-300 border-amber-500/30";
+  }
+  if (s === "FAILED" || s === "CANCELLED") return "bg-rose-500/20 text-rose-300 border-rose-500/30";
+  return "bg-blue-500/20 text-blue-300 border-blue-500/30";
+}
 
 export default function AiGtmAutopilotPage() {
   const [activeTab, setActiveTab] = useState<AutopilotTab>("planner");
@@ -30,6 +40,9 @@ export default function AiGtmAutopilotPage() {
   const [campaigns, setCampaigns] = useState<any[]>([]);
   const [leads, setLeads] = useState<any[]>([]);
   const [audits, setAudits] = useState<any[]>([]);
+  const [drafts, setDrafts] = useState<any[]>([]);
+  const [selectedCampaignId, setSelectedCampaignId] = useState<string | null>(null);
+  const [cloudLoopBusyId, setCloudLoopBusyId] = useState<string | null>(null);
   const [replies, setReplies] = useState<any[]>([]);
   const [proposals, setProposals] = useState<any[]>([]);
   const [gmailAccounts, setGmailAccounts] = useState<any[]>([]);
@@ -105,6 +118,7 @@ export default function AiGtmAutopilotPage() {
       setCampaigns(Array.isArray(data.campaigns) ? data.campaigns : []);
       setLeads(Array.isArray(data.leads) ? data.leads : []);
       setAudits(Array.isArray(data.audits) ? data.audits : []);
+      setDrafts(Array.isArray(data.drafts) ? data.drafts : []);
       setReplies(Array.isArray(data.replies) ? data.replies : []);
       setProposals(Array.isArray(data.proposals) ? data.proposals : []);
       setGmailAccounts(Array.isArray(data.gmailAccounts) ? data.gmailAccounts : []);
@@ -126,6 +140,64 @@ export default function AiGtmAutopilotPage() {
   useEffect(() => {
     void loadAll();
   }, []);
+
+  useEffect(() => {
+    const hasInFlight = campaigns.some((c) =>
+      ["QUEUED", "PROCESSING", "RETRYING"].includes(String(c.status || "").toUpperCase())
+    );
+    if (!hasInFlight || cloudLoopBusyId) return;
+    const t = setInterval(() => {
+      if (typeof document !== "undefined" && !document.hidden) {
+        void loadAll();
+      }
+    }, 3500);
+    return () => clearInterval(t);
+  }, [campaigns, cloudLoopBusyId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const runAutopilotCloudLoop = async (autopilotId: string) => {
+    setCloudLoopBusyId(autopilotId);
+    try {
+      let rounds = 0;
+      while (rounds < 25) {
+        rounds++;
+        const res = await fetch("/api/autopilot", {
+          method: "POST",
+          headers: authHeaders(),
+          body: JSON.stringify({ action: "tick", autopilot_id: autopilotId, max_jobs: 3 }),
+        });
+        const data = await res.json().catch(() => ({}));
+        await loadAll();
+        const st = String(data?.campaign?.status || "").toUpperCase();
+        if (!res.ok || Number(data?.claimed_count || 0) === 0 || ["COMPLETED", "PARTIALLY_COMPLETED", "FAILED", "CANCELLED", "PAUSED"].includes(st)) {
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 450));
+      }
+    } finally {
+      setCloudLoopBusyId(null);
+    }
+  };
+
+  const handleCampaignControl = async (autopilotId: string, controlAction: "pause" | "resume" | "cancel") => {
+    setBusy(`ctrl_${autopilotId}`);
+    try {
+      const res = await fetch("/api/autopilot", {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({ action: "control", autopilot_id: autopilotId, control_action: controlAction }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.detail || "Control failed");
+      await loadAll();
+      if (controlAction === "resume" && data?.campaign?.execution_mode !== "LOCAL_CHROME") {
+        void runAutopilotCloudLoop(autopilotId);
+      }
+    } catch (e: any) {
+      setNotice({ type: "err", text: e?.message || "Campaign control failed" });
+    } finally {
+      setBusy(null);
+    }
+  };
 
   const handleGeneratePlan = async () => {
     setBusy("plan");
@@ -201,11 +273,15 @@ export default function AiGtmAutopilotPage() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "Launch failed");
+      setSelectedCampaignId(data.autopilot_id || null);
       setNotice({
         type: "ok",
-        text: `Autopilot launched (${data.autopilot_id}). Automation run ${data.automation_run_id} created and initial cloud step processed (${data.immediate_results?.length || 0} jobs executed immediately).`,
+        text: `Autopilot pipeline created (${data.status}). Processing queue and saving discovered businesses...`,
       });
       await loadAll();
+      if (executionMode === "CLOUD" && data.autopilot_id && !["COMPLETED", "FAILED", "CANCELLED"].includes(String(data.status || "").toUpperCase())) {
+        void runAutopilotCloudLoop(data.autopilot_id);
+      }
     } catch (e: any) {
       setNotice({ type: "err", text: e?.message || "Autopilot launch failed" });
     } finally {
@@ -475,10 +551,10 @@ export default function AiGtmAutopilotPage() {
             Automation Center
           </Link>
           <Link
-            href="/app/cold-campaigns"
+            href="/app/outreach"
             className="px-3 py-2 rounded-xl border border-white/10 bg-white/[0.03] hover:bg-white/[0.08] text-xs text-slate-200 font-semibold"
           >
-            Email Campaigns & Approvals
+            Cold Email Workspace
           </Link>
           <button
             type="button"
@@ -767,31 +843,134 @@ export default function AiGtmAutopilotPage() {
 
             <div className="rounded-2xl border border-white/10 bg-[#0d121f] p-5 space-y-3">
               <div className="flex items-center justify-between">
-                <h3 className="text-xs font-bold text-white uppercase tracking-wider">Launched Autopilot Campaigns ({campaigns.length})</h3>
+                <h3 className="text-xs font-bold text-white uppercase tracking-wider">Autopilot Campaigns ({campaigns.length})</h3>
                 <Link href="/app/automation" className="text-[11px] text-blue-400 hover:underline">
                   View Queue Runs →
                 </Link>
               </div>
-              <div className="space-y-2 max-h-72 overflow-y-auto">
-                {campaigns.map((c) => (
-                  <div key={c.id} className="rounded-xl bg-[#070b14] border border-white/10 p-3 text-xs space-y-1">
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold text-white">{c.name}</span>
-                      <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-300">
-                        {c.status}
-                      </span>
-                    </div>
-                    <div className="text-[11px] text-slate-400">
-                      {c.industry} • {c.target_city ? `${c.target_city}, ` : ""}{c.target_country}
-                    </div>
-                    <div className="flex items-center justify-between text-[10px] text-slate-500 pt-1">
-                      <span>Approval Required: {c.approval_mode ? "Yes" : "Auto-Draft"}</span>
-                      {c.automation_run_id && (
-                        <span className="font-mono text-blue-300">{c.automation_run_id}</span>
+              <div className="space-y-2.5 max-h-[380px] overflow-y-auto">
+                {campaigns.map((c) => {
+                  const m = c.metrics_json || {};
+                  const st = String(c.status || "QUEUED").toUpperCase();
+                  const isRunning = cloudLoopBusyId === c.id;
+                  const campLeads = leads.filter((l) => c.automation_run_id && l.automation_run_id === c.automation_run_id);
+                  const campDrafts = drafts.filter((d) => c.automation_run_id && d.run_id === c.automation_run_id);
+                  const isExpanded = selectedCampaignId === c.id;
+
+                  return (
+                    <div key={c.id} className="rounded-xl bg-[#070b14] border border-white/10 p-3 text-xs space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-white truncate">{c.name}</span>
+                        <span className={`px-2 py-0.5 rounded border text-[10px] font-bold shrink-0 ${autopilotStatusBadge(st)}`}>
+                          {isRunning ? "PROCESSING..." : st}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-400">
+                        {c.industry} • {c.target_city ? `${c.target_city}, ` : ""}{c.target_country}
+                      </div>
+
+                      <div className="grid grid-cols-5 gap-1.5 text-center pt-1">
+                        <div className="rounded bg-white/[0.03] p-1.5">
+                          <div className="text-[10px] text-slate-400">Leads</div>
+                          <div className="font-bold text-white">{m.leads_discovered ?? campLeads.length ?? 0}</div>
+                        </div>
+                        <div className="rounded bg-white/[0.03] p-1.5">
+                          <div className="text-[10px] text-slate-400">Enriched</div>
+                          <div className="font-bold text-emerald-300">{m.enriched_leads ?? 0}</div>
+                        </div>
+                        <div className="rounded bg-white/[0.03] p-1.5">
+                          <div className="text-[10px] text-slate-400">Audits</div>
+                          <div className="font-bold text-blue-300">{m.audits_count ?? 0}</div>
+                        </div>
+                        <div className="rounded bg-white/[0.03] p-1.5">
+                          <div className="text-[10px] text-slate-400">Drafts</div>
+                          <div className="font-bold text-purple-300">{m.drafts_count ?? campDrafts.length ?? 0}</div>
+                        </div>
+                        <div className="rounded bg-white/[0.03] p-1.5">
+                          <div className="text-[10px] text-slate-400">Failed</div>
+                          <div className="font-bold text-rose-300">{m.failed_jobs ?? 0}</div>
+                        </div>
+                      </div>
+
+                      {(c.waiting_reason || c.last_error) && (
+                        <div className="text-[10px] text-amber-300 bg-amber-500/10 border border-amber-500/20 rounded px-2 py-1">
+                          {c.last_error || c.waiting_reason}
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-white/[0.06] text-[10px]">
+                        <div className="flex flex-wrap gap-1.5">
+                          {c.execution_mode !== "LOCAL_CHROME" && ["QUEUED", "PROCESSING", "WAITING_FOR_WORKER", "RETRYING"].includes(st) && (
+                            <button
+                              type="button"
+                              disabled={isRunning}
+                              onClick={() => void runAutopilotCloudLoop(c.id)}
+                              className="px-2 py-1 rounded bg-blue-600/30 hover:bg-blue-600/50 text-blue-200 font-semibold"
+                            >
+                              {isRunning ? "Running..." : "Process Batch"}
+                            </button>
+                          )}
+                          {["QUEUED", "PROCESSING", "WAITING_FOR_WORKER"].includes(st) && (
+                            <button
+                              type="button"
+                              onClick={() => void handleCampaignControl(c.id, "pause")}
+                              className="px-2 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 font-semibold"
+                            >
+                              Pause
+                            </button>
+                          )}
+                          {st === "PAUSED" && (
+                            <button
+                              type="button"
+                              onClick={() => void handleCampaignControl(c.id, "resume")}
+                              className="px-2 py-1 rounded bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 font-semibold"
+                            >
+                              Resume
+                            </button>
+                          )}
+                          {!["COMPLETED", "CANCELLED"].includes(st) && (
+                            <button
+                              type="button"
+                              onClick={() => void handleCampaignControl(c.id, "cancel")}
+                              className="px-2 py-1 rounded bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 font-semibold"
+                            >
+                              Cancel
+                            </button>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedCampaignId(isExpanded ? null : c.id)}
+                          className="text-blue-400 hover:underline font-semibold"
+                        >
+                          {isExpanded ? "Hide Results" : `Inspect (${campLeads.length} leads)`}
+                        </button>
+                      </div>
+
+                      {isExpanded && (
+                        <div className="pt-2 space-y-1.5 border-t border-white/10">
+                          {campLeads.length === 0 ? (
+                            <div className="text-[11px] text-slate-500">No leads saved for this campaign yet.</div>
+                          ) : (
+                            campLeads.slice(0, 8).map((l: any) => (
+                              <div key={l.id} className="rounded bg-white/[0.03] px-2.5 py-1.5 text-[11px] flex items-center justify-between gap-2">
+                                <div className="min-w-0">
+                                  <div className="font-semibold text-white truncate">{l.business_name}</div>
+                                  <div className="text-slate-400 truncate">
+                                    {l.website || "No website"} • {l.email || "No email"} {l.phone ? `• ${l.phone}` : ""}
+                                  </div>
+                                </div>
+                                <span className="text-[10px] text-emerald-300 shrink-0">
+                                  {l.final_lead_score ? `${l.final_lead_score}/100` : l.email_status_v2 || "Saved"}
+                                </span>
+                              </div>
+                            ))
+                          )}
+                        </div>
                       )}
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
                 {campaigns.length === 0 && <p className="text-xs text-slate-500">No Autopilot campaigns launched yet.</p>}
               </div>
             </div>

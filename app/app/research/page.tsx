@@ -140,23 +140,22 @@ function ResearchContent() {
     setTimeout(() => setCopiedWA(false), 2500);
   };
 
-  const handleSaveToCrm = () => {
+  const handleSaveToCrm = async () => {
     if (!result) return;
     try {
-      const currentCrm = JSON.parse(localStorage.getItem("usman_crm_deals") || "[]");
-      currentCrm.push({
-        id: Date.now(),
-        title: `${result.company_name} — High Value Account`,
+      await api.post("/crm/deals", {
+        title: `${result.company_name} — Research Opportunity`,
         company_name: result.company_name,
-        deal_value: 4500,
-        stage: "Prospect Qualified",
-        probability: result.intent_score || 85,
-        created_at: new Date().toISOString()
+        amount: 0,
+        stage: "Qualified",
+        payment_status: "UNPAID",
+        win_probability: result.intent_score || 50,
+        source: "AI Research",
+        notes: (result as any).summary || (result as any).executive_summary || undefined,
       });
-      localStorage.setItem("usman_crm_deals", JSON.stringify(currentCrm));
       setSavedToCrm(true);
     } catch {
-      setSavedToCrm(true);
+      setSavedToCrm(false);
     }
   };
 

@@ -19,7 +19,7 @@ export const fetchCache = "force-no-store";
 
 export async function GET(req: Request) {
   noStore();
-  const gate = await requireV3Feature(req, "workflow_builder", { routePath: "/api/automation/runs" });
+  const gate = await requireV3Feature(req, "automation_center", { routePath: "/api/automation/runs" });
   if (!gate.allowed) {
     return NextResponse.json({ detail: gate.detail, code: "ENTITLEMENT_REQUIRED" }, { status: gate.statusCode });
   }
@@ -84,7 +84,7 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   noStore();
-  const gate = await requireV3Feature(req, "workflow_builder", { routePath: "/api/automation/runs" });
+  const gate = await requireV3Feature(req, "automation_center", { routePath: "/api/automation/runs" });
   if (!gate.allowed) {
     return NextResponse.json({ detail: gate.detail, code: "ENTITLEMENT_REQUIRED" }, { status: gate.statusCode });
   }
@@ -185,10 +185,20 @@ export async function POST(req: Request) {
     batchSize: Math.max(1, Math.min(25, Number(body.batch_size || 10))),
   });
 
-  // Quick Automation Run: immediately execute up to 2 cloud jobs right away so queue transitions genuinely QUEUED -> PROCESSING -> COMPLETED
+  // Immediately run initial cloud jobs safely on launch/quick_run so queue execution begins cleanly on Vercel
   const executedJobs: any[] = [];
-  if (action === "quick_run" && executionMode === "CLOUD") {
-    const workerId = `quick-run-${wsId}`;
+  if ((action === "quick_run" || action === "create_and_start") && executionMode === "CLOUD") {
+    const workerId = `cloud-tick-${wsId}`;
+    await sql
+      .query(
+        `INSERT INTO automation_worker_heartbeats (
+          worker_id, worker_kind, workspace_id, status, concurrency, last_heartbeat_at, updated_at
+        ) VALUES ($1, 'SERVERLESS_TICK', $2, 'PROCESSING', 2, NOW(), NOW())
+        ON CONFLICT (worker_id) DO UPDATE SET status = 'PROCESSING', last_heartbeat_at = NOW(), updated_at = NOW()`,
+        [workerId, wsId]
+      )
+      .catch(() => {});
+
     for (let i = 0; i < 2; i++) {
       const claimed = await claimNextAutomationJob(sql, workerId, {
         workspaceId: wsId,
@@ -199,6 +209,12 @@ export async function POST(req: Request) {
       const out = await executeAutomationJob(sql, claimed);
       executedJobs.push({ job_id: claimed.id, job_type: claimed.job_type, status: out.status, error: out.error || null });
     }
+    await sql
+      .query(
+        `UPDATE automation_worker_heartbeats SET status = 'IDLE', last_heartbeat_at = NOW(), updated_at = NOW() WHERE worker_id = $1`,
+        [workerId]
+      )
+      .catch(() => {});
     run = (await recomputeAutomationRunCounters(sql, run.id)) || run;
   }
 

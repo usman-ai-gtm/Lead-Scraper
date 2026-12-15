@@ -108,10 +108,10 @@ export default function AIAgentsPage() {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-extrabold text-white flex items-center gap-2.5">
-            <Bot className="h-6 w-6 text-purple-400" /> AI Agent Builder & Knowledge Studio
+            <Bot className="h-6 w-6 text-purple-400" /> AI Agent Builder &amp; Playbook Analysts
           </h1>
           <p className="text-xs text-slate-400 mt-1">
-            Build workspace AI Agents backed by real knowledge document chunks, memory, encrypted providers, and human approval gates.
+            Create reusable specialist AI assistants with your own uploaded playbooks, ICP notes, persistent memory, and workspace lead context — separate from multi-step Visual Workflows.
           </p>
         </div>
         <div className="flex flex-wrap gap-3 text-xs">
@@ -138,7 +138,30 @@ export default function AIAgentsPage() {
         {/* Create Agent + List */}
         <div className="lg:col-span-4 space-y-4">
           <div className="rounded-2xl border border-white/10 bg-[#0d121f] p-4 space-y-3">
-            <h2 className="text-sm font-bold text-white flex items-center gap-1.5"><Plus className="h-4 w-4 text-blue-400" /> Create AI Agent</h2>
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-bold text-white flex items-center gap-1.5"><Plus className="h-4 w-4 text-blue-400" /> Create AI Agent</h2>
+              <span className="text-[10px] text-slate-400">Task Presets</span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                { n: "Lead Qualifier", r: "B2B Lead Qualification Analyst", i: "Evaluate saved leads using our ICP document and return qualified priority + missing contact gaps without inventing facts." },
+                { n: "Outreach Drafter", r: "Email Personalization Specialist", i: "Write concise plain-text outreach drafts strictly referencing observed website details and our offer playbook." },
+                { n: "Objection Coach", r: "Sales Reply & Objection Strategist", i: "Analyze prospect replies against our FAQ memory and propose calm, factual response options." },
+              ].map((preset) => (
+                <button
+                  key={preset.n}
+                  type="button"
+                  onClick={() => {
+                    setName(preset.n);
+                    setRoleTitle(preset.r);
+                    setInstructions(preset.i);
+                  }}
+                  className="px-2 py-1 rounded-lg bg-white/[0.04] hover:bg-white/[0.1] border border-white/10 text-[10px] text-slate-300"
+                >
+                  + {preset.n}
+                </button>
+              ))}
+            </div>
             <input
               value={name}
               onChange={(e) => setName(e.target.value)}
@@ -339,8 +362,8 @@ export default function AIAgentsPage() {
               {executions.map((ex) => (
                 <div key={ex.id} className="rounded-xl border border-white/10 bg-black/40 p-3 space-y-2 text-xs">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-bold text-white">{ex.agent_name} — <span className="text-slate-400 font-normal">{ex.provider_used} ({ex.model_used})</span></span>
-                    <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${ex.status === "PENDING_APPROVAL" ? "bg-amber-500/20 text-amber-300" : "bg-emerald-500/20 text-emerald-300"}`}>
+                    <span className="font-bold text-white">{ex.agent_name}</span>
+                    <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${ex.status === "FAILED" ? "bg-rose-500/20 text-rose-300" : ex.status === "PENDING_APPROVAL" ? "bg-amber-500/20 text-amber-300" : "bg-emerald-500/20 text-emerald-300"}`}>
                       {ex.status} • {ex.input_tokens + ex.output_tokens} tok • ${ex.estimated_cost_usd}
                     </span>
                   </div>

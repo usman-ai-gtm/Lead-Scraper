@@ -141,30 +141,33 @@ export async function POST(req: Request) {
     const planKey = requestedPlanRaw as "STARTER" | "PROFESSIONAL" | "BUSINESS" | "AGENCY";
     const billingInterval = String(formData.get("billing_interval") || "monthly").trim().toLowerCase() === "yearly" ? "yearly" : "monthly";
     const requestedCurrencyRaw = String(formData.get("currency") || "USD").trim().toUpperCase();
-    const billingCurrency = billingInterval === "yearly" ? "USD" : (requestedCurrencyRaw === "PKR" ? "PKR" : "USD");
+    const billingCurrency = requestedCurrencyRaw === "PKR" ? "PKR" : "USD";
 
     // Look up authoritative PKR / USD Monthly or Yearly plan price directly from DB (or official fallback)
     const catalog = await getPlanCatalog({ includeLegacy: false });
     const dbPlan = catalog.plans.find((p: any) => p.plan_key === planKey);
     const dbPriceEntry =
       billingInterval === "yearly"
-        ? dbPlan?.prices_by_interval?.yearly?.USD
+        ? dbPlan?.prices_by_interval?.yearly?.[billingCurrency]
         : dbPlan?.prices_by_interval?.monthly?.[billingCurrency] || dbPlan?.prices?.[billingCurrency];
     const quotedAmount = dbPriceEntry
       ? Number(dbPriceEntry.amount)
       : billingInterval === "yearly"
-      ? OFFICIAL_YEARLY_PRICES[planKey].amount
+      ? OFFICIAL_YEARLY_PRICES[planKey][billingCurrency].amount
       : OFFICIAL_PLAN_PRICES[planKey][billingCurrency].amount;
     const displayPrice = dbPriceEntry
       ? String(dbPriceEntry.display_price)
       : billingInterval === "yearly"
-      ? OFFICIAL_YEARLY_PRICES[planKey].display
+      ? OFFICIAL_YEARLY_PRICES[planKey][billingCurrency].display
       : OFFICIAL_PLAN_PRICES[planKey][billingCurrency].display;
     const planLabel = `${dbPlan?.name || planKey} (${displayPrice}/${billingInterval === "yearly" ? "yr" : "mo"} · ${billingCurrency})`;
     const priceUsdEquivalent =
       billingCurrency === "USD"
         ? quotedAmount
-        : Number(dbPlan?.prices?.USD?.amount || OFFICIAL_PLAN_PRICES[planKey].USD.amount);
+        : Number(
+            dbPlan?.prices_by_interval?.[billingInterval]?.USD?.amount ||
+              (billingInterval === "yearly" ? OFFICIAL_YEARLY_PRICES[planKey].USD.amount : OFFICIAL_PLAN_PRICES[planKey].USD.amount)
+          );
     const defaultLeadQuota = dbPlan?.quotas?.monthly_leads?.limit ?? OFFICIAL_DEFAULT_QUOTAS[planKey].monthly_leads;
     const planFeatures = dbPlan?.features || getDefaultFeatureSetForPlan(planKey);
     const effectiveCurrency = billingCurrency;
@@ -224,13 +227,36 @@ export async function POST(req: Request) {
       buffer: rawBuf,
     });
 
+    const rawSelectedPriv = String(formData.get("selected_private_features") || "[]").trim();
+    let selectedPrivateFeatures: string[] = [];
+    try {
+      const parsedPriv = JSON.parse(rawSelectedPriv);
+      if (Array.isArray(parsedPriv)) {
+        selectedPrivateFeatures = Array.from(new Set(parsedPriv.map((x) => String(x).trim()).filter(Boolean)));
+      }
+    } catch {}
+    if (planKey !== "AGENCY") {
+      selectedPrivateFeatures = [];
+    } else if (selectedPrivateFeatures.length > 2) {
+      return NextResponse.json(
+        { detail: "Agency / Enterprise plan includes at most 2 Private Feature add-ons per subscription." },
+        { status: 400 }
+      );
+    }
+
     // Store explicit v3 + interval columns cleanly
     const sqlSub = getNeonSql();
     if (sqlSub && submission?.id) {
       await sqlSub
         .query(
-          `UPDATE payment_submissions SET requested_plan_key = $2, billing_currency = $3, quoted_amount = $4, billing_interval = $5 WHERE id = $1`,
-          [submission.id, planKey, billingCurrency, quotedAmount, billingInterval]
+          `UPDATE payment_submissions
+           SET requested_plan_key = $2,
+               billing_currency = $3,
+               quoted_amount = $4,
+               billing_interval = $5,
+               selected_private_features_json = $6::jsonb
+           WHERE id = $1`,
+          [submission.id, planKey, billingCurrency, quotedAmount, billingInterval, JSON.stringify(selectedPrivateFeatures)]
         )
         .catch(() => {});
     }

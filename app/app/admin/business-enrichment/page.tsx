@@ -285,7 +285,8 @@ export default function BusinessContactEnrichmentStudioPage() {
 
   useEffect(() => {
     if (authLoading) return;
-    if (!isTrueMasterOwner) {
+    const hasAccess = isTrueMasterOwner || Boolean((user as any)?.features?.business_contact_enrichment_studio);
+    if (!hasAccess) {
       setForbidden(true);
       setInitialLoading(false);
       return;
@@ -297,7 +298,8 @@ export default function BusinessContactEnrichmentStudioPage() {
   }, [authLoading, user?.id, isTrueMasterOwner]);
 
   useEffect(() => {
-    if (initialLoading || forbidden || !isTrueMasterOwner) return;
+    const hasAccess = isTrueMasterOwner || Boolean((user as any)?.features?.business_contact_enrichment_studio);
+    if (initialLoading || forbidden || !hasAccess) return;
     const t = setInterval(() => {
       if (typeof document !== "undefined" && !document.hidden && !importing) {
         void loadStudio(undefined, true);
@@ -894,7 +896,8 @@ export default function BusinessContactEnrichmentStudioPage() {
     );
   }
 
-  if (forbidden || !isTrueMasterOwner) {
+  const hasEnrichmentAccess = isTrueMasterOwner || Boolean((user as any)?.features?.business_contact_enrichment_studio);
+  if (forbidden || !hasEnrichmentAccess) {
     return (
       <div className="p-8 max-w-xl mx-auto mt-16 rounded-2xl border border-rose-500/30 bg-rose-500/10 text-center space-y-3">
         <Lock className="h-10 w-10 text-rose-400 mx-auto" />

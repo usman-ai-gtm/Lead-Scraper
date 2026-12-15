@@ -1,5 +1,6 @@
 import * as XLSX from "xlsx";
 import { escapeCsvCell } from "@/lib/export-formatter";
+import { buildStandardPdfBuffer } from "@/lib/pdf-table-export";
 
 export const LINKEDIN_URL_EXPORT_COLUMNS = [
   { key: "canonical_url", label: "LinkedIn Profile URL" },
@@ -43,8 +44,9 @@ export function buildTabularExportPayload(params: {
   rows: Record<string, any>[];
   availableColumns: ReadonlyArray<{ key: string; label: string }>;
   selectedFields?: string[] | null;
-  format: "xlsx" | "csv" | "json";
+  format: "xlsx" | "csv" | "json" | "pdf";
   sheetName: string;
+  pdfTitle?: string;
 }): {
   contentType: string;
   body: string | Uint8Array;
@@ -85,6 +87,34 @@ export function buildTabularExportPayload(params: {
     return {
       contentType: "text/csv; charset=utf-8",
       body: csvLines.join("\n"),
+    };
+  }
+
+  if (params.format === "pdf") {
+    const pdfCols = effectiveCols.slice(0, 7).map((c) => ({
+      header: c.label.slice(0, 22),
+      key: c.key,
+      width: Math.max(22, Math.floor(250 / Math.min(7, effectiveCols.length))),
+    }));
+    const pdfRows = params.rows.map((r) => {
+      const obj: Record<string, any> = {};
+      for (const c of effectiveCols.slice(0, 7)) {
+        const val = r[c.key];
+        obj[c.key] = val === null || val === undefined ? "-" : val instanceof Date ? val.toISOString() : typeof val === "boolean" ? (val ? "Yes" : "No") : String(val);
+      }
+      return obj;
+    });
+    const pdfBuf = buildStandardPdfBuffer({
+      title: params.pdfTitle || `USMAN AI GTM — ${params.sheetName.replace(/_/g, " ")}`,
+      subtitle: `Exported ${params.rows.length} record(s)`,
+      filenamePrefix: params.sheetName.toLowerCase(),
+      orientation: "landscape",
+      columns: pdfCols,
+      rows: pdfRows,
+    });
+    return {
+      contentType: "application/pdf",
+      body: new Uint8Array(pdfBuf),
     };
   }
 

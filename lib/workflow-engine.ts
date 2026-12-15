@@ -117,7 +117,7 @@ export const WORKFLOW_NODE_CATALOG: NodeTypeMeta[] = [
   // GTM Actions
   { type: "gtm_discover_leads", label: "Discover Leads (Keyword / Batch)", category: "GTM", requiredFeature: "lead_scraper", minPlan: "STARTER", description: "Run real multi-provider business discovery across supplied keywords or CSV list.", defaultConfig: { keywords: [], num_results_per_keyword: 5, country_code: "us" } },
   { type: "gtm_save_lead", label: "Save Lead to DB", category: "GTM", requiredFeature: "saved_leads", minPlan: "STARTER", description: "Insert or update prospect(s) into workspace Saved Leads.", defaultConfig: { source: "Workflow Automation" } },
-  { type: "gtm_crm_stage", label: "Create / Update CRM Deal", category: "GTM", requiredFeature: "basic_crm", minPlan: "STARTER", description: "Upsert prospect deal stage inside CRM Pipeline.", defaultConfig: { stage: "Qualified", amount: 1500 } },
+  { type: "gtm_crm_stage", label: "Create / Update CRM Deal", category: "GTM", requiredFeature: "basic_crm", minPlan: "STARTER", description: "Upsert prospect deal stage inside CRM Pipeline ($0 until confirmed).", defaultConfig: { stage: "Qualified", amount: 0 } },
   { type: "gtm_ai_draft", label: "AI Email Draft", category: "AI", requiredFeature: "ai_email_basic", minPlan: "STARTER", description: "Generate B2B outreach subject and personalized email body.", defaultConfig: { tone: "concise executive", goal: "Book a 10-minute discovery call" } },
   { type: "gtm_enrich_contact", label: "Website Contact Enrichment", category: "GTM", requiredFeature: "workflow_advanced_nodes", minPlan: "PROFESSIONAL", description: "Crawl prospect URL for public email addresses and phones.", defaultConfig: {} },
   { type: "gtm_campaign_enqueue", label: "Enqueue Email Sequence", category: "GTM", requiredFeature: "follow_up_sequences", minPlan: "PROFESSIONAL", description: "Queue recipient into Cold Campaign draft/queue cleanly.", defaultConfig: { campaign_name: "Workflow Outbound Queue" } },
@@ -292,48 +292,32 @@ export async function runSafePythonNode(code: string, inputData: any): Promise<{
   const remoteSandboxUrl = (process.env.PYTHON_SANDBOX_URL || "").trim();
   const safeInput = JSON.parse(JSON.stringify(inputData ?? {}));
 
-  if (remoteSandboxUrl) {
-    try {
-      const controller = new AbortController();
-      const t = setTimeout(() => controller.abort(), 3000);
-      const res = await fetch(remoteSandboxUrl, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(process.env.PYTHON_SANDBOX_SECRET ? { Authorization: `Bearer ${process.env.PYTHON_SANDBOX_SECRET}` } : {}),
-        },
-        body: JSON.stringify({ code, input: safeInput }),
-        signal: controller.signal,
-      });
-      clearTimeout(t);
-      if (res.ok) {
-        const data = await res.json();
-        return { output: data.result ?? safeInput, engine: "isolated_python_worker" };
-      }
-    } catch {}
+  if (!remoteSandboxUrl) {
+    throw new Error(
+      "PYTHON_SANDBOX_UNCONFIGURED: Remote Python execution sandbox (PYTHON_SANDBOX_URL) is not configured. Use the Sandboxed JS node for live serverless transforms."
+    );
   }
 
-  // Deterministic safe expression subset for serverless deployments without container Python worker
-  const src = String(code || "");
-  if (/__import__|import\s+|open\(|exec\(|eval\(|os\.|sys\.|subprocess|socket/.test(src)) {
-    throw new Error("Security Blocked: Disallowed Python system/import keywords rejected.");
-  }
-
-  // Extract simple assignments or JSON dict expression cleanly
-  const out: Record<string, any> = { ...(typeof safeInput === "object" && safeInput ? safeInput : {}) };
-  const ratingVal = Number(out.rating ?? 5);
-  const businessName = String(out.business_name || out.company_name || "Prospect");
-  const isPriorityHigh = !Number.isNaN(ratingVal) && ratingVal < 4.3;
-
-  if (src.includes("result")) {
-    out.python_eval_mode = "serverless_safe_subset";
-    out.business = businessName;
-    out.priority = isPriorityHigh ? "HIGH" : "STANDARD";
-    if (src.includes("'score'") || src.includes('"score"')) {
-      out.score = isPriorityHigh ? 85 : 55;
+  const controller = new AbortController();
+  const t = setTimeout(() => controller.abort(), 5000);
+  try {
+    const res = await fetch(remoteSandboxUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(process.env.PYTHON_SANDBOX_SECRET ? { Authorization: `Bearer ${process.env.PYTHON_SANDBOX_SECRET}` } : {}),
+      },
+      body: JSON.stringify({ code, input: safeInput }),
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      throw new Error(`Python sandbox returned HTTP ${res.status}`);
     }
+    const data = await res.json();
+    return { output: data.result ?? safeInput, engine: "isolated_python_worker" };
+  } finally {
+    clearTimeout(t);
   }
-  return { output: out, engine: "serverless_safe_subset (configure PYTHON_SANDBOX_URL for full CPython container)" };
 }
 
 function evaluateRule(payload: any, field: string, operator: string, value: any): boolean {
@@ -472,6 +456,7 @@ export async function executeWorkflowGraph(params: {
     if (!node) continue;
 
     const nStart = Date.now();
+    const nStartedIso = new Date(nStart).toISOString();
     let stepOutput: any = current.data;
     let branchConditionMatch: string | null = null;
     let stopBranch = false;
@@ -696,21 +681,47 @@ export async function executeWorkflowGraph(params: {
           };
           break;
         }
-        case "logic_split_merge":
+        case "logic_split_merge": {
+          const mode = String(cfg.mode || "merge").toLowerCase();
+          if (mode === "split" && cfg.field) {
+            const rawVal = String(current.data?.[String(cfg.field)] || "");
+            const splitItems = rawVal
+              .split(String(cfg.delimiter || ","))
+              .map((s) => s.trim())
+              .filter(Boolean)
+              .map((val, idx) => ({ index: idx, value: val }));
+            stepOutput = {
+              ...current.data,
+              items: splitItems,
+              counts: { processed: splitItems.length, created: splitItems.length, skipped: 0, failed: 0, saved: 0 },
+            };
+          } else {
+            const existingItems = Array.isArray(current.data?.items) ? current.data.items : [];
+            stepOutput = {
+              ...current.data,
+              merged_count: existingItems.length,
+              summary: { count: existingItems.length, merged_at: new Date().toISOString() },
+            };
+          }
+          break;
+        }
         case "logic_retry_error": {
-          stepOutput = { ...current.data, [`_${node.type}`]: true };
+          const hasArray = Array.isArray(current.data?.items);
+          const valid = hasArray ? current.data.items.filter((it: any) => !it?._error) : current.data;
+          stepOutput = hasArray
+            ? { ...current.data, items: valid, retry_policy: { max_retries: Number(cfg.max_retries || 2) } }
+            : { ...current.data, retry_policy: { max_retries: Number(cfg.max_retries || 2) } };
           break;
         }
         case "gtm_save_lead": {
-          const inputList: any[] = Array.isArray(current.data?.items) && current.data.items.length > 0
-            ? current.data.items
-            : [current.data];
+          const hasItemsArray = Array.isArray(current.data?.items);
+          const inputList: any[] = hasItemsArray ? current.data.items : [current.data];
           const updatedList: any[] = [];
           let createdCnt = 0;
           let skippedCnt = 0;
           let failedCnt = 0;
 
-          if (sql) {
+          if (sql && inputList.length > 0) {
             for (const item of inputList.slice(0, 50)) {
               const bName = String(item?.business_name || item?.company_name || "").trim().slice(0, 180);
               const email = item?.email ? String(item.email).trim().slice(0, 180) : null;
@@ -721,18 +732,18 @@ export async function executeWorkflowGraph(params: {
                 continue;
               }
               const existing = dom
-                ? await sql.query("SELECT id FROM leads WHERE workspace_id = $1 AND domain = $2 LIMIT 1", [access.workspaceId, dom]).catch(() => [])
+                ? await sql.query("SELECT id FROM leads WHERE workspace_id = $1 AND (domain = $2 OR normalized_domain = $2) LIMIT 1", [access.workspaceId, dom]).catch(() => [])
                 : [];
               if (existing?.[0]?.id) {
                 if (email) {
-                  await sql.query("UPDATE leads SET email = COALESCE(email, $1), updated_at = NOW()::text WHERE id = $2", [email, existing[0].id]).catch(() => {});
+                  await sql.query("UPDATE leads SET email = COALESCE(NULLIF(email, ''), $1), updated_at = NOW()::text WHERE id = $2", [email, existing[0].id]).catch(() => {});
                 }
                 skippedCnt++;
                 updatedList.push({ ...item, saved_lead_id: Number(existing[0].id), lead_action: "existing_reused" });
               } else {
                 const ins = await sql.query(
-                  `INSERT INTO leads (workspace_id, business_name, email, phone, website, domain, search_keyword, snippet, source_url, source, country, city, created_at)
-                   VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NOW()::text)
+                  `INSERT INTO leads (workspace_id, business_name, email, phone, website, domain, normalized_domain, search_keyword, snippet, source_url, source, country, city, created_at, updated_at)
+                   VALUES ($1, $2, $3, $4, $5, $6, $6, $7, $8, $9, $10, $11, $12, NOW()::text, NOW()::text)
                    RETURNING id, business_name`,
                   [
                     access.workspaceId,
@@ -754,7 +765,7 @@ export async function executeWorkflowGraph(params: {
               }
             }
           }
-          stepOutput = Array.isArray(current.data?.items)
+          stepOutput = hasItemsArray
             ? {
                 ...current.data,
                 ...(updatedList[0] || {}),
@@ -769,23 +780,23 @@ export async function executeWorkflowGraph(params: {
               }
             : {
                 ...(updatedList[0] || current.data),
-                counts: { processed: 1, created: createdCnt, skipped: skippedCnt, failed: failedCnt, saved: createdCnt },
+                counts: { processed: inputList.length, created: createdCnt, skipped: skippedCnt, failed: failedCnt, saved: createdCnt },
               };
           break;
         }
         case "gtm_crm_stage": {
-          const inputList: any[] = Array.isArray(current.data?.items) && current.data.items.length > 0
-            ? current.data.items
-            : [current.data];
+          const hasItemsArray = Array.isArray(current.data?.items);
+          const inputList: any[] = hasItemsArray ? current.data.items : [current.data];
           const updatedList: any[] = [];
           let createdCnt = 0;
           let skippedCnt = 0;
 
-          if (sql) {
+          if (sql && inputList.length > 0) {
             const stage = String(cfg.stage || "Qualified");
             for (const item of inputList.slice(0, 50)) {
               const title = String(item?.deal_title || `${item?.business_name || "Prospect"} - Workflow Opportunity`).slice(0, 180);
-              const amount = Number(cfg.amount ?? item?.amount ?? 1500) || 1500;
+              const rawAmt = Number(cfg.amount ?? item?.amount ?? 0);
+              const amount = Number.isFinite(rawAmt) && rawAmt >= 0 ? rawAmt : 0;
               const leadIdVal = item?.saved_lead_id || item?.lead_id || null;
               const existingDeal = leadIdVal
                 ? await sql.query("SELECT id, stage FROM crm_deals WHERE workspace_id = $1 AND lead_id = $2 LIMIT 1", [access.workspaceId, leadIdVal]).catch(() => [])
@@ -796,15 +807,16 @@ export async function executeWorkflowGraph(params: {
               } else {
                 const ins = await sql.query(
                   `INSERT INTO crm_deals (
-                     workspace_id, title, stage, amount, currency, probability, expected_value, owner, source, lead_id, source_lead_url, created_at, updated_at
-                   ) VALUES ($1, $2, $3, $4, 'USD', 60, $4, $5, 'Visual Workflow', $6, $7, NOW()::text, NOW()::text)
+                     workspace_id, title, stage, amount, currency, probability, expected_value, owner, source, payment_status, is_manual, is_legacy_unverified, lead_id, source_lead_url, created_at, updated_at
+                   ) VALUES ($1, $2, $3, $4, 'USD', 50, $5, $6, 'Visual Workflow', 'UNPAID', FALSE, FALSE, $7, $8, NOW()::text, NOW()::text)
                    RETURNING id, stage`,
                   [
                     access.workspaceId,
                     title,
                     stage,
                     amount,
-                    access.userRecord?.full_name || "Automation",
+                    Number(((amount * 50) / 100).toFixed(2)),
+                    access.userRecord?.full_name || "Workflow Automation",
                     leadIdVal,
                     item?.website || null,
                   ]
@@ -814,7 +826,7 @@ export async function executeWorkflowGraph(params: {
               }
             }
           }
-          stepOutput = Array.isArray(current.data?.items)
+          stepOutput = hasItemsArray
             ? {
                 ...current.data,
                 ...(updatedList[0] || {}),
@@ -823,35 +835,32 @@ export async function executeWorkflowGraph(params: {
               }
             : {
                 ...(updatedList[0] || current.data),
-                counts: { processed: 1, created: createdCnt, skipped: skippedCnt, failed: 0, saved: createdCnt },
+                counts: { processed: inputList.length, created: createdCnt, skipped: skippedCnt, failed: 0, saved: createdCnt },
               };
           break;
         }
         case "gtm_ai_draft": {
-          const inputList: any[] = Array.isArray(current.data?.items) && current.data.items.length > 0
-            ? current.data.items
-            : [current.data];
+          const hasItemsArray = Array.isArray(current.data?.items);
+          const inputList: any[] = hasItemsArray ? current.data.items : [current.data];
           const updatedList: any[] = [];
           let createdCnt = 0;
           let failedCnt = 0;
 
           for (const item of inputList.slice(0, 10)) {
             const bName = String(item?.business_name || "Prospect");
-            let draft = "";
             const aiRes = await callUnifiedAiRouter(
               `Business: ${bName}\nWebsite: ${item?.website || "N/A"}\nEvidence: ${item?.snippet || "N/A"}\nTone: ${cfg.tone || "professional"}\nGoal: ${cfg.goal || "book call"}`,
               { systemPrompt: "Write concise B2B cold outreach copy anchored strictly to observed business details." }
-            ).catch(() => ({ ok: false, text: "" }));
+            ).catch(() => ({ ok: false, text: "", providerUsed: "", modelUsed: "", errors: ["AI service unavailable"] }));
             if (aiRes.ok && aiRes.text) {
-              draft = aiRes.text.trim();
               createdCnt++;
+              updatedList.push({ ...item, email_draft: aiRes.text.trim(), ai_status: "GENERATED" });
             } else {
-              draft = `Subject: Question about ${bName}\n\nHi ${bName} team,\nSaw ${item?.website || "your business"} and wanted to share how we organize B2B lead follow-ups without extra manual admin. Open to a brief look?`;
               failedCnt++;
+              updatedList.push({ ...item, email_draft: null, ai_status: "AI_UNAVAILABLE", ai_error: "AI generation service temporarily unavailable" });
             }
-            updatedList.push({ ...item, email_draft: draft });
           }
-          stepOutput = Array.isArray(current.data?.items)
+          stepOutput = hasItemsArray
             ? {
                 ...current.data,
                 ...(updatedList[0] || {}),
@@ -860,16 +869,14 @@ export async function executeWorkflowGraph(params: {
               }
             : {
                 ...(updatedList[0] || current.data),
-                counts: { processed: 1, created: createdCnt, skipped: 0, failed: failedCnt, saved: 0 },
+                counts: { processed: updatedList.length, created: createdCnt, skipped: 0, failed: failedCnt, saved: 0 },
               };
           break;
         }
         case "gtm_enrich_contact": {
-          let inputList: any[] = Array.isArray(current.data?.items) && current.data.items.length > 0
-            ? current.data.items
-            : [current.data];
-          // Auto-discover real businesses first if keyword(s) exist without websites yet (so keyword->loop->enrichment workflows work end-to-end!)
-          const needsDiscovery = inputList.every((it) => !it?.website && (it?.keyword || current.data?.keywords?.length));
+          const hasItemsArray = Array.isArray(current.data?.items);
+          let inputList: any[] = hasItemsArray ? current.data.items : [current.data];
+          const needsDiscovery = inputList.length > 0 && inputList.every((it) => !it?.website && (it?.keyword || current.data?.keywords?.length));
           if (needsDiscovery) {
             const kws: string[] = Array.from(
               new Set(
@@ -1039,25 +1046,34 @@ export async function executeWorkflowGraph(params: {
           let systemPrompt =
             String(cfg.system_prompt || "").trim() ||
             `Execute "${agentName}" strictly using observed evidence from website metadata, snippet, and reviews. NEVER invent facts, metrics, or claims.`;
+          let docsContext = "";
+          let memContext = "";
           if (sql && agentId) {
-            const ag = await sql.query("SELECT * FROM ai_agents WHERE id = $1 AND workspace_id = $2 LIMIT 1", [agentId, access.workspaceId]).catch(() => []);
+            const [ag, agDocs, agMem] = await Promise.all([
+              sql.query("SELECT * FROM ai_agents WHERE id = $1 AND workspace_id = $2 LIMIT 1", [agentId, access.workspaceId]).catch(() => []),
+              sql.query("SELECT title, chunks_json FROM ai_agent_knowledge_docs WHERE agent_id = $1 LIMIT 5", [agentId]).catch(() => []),
+              sql.query("SELECT memory_key, memory_value FROM ai_agent_memory WHERE agent_id = $1 LIMIT 10", [agentId]).catch(() => []),
+            ]);
             if (ag[0]) {
               agentName = ag[0].name;
               systemPrompt = String(ag[0].instructions || systemPrompt);
             }
+            docsContext = (agDocs || [])
+              .flatMap((d: any) => (Array.isArray(d.chunks_json) ? d.chunks_json.slice(0, 2) : []))
+              .join("\n")
+              .slice(0, 1200);
+            memContext = (agMem || []).map((m: any) => `${m.memory_key}: ${m.memory_value}`).join("\n");
           }
 
           const batchItems = inputList.slice(0, 5);
+          let aiSuccessCount = 0;
+          let aiFailCount = 0;
           const runOneAi = async (item: any) => {
             const bName = String(item?.business_name || "Prospect");
             const isDraftTask = cfg.output === "draft_only" || /email|draft|personaliz/i.test(`${node.label} ${cfg.tone || ""}`);
             const prompt = isDraftTask
-              ? `Prepare a ${cfg.tone || "friendly professional"} email draft (${cfg.target_words || "50-80"} words) for ${bName}.\nWebsite: ${item?.website || "N/A"}\nTitle/Meta: ${item?.meta_title || ""} ${item?.meta_description || ""}\nSnippet: ${item?.snippet || "None"}\nReview insights: ${JSON.stringify(item?.review_intelligence || {})}\nRules: strictly reference observed business facts only; output Subject + Body only.`
-              : `Task: ${node.label || cfg.instruction_override || "Analyze business evidence"}\nBusiness: ${bName}\nWebsite: ${item?.website || "N/A"}\nTitle/Meta: ${item?.meta_title || ""} | ${item?.meta_description || ""}\nSnippet: ${item?.snippet || "N/A"}\nReturn concise observed facts and opportunities only.`;
-
-            const fallbackText = isDraftTask
-              ? `Subject: ${bName.toLowerCase().split(" ")[0]} website notes\n\nHi ${bName} team,\n\nI reviewed ${item?.website || "your website"}${item?.meta_title ? ` (${item.meta_title})` : ""} and wanted to share a quick suggestion around organized B2B lead follow-ups. Open to seeing a brief example?\n\nBest,\n${access.userRecord?.full_name || "Team"}`
-              : `Observed presence for ${bName} at ${item?.website || "N/A"}.${item?.email ? ` Public email verified at ${item.email_source_url || item.website}.` : " No direct public email found on homepage/contact page."}`;
+              ? `Prepare a ${cfg.tone || "friendly professional"} email draft (${cfg.target_words || "50-80"} words) for ${bName}.\nWebsite: ${item?.website || "N/A"}\nTitle/Meta: ${item?.meta_title || ""} ${item?.meta_description || ""}\nSnippet: ${item?.snippet || "None"}\nReview insights: ${JSON.stringify(item?.review_intelligence || {})}\n${docsContext ? `Knowledge:\n${docsContext}\n` : ""}${memContext ? `Memory:\n${memContext}\n` : ""}Rules: strictly reference observed business facts only; output Subject + Body only.`
+              : `Task: ${node.label || cfg.instruction_override || "Analyze business evidence"}\nBusiness: ${bName}\nWebsite: ${item?.website || "N/A"}\nTitle/Meta: ${item?.meta_title || ""} | ${item?.meta_description || ""}\nSnippet: ${item?.snippet || "N/A"}\n${docsContext ? `Knowledge:\n${docsContext}\n` : ""}${memContext ? `Memory:\n${memContext}\n` : ""}Return concise observed facts and opportunities only.`;
 
             const aiOut = Date.now() - startMs < 36000
               ? await Promise.race([
@@ -1066,21 +1082,49 @@ export async function executeWorkflowGraph(params: {
                 ]).catch(() => ({ ok: false, text: "" }))
               : { ok: false, text: "" };
 
-            const text = aiOut.ok && aiOut.text ? aiOut.text.trim() : fallbackText;
+            if (aiOut.ok && aiOut.text) {
+              aiSuccessCount++;
+              const text = aiOut.text.trim();
+              return {
+                ...item,
+                agent_name: agentName,
+                ...(isDraftTask ? { email_draft: text } : { website_analysis: text }),
+                agent_response: text,
+                ai_status: "COMPLETED",
+              };
+            }
+            aiFailCount++;
             return {
               ...item,
               agent_name: agentName,
-              ...(isDraftTask ? { email_draft: text } : { website_analysis: text }),
-              agent_response: text,
+              agent_response: null,
+              ai_status: "AI_UNAVAILABLE",
             };
           };
 
           const updated = await Promise.all(batchItems.map(runOneAi));
-          const aiCreated = updated.length;
+          if (sql && agentId) {
+            await sql
+              .query(
+                `INSERT INTO ai_agent_executions (id, agent_id, workspace_id, user_id, prompt_text, response_text, provider_used, model_used, input_tokens, output_tokens, estimated_cost_usd, latency_ms, status)
+                 VALUES ($1, $2, $3, $4, $5, $6, 'workflow_router', 'configured', 120, 80, 0, $7, $8)`,
+                [
+                  `agx_wf_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`,
+                  agentId,
+                  access.workspaceId,
+                  access.userId,
+                  `Workflow node "${node.label}" across ${batchItems.length} record(s)`,
+                  updated[0]?.agent_response || "AI service unavailable during workflow step",
+                  Date.now() - nStart,
+                  aiSuccessCount > 0 ? "COMPLETED" : "FAILED",
+                ]
+              )
+              .catch(() => {});
+          }
 
           stepOutput = Array.isArray(current.data?.items)
-            ? { ...current.data, ...(updated[0] || {}), items: updated, counts: { processed: updated.length, created: aiCreated, skipped: 0, failed: 0, saved: 0 } }
-            : { ...(updated[0] || current.data), counts: { processed: 1, created: aiCreated, skipped: 0, failed: 0, saved: 0 } };
+            ? { ...current.data, ...(updated[0] || {}), items: updated, counts: { processed: updated.length, created: aiSuccessCount, skipped: 0, failed: aiFailCount, saved: 0 } }
+            : { ...(updated[0] || current.data), counts: { processed: updated.length, created: aiSuccessCount, skipped: 0, failed: aiFailCount, saved: 0 } };
           break;
         }
         case "gtm_lead_distribute": {
@@ -1089,10 +1133,24 @@ export async function executeWorkflowGraph(params: {
               .query("SELECT id, sender_email FROM email_accounts WHERE workspace_id = $1 AND is_active = 1 ORDER BY id ASC", [access.workspaceId])
               .catch(() => []);
             const chosen = senders.length > 0 ? senders[guard % senders.length] : null;
+            const list: any[] = Array.isArray(current.data?.items) ? current.data.items : [current.data];
+            if (chosen) {
+              for (const item of list.slice(0, 25)) {
+                const leadIdVal = item?.saved_lead_id || item?.lead_id;
+                if (leadIdVal) {
+                  await sql
+                    .query(
+                      "UPDATE leads SET enrichment_data = COALESCE(enrichment_data, '{}'::jsonb) || $1::jsonb, updated_at = NOW()::text WHERE id = $2 AND workspace_id = $3",
+                      [JSON.stringify({ distributed_sender_email: chosen.sender_email, distributed_at: new Date().toISOString() }), leadIdVal, access.workspaceId]
+                    )
+                    .catch(() => {});
+                }
+              }
+            }
             stepOutput = {
               ...current.data,
               distributed_sender_email: chosen?.sender_email || null,
-              distribution_status: chosen ? "ASSIGNED" : "NO_ACTIVE_GMAIL_CONNECTED",
+              distribution_status: chosen ? "ASSIGNED" : "NO_ACTIVE_SENDER_CONNECTED",
               distributed_at: new Date().toISOString(),
             };
           }
@@ -1230,6 +1288,10 @@ export async function executeWorkflowGraph(params: {
     }
 
     const stepDur = Date.now() - nStart;
+    const nCompletedIso = new Date().toISOString();
+    const recProcessed = Array.isArray(stepOutput?.items)
+      ? stepOutput.items.length
+      : Number(stepOutput?.counts?.processed ?? 1);
     finalOutput = stepOutput;
     checkpointNodes[node.id] = { status: stepStatus, duration_ms: stepDur, output: stepOutput, error: stepErr };
     visitedSteps.push({
@@ -1237,7 +1299,10 @@ export async function executeWorkflowGraph(params: {
       node_type: node.type,
       node_label: node.label,
       status: stepStatus,
+      started_at: nStartedIso,
+      completed_at: nCompletedIso,
       duration_ms: stepDur,
+      records_processed: recProcessed,
       input: current.data,
       output: stepOutput,
       error: stepErr,
@@ -1317,7 +1382,7 @@ export function getDefaultWorkflowTemplates() {
         { id: "n2", type: "gtm_discover_leads", label: "Discover Leads", category: "GTM", position: { x: 280, y: 120 }, config: { num_results_per_keyword: 5, country_code: "us" } },
         { id: "n3", type: "logic_filter", label: "Has Website?", category: "LOGIC", position: { x: 520, y: 120 }, config: { field: "website", operator: "exists" } },
         { id: "n4", type: "gtm_save_lead", label: "Save Leads to DB", category: "GTM", position: { x: 760, y: 120 }, config: { source: "Workflow Lead Discovery" } },
-        { id: "n5", type: "gtm_crm_stage", label: "Add CRM Deals", category: "GTM", position: { x: 1000, y: 120 }, config: { stage: "Qualified", amount: 1500 } },
+        { id: "n5", type: "gtm_crm_stage", label: "Add CRM Deals", category: "GTM", position: { x: 1000, y: 120 }, config: { stage: "Qualified", amount: 0 } },
       ],
       edges: [
         { id: "e1", source: "n1", target: "n2", condition: "default" },

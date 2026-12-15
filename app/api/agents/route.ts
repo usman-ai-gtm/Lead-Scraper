@@ -33,20 +33,31 @@ export async function GET(req: Request) {
   ]);
 
   const docCountMap = new Map((docs || []).map((d: any) => [d.agent_id, Number(d.doc_count)]));
-  const enrichedAgents = (agents || []).map((a: any) => ({ ...a, doc_count: docCountMap.get(a.id) || 0 }));
+  const isOwner = gate.access.isMasterOwner;
+  const enrichedAgents = (agents || []).map((a: any) => ({
+    ...a,
+    provider_key: isOwner ? a.provider_key : "workspace_ai",
+    model_name: isOwner ? a.model_name : null,
+    doc_count: docCountMap.get(a.id) || 0,
+  }));
+  const safeExecutions = (executions || []).map((e: any) => ({
+    ...e,
+    provider_used: isOwner ? e.provider_used : "workspace_ai",
+    model_used: isOwner ? e.model_used : "configured",
+  }));
 
-  const totalTokens = (executions || []).reduce(
+  const totalTokens = safeExecutions.reduce(
     (sum: number, e: any) => sum + Number(e.input_tokens || 0) + Number(e.output_tokens || 0),
     0
   );
-  const totalCostUsd = (executions || []).reduce((sum: number, e: any) => sum + Number(e.estimated_cost_usd || 0), 0);
+  const totalCostUsd = safeExecutions.reduce((sum: number, e: any) => sum + Number(e.estimated_cost_usd || 0), 0);
 
   return NextResponse.json({
     agents: enrichedAgents,
-    executions,
+    executions: safeExecutions,
     quotas: gate.access.quotas,
     analytics: {
-      total_runs: (executions || []).length,
+      total_runs: safeExecutions.length,
       total_tokens: totalTokens,
       total_cost_usd: Number(totalCostUsd.toFixed(6)),
     },

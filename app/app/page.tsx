@@ -33,65 +33,6 @@ const STANDARD_INDUSTRIES = [
   "OTHER"
 ];
 
-const DEMO_SAMPLE_LEADS: Lead[] = [
-  {
-    id: -1,
-    lead_score: 98,
-    crm_stage: "NEW",
-    business_name: "Apex Global Cloud Solutions",
-    website: "https://apexcloud.example",
-    email: "contact@apexcloud.example",
-    email_status: "VERIFIED",
-    phone: "+1 (415) 555-0199",
-    phone_status: "VERIFIED",
-    country: "United States",
-    city: "San Francisco",
-    industry: "Technology & SaaS",
-  },
-  {
-    id: -2,
-    lead_score: 94,
-    crm_stage: "NEW",
-    business_name: "Solaria Clean Energy Group",
-    website: "https://solaria-energy.example",
-    email: "info@solaria-energy.example",
-    email_status: "VERIFIED",
-    phone: "+44 20 7946 0912",
-    phone_status: "VERIFIED",
-    country: "United Kingdom",
-    city: "London",
-    industry: "Manufacturing & Industrial",
-  },
-  {
-    id: -3,
-    lead_score: 91,
-    crm_stage: "NEW",
-    business_name: "Nexus Dental Care & Aesthetics",
-    website: "https://nexusdental.example",
-    email: "reception@nexusdental.example",
-    email_status: "VERIFIED",
-    phone: "+1 (416) 555-0143",
-    phone_status: "VERIFIED",
-    country: "Canada",
-    city: "Toronto",
-    industry: "Healthcare & Medical Clinics",
-  },
-  {
-    id: -4,
-    lead_score: 96,
-    crm_stage: "NEW",
-    business_name: "Vanguard Commercial Real Estate",
-    website: "https://vanguardcre.example",
-    email: "leasing@vanguardcre.example",
-    email_status: "VERIFIED",
-    phone: "+61 2 9876 5432",
-    phone_status: "VERIFIED",
-    country: "Australia",
-    city: "Sydney",
-    industry: "Real Estate Agencies",
-  },
-];
-
 export default function DashboardPage() {
   const router = useRouter();
   const { user, isLocked } = useAuth();
@@ -109,10 +50,10 @@ export default function DashboardPage() {
     connected_gmail_accounts: 0,
     emails_sent: 0,
     emails_sent_today: 0,
-    daily_email_limit: 10,
+    daily_email_limit: 0,
     failed_emails: 0,
-    remaining_quota: 5000,
-    max_quota: 5000,
+    remaining_quota: 0,
+    max_quota: 0,
   });
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -178,13 +119,10 @@ export default function DashboardPage() {
     router.push(`/app/leads?${params.toString()}`);
   };
 
-  // Calculate actual verified contact rate from real leads (never hardcode 100%)
+  // Real derived contact rate across loaded leads
   const leadsWithEmail = leads.filter((l) => l.email && l.email !== "Not Found" && l.email.includes("@")).length;
   const leadsWithPhone = leads.filter((l) => l.phone && l.phone !== "Not Found").length;
   const contactRate = totalLeads > 0 ? Math.round(((leadsWithEmail + leadsWithPhone) / (totalLeads * 2)) * 100) : 0;
-
-  // Active verified non-Maps sources configured in system
-  const activeSourcesCount = 8; // Google Organic, Official Websites, Facebook, Instagram, YouTube, TikTok, X, Directories
 
   return (
     <div className="space-y-8 max-w-7xl mx-auto pb-16">
@@ -359,7 +297,7 @@ export default function DashboardPage() {
             Daily Send Quota
           </div>
           <div className="text-xl font-extrabold text-white font-mono">
-            {metrics.emails_sent_today ?? 0} / {metrics.daily_email_limit ?? user?.daily_email_limit ?? 10}
+            {metrics.emails_sent_today ?? 0} / {metrics.daily_email_limit ?? user?.daily_email_limit ?? 0}
           </div>
           <div className="text-[10px] text-slate-500 mt-0.5">Resets daily at 00:00 UTC</div>
         </div>
@@ -404,7 +342,7 @@ export default function DashboardPage() {
             {
               step: "3. Connect Gmail",
               done: Number(metrics.connected_gmail_accounts || 0) > 0,
-              detail: Number(metrics.connected_gmail_accounts || 0) > 0 ? `${metrics.connected_gmail_accounts} mailbox connected` : "8 open setup steps + bonus time option",
+              detail: Number(metrics.connected_gmail_accounts || 0) > 0 ? `${metrics.connected_gmail_accounts} mailbox connected` : "Connect 1-to-1 Gmail OAuth in Email Accounts",
               href: "/app/accounts",
               cta: "Gmail Setup",
             },
@@ -561,8 +499,7 @@ export default function DashboardPage() {
 
       {/* RECENT SAVED LEADS */}
       {(() => {
-        const isPreviewUser = (user as any)?.account_type === "FREE_PREVIEW" || user?.status === "PREVIEW_ONLY";
-        const displayLeads = leads.length > 0 ? leads : (isPreviewUser ? DEMO_SAMPLE_LEADS : []);
+        const displayLeads = leads;
 
         return (
           <div className="rounded-2xl border border-white/[0.08] bg-[#0c1017] p-6 space-y-4">
@@ -570,7 +507,7 @@ export default function DashboardPage() {
               <div className="flex items-center gap-2">
                 <Building2 className="h-4 w-4 text-emerald-400" />
                 <h2 className="text-sm font-bold text-white uppercase tracking-wider">
-                  {isPreviewUser && leads.length === 0 ? "Sample Qualified Leads (Preview)" : "Recently Saved Workspace Leads"}
+                  Recently Saved Workspace Leads
                 </h2>
               </div>
               <Link

@@ -155,7 +155,8 @@ export default function WhatsAppContactsStudioPage() {
 
   useEffect(() => {
     if (authLoading) return;
-    if (!user || !isTrueMasterOwner) {
+    const hasAccess = isTrueMasterOwner || Boolean((user as any)?.features?.whatsapp_contacts_management);
+    if (!user || !hasAccess) {
       setForbidden(true);
       setLoading(false);
       return;
@@ -202,7 +203,7 @@ export default function WhatsAppContactsStudioPage() {
     }
   };
 
-  const handleExport = async (format: "google_contacts_csv" | "csv" | "xlsx", scope: "all" | "filtered" | "selected") => {
+  const handleExport = async (format: "google_contacts_csv" | "csv" | "xlsx" | "pdf", scope: "all" | "filtered" | "selected") => {
     if (scope === "selected" && selectedIds.length === 0) {
       setErrorMsg("Select one or more contacts first to export Selected Contacts.");
       return;
@@ -231,7 +232,7 @@ export default function WhatsAppContactsStudioPage() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = fnMatch?.[1] || `whatsapp_contacts_${scope}.${format === "xlsx" ? "xlsx" : "csv"}`;
+      a.download = fnMatch?.[1] || `google_contacts_${scope}.${format === "xlsx" ? "xlsx" : format === "pdf" ? "pdf" : "csv"}`;
       a.click();
       URL.revokeObjectURL(url);
       setSuccessMsg(`Downloaded ${format.replace(/_/g, " ").toUpperCase()} (${scope}).`);
@@ -277,7 +278,7 @@ export default function WhatsAppContactsStudioPage() {
       <div className="max-w-xl mx-auto mt-16 rounded-2xl border border-rose-500/30 bg-rose-950/20 p-8 text-center space-y-3">
         <Lock className="h-10 w-10 text-rose-400 mx-auto" />
         <h1 className="text-xl font-bold text-white">Restricted Master Owner Studio</h1>
-        <p className="text-sm text-slate-300">WhatsApp Contacts Management Studio is exclusively restricted to the verified Master Owner.</p>
+        <p className="text-sm text-slate-300">Google Contacts Management Studio is exclusively restricted to the verified Master Owner.</p>
       </div>
     );
   }
@@ -294,10 +295,10 @@ export default function WhatsAppContactsStudioPage() {
             <span className="h-9 w-9 rounded-xl bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center">
               <MessageCircle className="h-5 w-5 text-emerald-400" />
             </span>
-            WhatsApp Contacts Management Studio
+            Google Contacts Management Studio
           </h1>
           <p className="text-xs text-slate-400 mt-1 max-w-3xl">
-            Automatically synchronizes business phone numbers across Google Maps Research, Business Enrichment, LinkedIn, and Lead Generation into sequential GTM IDs with Google Contacts CSV export.
+            Imports, deduplicates, and organizes Google Contacts CSV/XLSX exports alongside synchronized phone records into stable sequential GTM IDs with multi-business linking. Does not claim WhatsApp registration verification.
           </p>
         </div>
 
@@ -394,7 +395,7 @@ export default function WhatsAppContactsStudioPage() {
             <Download className="h-4 w-4" /> Google Contacts CSV & Spreadsheet Export
           </div>
           <p className="text-[11px] text-slate-400">
-            Formats names as <code>GTM 01 Business Name</code> with E.164 country codes ready for Google Contacts import. Note: Importing into Google Contacts organizes your address book so WhatsApp reflects registered numbers via official device sync; it does not act as a registration check API.
+            Formats names as <code>GTM 01 Business Name</code> with E.164 country codes ready for Google Contacts import and organized contact directories.
           </p>
         </div>
         <div className="flex flex-wrap gap-2 text-xs">
@@ -431,6 +432,14 @@ export default function WhatsAppContactsStudioPage() {
             className="px-3 py-2 rounded-xl border border-white/10 bg-slate-950 hover:bg-white/5 font-semibold"
           >
             Excel XLSX ({quick || search || country || category || source ? "Filtered" : "All"})
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleExport("pdf", quick || search || country || category || source ? "filtered" : "all")}
+            disabled={exporting}
+            className="px-3 py-2 rounded-xl border border-white/10 bg-slate-950 hover:bg-white/5 font-semibold"
+          >
+            PDF Report
           </button>
         </div>
       </div>

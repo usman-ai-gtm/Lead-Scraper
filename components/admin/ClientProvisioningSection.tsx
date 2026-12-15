@@ -281,7 +281,7 @@ export function ClientProvisioningSection() {
           action: "ASSIGN_OFFICIAL_PLAN",
           plan_key: assignPlanForm.planKey,
           billing_interval: assignPlanForm.billingInterval,
-          billing_currency: assignPlanForm.billingInterval === "yearly" ? "USD" : assignPlanForm.currency,
+          billing_currency: assignPlanForm.currency,
           ...(assignPlanForm.customAmount.trim() !== "" ? { custom_amount: Number(assignPlanForm.customAmount) } : {}),
           ...(assignPlanForm.notes.trim() ? { notes: assignPlanForm.notes.trim() } : {}),
         }
@@ -1539,7 +1539,7 @@ export function ClientProvisioningSection() {
               </p>
             </div>
             <span className="text-[11px] text-slate-400 font-mono">
-              Basic: $25 / 30 Days • Annual Pro: $100 / Year
+              Starter ($9/mo) · Professional ($19/mo) · Business ($49/mo) · Agency ($99+/mo) + PKR & Annual Options
             </span>
           </div>
 
@@ -2839,7 +2839,7 @@ export function ClientProvisioningSection() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setAssignPlanForm((p) => ({ ...p, billingInterval: "yearly", currency: "USD" }))}
+                  onClick={() => setAssignPlanForm((p) => ({ ...p, billingInterval: "yearly" }))}
                   className={`px-3 py-1 rounded-lg text-xs font-bold cursor-pointer ${
                     assignPlanForm.billingInterval === "yearly" ? "bg-amber-500 text-slate-950" : "text-slate-400"
                   }`}
@@ -2848,28 +2848,26 @@ export function ClientProvisioningSection() {
                 </button>
               </div>
 
-              {assignPlanForm.billingInterval === "monthly" && (
-                <div className="inline-flex rounded-xl border border-white/10 bg-black/40 p-1">
-                  <button
-                    type="button"
-                    onClick={() => setAssignPlanForm((p) => ({ ...p, currency: "USD" }))}
-                    className={`px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer ${
-                      assignPlanForm.currency === "USD" ? "bg-blue-600 text-white" : "text-slate-400"
-                    }`}
-                  >
-                    USD
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setAssignPlanForm((p) => ({ ...p, currency: "PKR" }))}
-                    className={`px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer ${
-                      assignPlanForm.currency === "PKR" ? "bg-emerald-600 text-white" : "text-slate-400"
-                    }`}
-                  >
-                    PKR
-                  </button>
-                </div>
-              )}
+              <div className="inline-flex rounded-xl border border-white/10 bg-black/40 p-1">
+                <button
+                  type="button"
+                  onClick={() => setAssignPlanForm((p) => ({ ...p, currency: "USD" }))}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer ${
+                    assignPlanForm.currency === "USD" ? "bg-blue-600 text-white" : "text-slate-400"
+                  }`}
+                >
+                  USD
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAssignPlanForm((p) => ({ ...p, currency: "PKR" }))}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer ${
+                    assignPlanForm.currency === "PKR" ? "bg-emerald-600 text-white" : "text-slate-400"
+                  }`}
+                >
+                  PKR
+                </button>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -2878,26 +2876,34 @@ export function ClientProvisioningSection() {
                   {
                     key: "STARTER" as const,
                     name: "Starter",
-                    price: assignPlanForm.billingInterval === "yearly" ? "$80 / year" : assignPlanForm.currency === "PKR" ? "PKR 1,499 / mo" : "$9 / mo",
-                    sub: "2 workflows · 2.5k leads/mo · 50 emails/d",
+                    price: assignPlanForm.billingInterval === "yearly"
+                      ? assignPlanForm.currency === "PKR" ? "PKR 13,324 / yr" : "$80 / year"
+                      : assignPlanForm.currency === "PKR" ? "PKR 1,499 / mo" : "$9 / mo",
+                    sub: "2 workflows · 2.5k leads/mo · Discovery & CRM",
                   },
                   {
                     key: "PROFESSIONAL" as const,
                     name: "Professional",
-                    price: assignPlanForm.billingInterval === "yearly" ? "$177 / year" : assignPlanForm.currency === "PKR" ? "PKR 3,999 / mo" : "$19 / mo",
-                    sub: "10 workflows · Enrichment · 15k leads/mo · 200 emails/d",
+                    price: assignPlanForm.billingInterval === "yearly"
+                      ? assignPlanForm.currency === "PKR" ? "PKR 37,254 / yr" : "$177 / year"
+                      : assignPlanForm.currency === "PKR" ? "PKR 3,999 / mo" : "$19 / mo",
+                    sub: "10 workflows · Enrichment · Gmail · 200 emails/d",
                   },
                   {
                     key: "BUSINESS" as const,
                     name: "Business",
-                    price: assignPlanForm.billingInterval === "yearly" ? "$440 / year" : assignPlanForm.currency === "PKR" ? "PKR 8,999 / mo" : "$49 / mo",
+                    price: assignPlanForm.billingInterval === "yearly"
+                      ? assignPlanForm.currency === "PKR" ? "PKR 80,807 / yr" : "$440 / year"
+                      : assignPlanForm.currency === "PKR" ? "PKR 8,999 / mo" : "$49 / mo",
                     sub: "50 workflows · AI Agents · Review Intel · Distribution",
                   },
                   {
                     key: "AGENCY" as const,
                     name: "Agency / Enterprise",
-                    price: assignPlanForm.billingInterval === "yearly" ? "$890+ / year" : assignPlanForm.currency === "PKR" ? "PKR 19,999+ / mo" : "$99+ / mo",
-                    sub: "200 workflows · 25 workspaces · Custom limits",
+                    price: assignPlanForm.billingInterval === "yearly"
+                      ? assignPlanForm.currency === "PKR" ? "PKR 179,789+ / yr" : "$890+ / year"
+                      : assignPlanForm.currency === "PKR" ? "PKR 19,999+ / mo" : "$99+ / mo",
+                    sub: "200 workflows · 25 workspaces · Up to 2 Add-Ons",
                   },
                 ]
               ).map((tier) => (

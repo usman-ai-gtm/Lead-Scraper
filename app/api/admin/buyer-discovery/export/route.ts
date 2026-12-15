@@ -14,7 +14,8 @@ async function handleExport(req: Request, payload: any) {
 
   const sql = getOwnerModuleSql()!;
   const ownerId = auth.ownerUser.id;
-  const format = String(payload.format || "xlsx").toLowerCase() === "csv" ? "csv" : "xlsx";
+  const rawFmt = String(payload.format || "xlsx").toLowerCase();
+  const format: "csv" | "xlsx" | "pdf" = rawFmt === "csv" ? "csv" : rawFmt === "pdf" ? "pdf" : "xlsx";
   const scope = (String(payload.scope || "all").trim() || "all") as BuyerExportScope;
 
   let whereSql = "owner_user_id = $1";

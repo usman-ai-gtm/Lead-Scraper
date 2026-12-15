@@ -17,15 +17,20 @@ import { OUTREACH_LANGUAGES, COLD_EMAIL_CHATGPT_INSTRUCTION } from "@/lib/busine
 interface LeadItem {
   id: number;
   business_name: string;
+  contact_name?: string;
   email: string;
   phone?: string;
   city?: string;
   country?: string;
   industry?: string;
   website?: string;
+  snippet?: string;
+  linkedin_url?: string;
+  google_maps_url?: string;
   crm_stage?: string;
   personalized_subject?: string;
   personalized_body?: string;
+  personalization_status?: string;
   source_origin?: "WORKSPACE" | "IMPORTED";
 }
 
@@ -150,9 +155,35 @@ function ColdEmailContent() {
   const [loadingHistory, setLoadingHistory] = useState(true);
   const [historyFilter, setHistoryFilter] = useState("ALL");
 
-  // Notifications
+  // Notifications & Sheet Import Summary
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [toastType, setToastType] = useState<"success" | "error" | "info">("info");
+  const [importStats, setImportStats] = useState<{
+    totalRows: number;
+    validUnique: number;
+    duplicatesRemoved: number;
+    missingEmail: number;
+    invalidEmail: number;
+    detectedColumns: string[];
+  } | null>(null);
+  const [rawImportHeaders, setRawImportHeaders] = useState<string[]>([]);
+  const [rawImportRows, setRawImportRows] = useState<Array<Record<string, any>>>([]);
+  const [colMap, setColMap] = useState<{
+    business: string;
+    email: string;
+    website: string;
+    phone: string;
+    contact: string;
+    industry: string;
+    city: string;
+  }>({ business: "", email: "", website: "", phone: "", contact: "", industry: "", city: "" });
+  const [showColMapper, setShowColMapper] = useState(false);
+
+  // Signatures & Per-Lead Personalization
+  const [signatures, setSignatures] = useState<any[]>([]);
+  const [selectedSignatureId, setSelectedSignatureId] = useState<string>("");
+  const [customSignatureText, setCustomSignatureText] = useState<string>("");
+  const [personalizingBatch, setPersonalizingBatch] = useState<boolean>(false);
 
   const getAuthHeaders = (): Record<string, string> => {
     const headers: Record<string, string> = {
@@ -226,64 +257,160 @@ function ColdEmailContent() {
     }
   };
 
+  const parseRowsWithMapping = (
+    rawRows: Array<Record<string, any>>,
+    mapping: { business: string; email: string; website: string; phone: string; contact: string; industry: string; city: string },
+    filename: string,
+    allHeaders: string[]
+  ) => {
+    const parsed: LeadItem[] = [];
+    const seenEmails = new Set<string>();
+    let duplicatesRemoved = 0;
+    let missingEmail = 0;
+    let invalidEmail = 0;
+    let rowSeq = 1;
+
+    for (const r of rawRows) {
+      const getVal = (col: string) => (col && r[col] !== undefined ? String(r[col] ?? "").trim() : "");
+      const norm: Record<string, string> = {};
+      for (const [k, v] of Object.entries(r)) {
+        norm[k.toLowerCase().replace(/[^a-z0-9]/g, "")] = String(v ?? "").trim();
+      }
+
+      const businessName =
+        getVal(mapping.business) ||
+        norm.businessname ||
+        norm.companyname ||
+        norm.organizationname ||
+        norm.currentcompany ||
+        norm.company ||
+        norm.fullname ||
+        norm.name ||
+        "";
+      const contactName =
+        getVal(mapping.contact) ||
+        norm.contactname ||
+        norm.fullname ||
+        [norm.firstname, norm.lastname].filter(Boolean).join(" ") ||
+        "";
+      const emailRaw =
+        getVal(mapping.email) ||
+        norm.email ||
+        norm.workemail ||
+        norm.primaryemail ||
+        norm.businessemail ||
+        norm.email1value ||
+        norm.contactemail ||
+        norm.emailaddress ||
+        "";
+      const email = emailRaw.trim();
+      const phone = getVal(mapping.phone) || norm.normalizedphone || norm.phonenumber || norm.phone1value || norm.phone || "";
+      const website = getVal(mapping.website) || norm.website || norm.companywebsite || norm.publicbusinesswebsite || norm.websiteurl || norm.domain || "";
+      if (!businessName && !email && !phone && !website) continue;
+
+      if (!email || /^(not found|missing|n\/a|-)$/i.test(email)) {
+        missingEmail++;
+      } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/i.test(email)) {
+        invalidEmail++;
+      } else {
+        const lowerEmail = email.toLowerCase();
+        if (seenEmails.has(lowerEmail)) {
+          duplicatesRemoved++;
+          continue;
+        }
+        seenEmails.add(lowerEmail);
+      }
+
+      const personalizedSubject = norm.personalizedsubject || norm.subject || norm.emailsubject || "";
+      const personalizedBody = norm.personalizedemailbody || norm.personalizedbody || norm.emailbody || norm.message || "";
+
+      parsed.push({
+        id: -(100000 + rowSeq++),
+        business_name: businessName || contactName || email || website || "Imported Business",
+        contact_name: contactName || undefined,
+        email,
+        phone,
+        website,
+        city: getVal(mapping.city) || norm.city || norm.location || "",
+        country: norm.country || "",
+        industry: getVal(mapping.industry) || norm.originalkeyword || norm.keyword || norm.businesscategory || norm.industry || norm.headline || "",
+        snippet: norm.about || norm.headline || norm.description || norm.reviewsummary || "",
+        linkedin_url: norm.linkedinprofileurl || norm.linkedinurl || norm.profileurl || "",
+        google_maps_url: norm.googlemapsurl || norm.mapsurl || "",
+        personalized_subject: personalizedSubject,
+        personalized_body: personalizedBody,
+        source_origin: "IMPORTED",
+      });
+    }
+
+    setImportedLeads(parsed);
+    setImportedFilename(filename);
+    setSourceTab("IMPORTED");
+    const eligibleIds = parsed.filter((l) => isEmailEligible(l)).map((l) => l.id);
+    setSelectedLeadIds(eligibleIds);
+    const hasDrafts = parsed.some((l) => Boolean(l.personalized_subject && l.personalized_body));
+    if (hasDrafts) setUseImportedCopyWhenAvailable(true);
+    setImportStats({
+      totalRows: rawRows.length,
+      validUnique: eligibleIds.length,
+      duplicatesRemoved,
+      missingEmail,
+      invalidEmail,
+      detectedColumns: allHeaders.slice(0, 12),
+    });
+    setToastType("success");
+    setToastMsg(
+      `Imported ${parsed.length} rows from "${filename}": ${eligibleIds.length} valid unique emails, ${duplicatesRemoved} duplicate(s) removed, ${missingEmail} missing email, ${invalidEmail} invalid email.`
+    );
+  };
+
   const handleUploadSheet = async (file: File | null) => {
     if (!file) return;
     try {
       const buf = await file.arrayBuffer();
       const wb = XLSX.read(buf, { type: "array" });
-      const parsed: LeadItem[] = [];
-      let rowSeq = 1;
+      const combinedRaw: Array<Record<string, any>> = [];
+      let firstHeaders: string[] = [];
+
       for (const sheetName of wb.SheetNames) {
         if (sheetName.toLowerCase().includes("summary") || sheetName.toLowerCase().includes("error")) continue;
         const ws = wb.Sheets[sheetName];
         if (!ws) continue;
         const rawRows = XLSX.utils.sheet_to_json<Record<string, any>>(ws, { defval: "" });
-        for (const r of rawRows) {
-          const norm: Record<string, string> = {};
-          for (const [k, v] of Object.entries(r)) {
-            norm[k.toLowerCase().replace(/[^a-z0-9]/g, "")] = String(v ?? "").trim();
-          }
-          const businessName =
-            norm.businessname || norm.companyname || norm.company || norm.name || "";
-          const email =
-            norm.email || norm.primaryemail || norm.businessemail || norm.contactemail || norm.emailaddress || "";
-          const phone = norm.normalizedphone || norm.phonenumber || norm.phone || "";
-          const website = norm.website || norm.websiteurl || norm.domain || "";
-          if (!businessName && !email && !phone && !website) continue;
-          const personalizedSubject = norm.personalizedsubject || norm.subject || norm.emailsubject || "";
-          const personalizedBody =
-            norm.personalizedemailbody || norm.personalizedbody || norm.emailbody || norm.message || "";
-          parsed.push({
-            id: -(100000 + rowSeq++),
-            business_name: businessName || email || website || "Imported Business",
-            email,
-            phone,
-            website,
-            city: norm.city || "",
-            country: norm.country || "",
-            industry: norm.originalkeyword || norm.keyword || norm.businesscategory || norm.industry || "",
-            personalized_subject: personalizedSubject,
-            personalized_body: personalizedBody,
-            source_origin: "IMPORTED",
-          });
+        if (rawRows.length > 0 && firstHeaders.length === 0) {
+          firstHeaders = Object.keys(rawRows[0]);
         }
+        combinedRaw.push(...rawRows);
       }
-      if (parsed.length === 0) {
+
+      if (combinedRaw.length === 0) {
         setToastType("error");
-        setToastMsg("No valid business rows found in the uploaded XLSX/CSV file.");
+        setToastMsg("No valid rows found in the uploaded XLSX/CSV file.");
         return;
       }
-      setImportedLeads(parsed);
-      setImportedFilename(file.name);
-      setSourceTab("IMPORTED");
-      const eligibleIds = parsed.filter((l) => isEmailEligible(l)).map((l) => l.id);
-      setSelectedLeadIds(eligibleIds);
-      const hasDrafts = parsed.some((l) => Boolean(l.personalized_subject && l.personalized_body));
-      if (hasDrafts) setUseImportedCopyWhenAvailable(true);
-      setToastType("success");
-      setToastMsg(
-        `Imported ${parsed.length} rows from "${file.name}" (${eligibleIds.length} email-eligible${hasDrafts ? ", with individualized drafts preserved" : ""}).`
-      );
+
+      const pickCol = (patterns: RegExp[]) => {
+        for (const p of patterns) {
+          const hit = firstHeaders.find((h) => p.test(h.trim()));
+          if (hit) return hit;
+        }
+        return "";
+      };
+
+      const detected = {
+        business: pickCol([/^business[\s_-]*name$/i, /^company([\s_-]*name)?$/i, /^organization[\s_-]*name$/i, /^current[\s_-]*company$/i, /^full[\s_-]*name$/i, /^name$/i]),
+        email: pickCol([/^email$/i, /^work[\s_-]*email$/i, /^business[\s_-]*email$/i, /^primary[\s_-]*email$/i, /^email\s*1\s*-\s*value$/i, /email/i]),
+        website: pickCol([/^website$/i, /^company[\s_-]*website$/i, /^public[\s_-]*business[\s_-]*website$/i, /^domain$/i, /website/i]),
+        phone: pickCol([/^normalized[\s_-]*phone$/i, /^phone[\s_-]*number$/i, /^phone\s*1\s*-\s*value$/i, /^phone$/i, /phone/i]),
+        contact: pickCol([/^contact[\s_-]*person$/i, /^contact[\s_-]*name$/i, /^full[\s_-]*name$/i, /^first[\s_-]*name$/i]),
+        industry: pickCol([/^business[\s_-]*category$/i, /^industry$/i, /^original[\s_-]*keyword$/i, /^keyword$/i, /^headline$/i]),
+        city: pickCol([/^city$/i, /^location$/i]),
+      };
+
+      setRawImportHeaders(firstHeaders);
+      setRawImportRows(combinedRaw);
+      setColMap(detected);
+      parseRowsWithMapping(combinedRaw, detected, file.name, firstHeaders);
     } catch (e: any) {
       setToastType("error");
       setToastMsg(e?.message || "Failed to parse uploaded XLSX/CSV file.");
@@ -338,12 +465,35 @@ function ColdEmailContent() {
     } catch {}
   };
 
+  const fetchSignatures = async () => {
+    try {
+      const res = await fetch("/api/signatures", { headers: getAuthHeaders() });
+      const data = await res.json().catch(() => ({}));
+      const list = Array.isArray(data?.signatures) ? data.signatures : [];
+      setSignatures(list);
+      const def = list.find((s: any) => s.is_default) || list[0];
+      if (def) {
+        setSelectedSignatureId(String(def.id));
+        const textSig = [
+          def.full_name,
+          [def.job_title, def.company_name].filter(Boolean).join(" | "),
+          def.phone ? `Tel: ${def.phone}` : "",
+          def.website || "",
+        ]
+          .filter(Boolean)
+          .join("\n");
+        setCustomSignatureText(def.plain_text || textSig || "");
+      }
+    } catch {}
+  };
+
   useEffect(() => {
     fetchSenderStatus();
     fetchLeads();
     fetchHistory();
     fetchTemplates();
     fetchSuppressions();
+    fetchSignatures();
     // Auto-load persistent cross-search selections
     fetch("/api/selections", { headers: getAuthHeaders() })
       .then((r) => (r.ok ? r.json() : null))
@@ -471,26 +621,26 @@ function ColdEmailContent() {
     }
   };
 
-  // Render personalized template for a specific lead
+  // Render personalized template for a specific lead (never fabricates personal name from business title)
   const renderTemplate = (text: string, lead: LeadItem) => {
-    const businessName = lead.business_name || "Company";
-    const firstName = businessName.split(/\s+/)[0] || "Business Owner";
-    const senderName = senderAccount?.sender_name || user?.full_name || "USMAN AI GTM";
+    const businessName = lead.business_name || "your company";
+    const contactName = (lead.contact_name || "").trim();
+    const firstName = contactName ? contactName.split(/\s+/)[0] : "there";
+    const senderName = senderAccount?.sender_name || user?.full_name || "Our Team";
     const serviceName = "B2B Growth & Lead Solutions";
 
     let rendered = text
       .replace(/\{\{first_name\}\}/gi, firstName)
       .replace(/\{\{business_name\}\}/gi, businessName)
       .replace(/\{\{company_name\}\}/gi, businessName)
-      .replace(/\{\{contact_name\}\}/gi, firstName)
-      .replace(/\{\{city\}\}/gi, lead.city || "your region")
+      .replace(/\{\{contact_name\}\}/gi, contactName || "there")
+      .replace(/\{\{city\}\}/gi, lead.city || "your area")
       .replace(/\{\{country\}\}/gi, lead.country || "")
-      .replace(/\{\{industry\}\}/gi, lead.industry || "industry")
+      .replace(/\{\{industry\}\}/gi, lead.industry || "your sector")
       .replace(/\{\{website\}\}/gi, lead.website || "")
       .replace(/\{\{service_name\}\}/gi, serviceName)
       .replace(/\{\{sender_name\}\}/gi, senderName);
 
-    // Strict Anti-Glitch Cleanup: strip any leftover unresolved placeholders
     rendered = rendered
       .replace(/\{\{[^}]+\}\}/g, "")
       .replace(/\[(?:Business Name|Contact Name|Name|Your Name|Company Name|Sender Name|Title|Service Name)\]/gi, "");
@@ -499,16 +649,94 @@ function ColdEmailContent() {
   };
 
   const resolveSubjectAndBodyForLead = (lead: LeadItem): { subject: string; body: string } => {
-    if (useImportedCopyWhenAvailable && lead.personalized_subject && lead.personalized_body) {
-      return {
-        subject: lead.personalized_subject.trim(),
-        body: lead.personalized_body.trim(),
-      };
+    const base =
+      useImportedCopyWhenAvailable && lead.personalized_subject && lead.personalized_body
+        ? {
+            subject: lead.personalized_subject.trim(),
+            body: lead.personalized_body.trim(),
+          }
+        : {
+            subject: renderTemplate(subject, lead),
+            body: renderTemplate(bodyText, lead),
+          };
+    const sigBlock = customSignatureText.trim();
+    if (sigBlock && !base.body.includes(sigBlock)) {
+      return { subject: base.subject, body: `${base.body}\n\n${sigBlock}` };
     }
-    return {
-      subject: renderTemplate(subject, lead),
-      body: renderTemplate(bodyText, lead),
-    };
+    return base;
+  };
+
+  const handlePersonalizeSelectedLeads = async () => {
+    if (isLocked) {
+      alert("Account locked. Please complete subscription activation first.");
+      return;
+    }
+    const targets = combinedPool.filter((l) => selectedLeadIds.includes(l.id) && isEmailEligible(l)).slice(0, 25);
+    if (targets.length === 0) {
+      setToastType("info");
+      setToastMsg("Select at least one valid email-eligible lead first.");
+      return;
+    }
+    setPersonalizingBatch(true);
+    setToastMsg(null);
+    try {
+      const wsIds = targets.filter((t) => t.id > 0).map((t) => t.id);
+      const inline = targets.map((t) => ({
+        id: t.id > 0 ? t.id : undefined,
+        business_name: t.business_name,
+        email: t.email,
+        website: t.website,
+        city: t.city,
+        country: t.country,
+        industry: t.industry,
+        snippet: t.snippet,
+        contact_name: t.contact_name,
+      }));
+      const res = await fetch("/api/leads/personalize", {
+        method: "POST",
+        headers: getAuthHeaders(),
+        body: JSON.stringify({
+          ...(wsIds.length > 0 && wsIds.length === targets.length ? { lead_ids: wsIds } : { leads: inline }),
+          output_language: outputLanguage,
+          tone: emailTone,
+          instruction: assistantInstruction.trim() || undefined,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setToastType("error");
+        setToastMsg(data?.error || data?.detail || "Per-lead AI personalization failed.");
+        return;
+      }
+      const results: any[] = Array.isArray(data?.results) ? data.results : [];
+      const applyDrafts = (arr: LeadItem[]) =>
+        arr.map((item) => {
+          const hit = results.find(
+            (r) =>
+              (r.lead_id && item.id > 0 && Number(r.lead_id) === item.id) ||
+              (r.email && item.email && String(r.email).toLowerCase() === item.email.toLowerCase())
+          );
+          if (!hit) return item;
+          return {
+            ...item,
+            personalized_subject: hit.personalized_subject || item.personalized_subject,
+            personalized_body: hit.personalized_body || item.personalized_body,
+            personalization_status: hit.personalization_status || "Generated",
+          };
+        });
+      setLeads((prev) => applyDrafts(prev));
+      setImportedLeads((prev) => applyDrafts(prev));
+      setUseImportedCopyWhenAvailable(true);
+      setToastType("success");
+      setToastMsg(
+        `Generated individualized AI drafts for ${results.length} selected lead(s) grounded in each company's real data.`
+      );
+    } catch (e: any) {
+      setToastType("error");
+      setToastMsg(e?.message || "Failed to personalize selected leads.");
+    } finally {
+      setPersonalizingBatch(false);
+    }
   };
 
   // Generate personalized email draft using Business Profile + pasted instruction & auto-save template to customer workspace
@@ -946,8 +1174,48 @@ ${draftObj.signature || "Best regards,\n{{sender_name}}"}`
               className="w-full text-[11px] file:mr-2.5 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-[11px] file:font-bold file:bg-emerald-600 file:text-white hover:file:bg-emerald-500 cursor-pointer text-slate-400"
             />
             {importedFilename && (
-              <div className="text-[10px] text-emerald-300 font-mono truncate">
-                Loaded: {importedFilename} ({importedLeads.length} rows)
+              <div className="space-y-2 pt-1">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-emerald-300 font-mono">
+                  <span className="truncate">Loaded: {importedFilename}</span>
+                  <button
+                    type="button"
+                    onClick={() => setShowColMapper((v) => !v)}
+                    className="text-blue-300 underline font-sans cursor-pointer"
+                  >
+                    {showColMapper ? "Hide Column Mapping" : "Map Columns"}
+                  </button>
+                </div>
+                {importStats && (
+                  <div className="grid grid-cols-4 gap-1 text-[10px] text-center">
+                    <div className="rounded bg-black/30 px-1.5 py-1"><strong className="text-white block">{importStats.validUnique}</strong>Valid</div>
+                    <div className="rounded bg-black/30 px-1.5 py-1"><strong className="text-amber-300 block">{importStats.duplicatesRemoved}</strong>Dupes</div>
+                    <div className="rounded bg-black/30 px-1.5 py-1"><strong className="text-slate-400 block">{importStats.missingEmail}</strong>No Email</div>
+                    <div className="rounded bg-black/30 px-1.5 py-1"><strong className="text-rose-300 block">{importStats.invalidEmail}</strong>Invalid</div>
+                  </div>
+                )}
+                {showColMapper && rawImportHeaders.length > 0 && (
+                  <div className="rounded-lg border border-white/10 bg-black/40 p-2.5 grid grid-cols-2 gap-2 text-[10px]">
+                    {(["business", "email", "website", "phone", "contact", "city"] as const).map((fieldKey) => (
+                      <div key={fieldKey}>
+                        <label className="block text-slate-400 capitalize mb-0.5">{fieldKey} column</label>
+                        <select
+                          value={colMap[fieldKey]}
+                          onChange={(e) => {
+                            const updated = { ...colMap, [fieldKey]: e.target.value };
+                            setColMap(updated);
+                            parseRowsWithMapping(rawImportRows, updated, importedFilename, rawImportHeaders);
+                          }}
+                          className="w-full rounded border border-white/10 bg-[#0c1017] px-1.5 py-1 text-white"
+                        >
+                          <option value="">(Auto / None)</option>
+                          {rawImportHeaders.map((h) => (
+                            <option key={h} value={h}>{h}</option>
+                          ))}
+                        </select>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -1088,12 +1356,22 @@ ${draftObj.signature || "Best regards,\n{{sender_name}}"}`
                 <span>AI &amp; Templates</span>
               </button>
               <button
+                type="button"
+                onClick={() => void handlePersonalizeSelectedLeads()}
+                disabled={personalizingBatch || selectedLeadIds.length === 0}
+                className="px-3 py-1.5 text-xs font-semibold text-emerald-300 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 rounded-xl transition-all flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                title="Generate individual company-researched subject & body for each selected lead (up to 25 per batch)"
+              >
+                <Sparkles className={`h-3.5 w-3.5 ${personalizingBatch ? "animate-spin" : ""}`} />
+                <span>{personalizingBatch ? "Personalizing..." : "Personalize Selected"}</span>
+              </button>
+              <button
                 onClick={() => handlePersonalizedDraft()}
                 disabled={aiGenerating || (combinedPool.length === 0 && !assistantInstruction.trim())}
                 className="px-3 py-1.5 text-xs font-semibold text-purple-300 bg-purple-500/10 hover:bg-purple-500/20 border border-purple-500/20 rounded-xl transition-all flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
               >
                 <Sparkles className={`h-3.5 w-3.5 ${aiGenerating ? "animate-spin" : ""}`} />
-                <span>{aiGenerating ? "Drafting..." : "AI Draft"}</span>
+                <span>{aiGenerating ? "Drafting..." : "Template Draft"}</span>
               </button>
             </div>
           </div>
@@ -1230,10 +1508,52 @@ ${draftObj.signature || "Best regards,\n{{sender_name}}"}`
               Email Body (Plain Text / Natural Formatting)
             </label>
             <textarea
-              rows={8}
+              rows={7}
               value={bodyText}
               onChange={(e) => setBodyText(e.target.value)}
               className="w-full rounded-xl border border-white/10 bg-white/[0.03] p-3 text-xs text-white placeholder-slate-500 focus:border-blue-500 focus:outline-none font-sans leading-relaxed"
+            />
+          </div>
+
+          {/* Editable Signature Selector */}
+          <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-3 space-y-2 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <label className="font-semibold text-slate-300 text-[11px]">Email Signature Append</label>
+              <select
+                value={selectedSignatureId}
+                onChange={(e) => {
+                  setSelectedSignatureId(e.target.value);
+                  const found = signatures.find((s) => String(s.id) === e.target.value);
+                  if (found) {
+                    const txt = [
+                      found.full_name,
+                      [found.job_title, found.company_name].filter(Boolean).join(" | "),
+                      found.phone ? `Tel: ${found.phone}` : "",
+                      found.website || "",
+                    ]
+                      .filter(Boolean)
+                      .join("\n");
+                    setCustomSignatureText(found.plain_text || txt || "");
+                  } else {
+                    setCustomSignatureText("");
+                  }
+                }}
+                className="rounded-lg border border-white/10 bg-[#0c1017] px-2.5 py-1 text-[11px] text-white"
+              >
+                <option value="">No signature appended</option>
+                {signatures.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name} {s.is_default ? "(Default)" : ""}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <textarea
+              rows={2}
+              value={customSignatureText}
+              onChange={(e) => setCustomSignatureText(e.target.value)}
+              placeholder="Optional editable sign-off signature appended to outbound emails..."
+              className="w-full rounded-lg border border-white/10 bg-black/30 px-2.5 py-1.5 text-[11px] text-slate-200"
             />
           </div>
 

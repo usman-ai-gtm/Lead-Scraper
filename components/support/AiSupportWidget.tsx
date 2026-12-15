@@ -22,10 +22,10 @@ export function AiSupportWidget() {
     {
       id: "welcome",
       sender: "assistant",
-      text: "👋 Hi! I am the **USMAN AI Growth Assistant**.\n\nAsk me anything about discovering B2B leads, connecting Gmail, or activating your subscription ($25 Basic or $100/Yr Annual Pro)!",
+      text: "👋 Hi! I am the **USMAN AI Growth Assistant**.\n\nAsk me anything about discovering B2B leads, connecting Gmail, or activating your plan (Starter $9/mo · Professional $19/mo · Business $49/mo · Agency $99+/mo — plus PKR & Annual options)!",
       time: "Just now",
       actions: [
-        { label: "Pricing ($25 vs $100)", url: "/pricing" },
+        { label: "View Pricing Plans", url: "/pricing" },
         { label: "WhatsApp Activation", url: "https://wa.me/923174383702?text=Hi%20Usman%2C%20I%20want%20to%20activate%20my%20subscription" },
       ],
     },
@@ -35,7 +35,7 @@ export function AiSupportWidget() {
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   const starterChips = [
-    "💰 Basic ($25) vs Annual Pro ($100/Yr)",
+    "💰 Starter vs Professional vs Business",
     "🔒 How to activate account?",
     "✉️ Connecting Gmail OAuth",
     "🔍 How search works",
@@ -56,10 +56,10 @@ export function AiSupportWidget() {
       {
         id: "welcome",
         sender: "assistant",
-        text: "👋 Hi! I am the **USMAN AI Growth Assistant**.\n\nAsk me anything about discovering B2B leads, Google Maps scraping, connecting Gmail, or activating your subscription ($25 Basic or $100/Yr Annual Pro)!",
+        text: "👋 Hi! I am the **USMAN AI Growth Assistant**.\n\nAsk me anything about discovering B2B leads, connecting Gmail, or activating your plan (Starter $9/mo · Professional $19/mo · Business $49/mo · Agency $99+/mo — plus PKR & Annual options)!",
         time: "Just now",
         actions: [
-          { label: "Pricing ($25 vs $100)", url: "/pricing" },
+          { label: "View Pricing Plans", url: "/pricing" },
           { label: "WhatsApp Activation", url: "https://wa.me/923174383702?text=Hi%20Usman%2C%20I%20want%20to%20activate%20my%20subscription" },
         ],
       },

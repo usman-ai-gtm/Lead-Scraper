@@ -8,7 +8,6 @@ import {
   ExternalLink, Bot, User, Check, Copy, ArrowRight, ShieldCheck,
   PhoneCall, Zap, Building2, HelpCircle
 } from "lucide-react";
-import { VoiceCaptureButton, VoiceCaptureResult } from "@/components/voice/VoiceCaptureButton";
 
 interface Conversation {
   id: string;
@@ -479,46 +478,10 @@ function AssistantContent() {
                   }
                 }}
                 rows={2}
-                placeholder="Ask about your Business Profile, today's leads, search queries, or speak in English, Urdu, German, Arabic..."
+                placeholder="Ask about your Business Profile, today's leads, search queries, or write in English, Urdu, German, Arabic..."
                 className="w-full rounded-xl border border-white/10 bg-white/[0.03] p-3 text-xs text-white placeholder-slate-500 focus:border-purple-500 focus:outline-none resize-none leading-relaxed"
               />
             </div>
-
-            <VoiceCaptureButton
-              compact
-              label="Voice"
-              applyButtonLabel="Send Message"
-              disabled={isSending}
-              onLiveTranscript={(txt) => setInputText(txt)}
-              onCaptureComplete={async (cap: VoiceCaptureResult) => {
-                if (cap.transcript) setInputText(cap.transcript);
-                if (!cap.transcript && !cap.audioBase64) return;
-                setIsSending(true);
-                const previewText = cap.transcript || "[Voice input]";
-                setMessages((prev) => [...prev, { role: "user", content: previewText }]);
-                setInputText("");
-                try {
-                  const res = await fetch("/api/assistant/chat", {
-                    method: "POST",
-                    headers: getAuthHeaders(),
-                    body: JSON.stringify({
-                      message: cap.transcript || "",
-                      audioBase64: cap.transcript ? undefined : cap.audioBase64,
-                      audioMime: cap.transcript ? undefined : cap.audioMime,
-                      conversation_id: activeConvId,
-                    }),
-                  });
-                  const data = await res.json();
-                  if (data.conversation_id && !activeConvId) setActiveConvId(data.conversation_id);
-                  if (data.language) setActiveLanguage(data.language);
-                  setMessages((prev) => [
-                    ...prev,
-                    { role: "assistant", content: data.reply || "Processed voice request.", suggested_actions: data.suggested_actions || [] },
-                  ]);
-                } catch {}
-                setIsSending(false);
-              }}
-            />
 
             <button
               type="button"

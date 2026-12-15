@@ -17,7 +17,7 @@ import {
 import { consumeFree48hFeatureQuota, getClientFree48hStatus } from "@/lib/free-48h";
 import {
   MapsJobPayload,
-  resolveSerperKey,
+  resolveSerperKeyAsync,
   parseContactRequirement,
   parseMapsCountriesAndCities,
   buildInitialMapsQueue,
@@ -180,10 +180,10 @@ export async function POST(req: Request) {
         );
       }
 
-      const serperKey = resolveSerperKey();
+      const serperKey = await resolveSerperKeyAsync();
       if (!serperKey) {
         return NextResponse.json(
-          { status: "error", message: "Search provider key (SERPER_API_KEY) is not configured." },
+          { status: "error", message: "Google Maps discovery service is temporarily unavailable." },
           { status: 503 }
         );
       }
@@ -303,9 +303,9 @@ export async function POST(req: Request) {
       let payload: MapsJobPayload =
         typeof jobRow.job_payload === "string" ? JSON.parse(jobRow.job_payload) : (jobRow.job_payload || {});
 
-      const serperKey = resolveSerperKey();
+      const serperKey = await resolveSerperKeyAsync();
       if (!serperKey) {
-        await completeActiveSearchJob(jobId, "FAILED", payload.eligible_count || 0, payload.search_record_id, "Search provider not configured");
+        await completeActiveSearchJob(jobId, "FAILED", payload.eligible_count || 0, payload.search_record_id, "Discovery service unavailable");
         const updated = await getActiveSearchJobById(jobId, workspaceId);
         return NextResponse.json({ status: "success", job: serializeJob(updated) });
       }
@@ -396,12 +396,17 @@ export async function POST(req: Request) {
               city: payload.specific_cities_enabled
                 ? payload.cities.map((c) => c.city).slice(0, 5).join(", ")
                 : "",
-              sources: ["Google Maps (Serper Places)"],
+              sources: ["Google Maps Listings"],
               requested_quantity: payload.requested_quantity,
               search_record_id: payload.search_record_id,
             },
             stepRes.newLeads
           );
+          try {
+            const { requireV3Feature, consumeV3Quota } = await import("@/lib/v3-entitlements");
+            const g = await requireV3Feature(req, "google_maps", { routePath: "/api/leads/maps/job" });
+            if (g.access) await consumeV3Quota(g.access, "monthly_leads", stepRes.newLeads.length).catch(() => {});
+          } catch {}
           if (activeTrial?.isActive && activeTrial.entitlementId && activeTrial.windowNumber) {
             await consumeFree48hFeatureQuota(
               activeTrial.entitlementId,

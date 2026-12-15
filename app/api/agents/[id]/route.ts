@@ -97,13 +97,13 @@ export async function POST(req: Request, { params }: { params: { id: string } })
     if (approve && ex.pending_action_json?.action === "create_crm_deal") {
       await sql
         .query(
-          `INSERT INTO crm_deals (workspace_id, title, stage, amount, probability, owner, created_at)
-           VALUES ($1, $2, $3, $4, 60, $5, NOW()::text)`,
+          `INSERT INTO crm_deals (workspace_id, title, stage, amount, currency, probability, expected_value, owner, source, payment_status, is_manual, is_legacy_unverified, created_at, updated_at)
+           VALUES ($1, $2, $3, $4, 'USD', 60, 0, $5, 'AI Agent Proposal', 'UNPAID', FALSE, FALSE, NOW()::text, NOW()::text)`,
           [
             gate.access.workspaceId,
             ex.pending_action_json.deal_title || "AI Agent Proposed Opportunity",
             ex.pending_action_json.stage || "Qualified",
-            Number(ex.pending_action_json.amount || 2000),
+            Number(ex.pending_action_json.amount || 0),
             owns[0].name,
           ]
         )

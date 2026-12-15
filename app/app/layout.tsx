@@ -11,7 +11,7 @@ import {
   Shield, Users2, SlidersHorizontal, Activity, LogOut,
   Menu, X, Sparkles, Bell, CheckCircle2, Mail, Send,
   Briefcase, History, CreditCard, Receipt, MessageCircle, AlertCircle, MapPin, RefreshCw, StopCircle,
-  BarChart3, FileSignature, Layers, Lock, Building2, Split, GitBranch, Bot, Plug, MailCheck, MessageSquareWarning, Crown, FileSpreadsheet, Megaphone
+  BarChart3, FileSignature, Layers, Lock, Building2, Split, GitBranch, Bot, Plug, MailCheck, MessageSquareWarning, Crown, FileSpreadsheet, Globe
 } from "lucide-react";
 
 interface NavItem {
@@ -134,13 +134,12 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     }
   }, [user, loading, router, pathname]);
 
-  // Re-validate authoritative DB subscription & session version immediately on navigation
+  // Load initial notifications cleanly when session initializes (avoid spamming refreshUser on every navigation)
   useEffect(() => {
     if (user?.id) {
-      void refreshUser();
       void loadNotifications();
     }
-  }, [pathname, user?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [user?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!user?.id) return;
@@ -162,7 +161,14 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, []);
 
-  // Client Navigation Items (Simplified & aligned with entitlements)
+  const userPlanUpper = String((user as any)?.plan || "").toUpperCase();
+  const hasAgencyAccess = isTrueMasterOwner || (userPlanUpper === "AGENCY" && (user as any)?.features?.team_workspaces !== false);
+  const hasDistributorAccess =
+    isTrueMasterOwner ||
+    Boolean((user as any)?.features?.lead_distribution) ||
+    Boolean((user as any)?.features?.lead_distribution_studio);
+
+  // Client Navigation Items (Streamlined & strictly entitlement-gated)
   const clientNav: NavItem[] = [
     { name: "Dashboard", href: "/app", icon: LayoutDashboard },
     { name: "Business Profile", href: "/app/business-profile", icon: Briefcase },
@@ -179,23 +185,36 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     { name: "Email Accounts", href: "/app/accounts", icon: Mail },
     { name: "Gmail Health", href: "/app/gmail-health", icon: MailCheck },
     { name: "Cold Email", href: "/app/outreach", icon: Send },
-    { name: "Campaign Studio", href: "/app/cold-campaigns", icon: Mail },
-    { name: "Inbound Studio", href: "/app/inbound", icon: Megaphone },
     { name: "Signature Studio", href: "/app/signatures", icon: FileSignature },
-    { name: "Lead Distributor", href: "/app/admin/lead-distribution", icon: Split },
+    ...(hasDistributorAccess ? [{ name: "Lead Distributor", href: "/app/admin/lead-distribution", icon: Split }] : []),
     { name: "Integrations & API", href: "/app/integrations", icon: Plug },
-    { name: "Agency Workspaces", href: "/app/workspaces", icon: Building2 },
+    ...(hasAgencyAccess ? [{ name: "Agency Workspaces", href: "/app/workspaces", icon: Building2 }] : []),
     { name: "Analytics", href: "/app/analytics", icon: BarChart3 },
     { name: "AI Assistant", href: "/app/assistant", icon: MessageCircle },
     { name: "Usage & Subscription", href: "/app/subscription", icon: CreditCard },
     ...(!isTrueMasterOwner && (user as any)?.features?.google_maps_research_studio
       ? [{ name: "Google Maps Research Studio", href: "/app/admin/maps-research", icon: MapPin }]
       : []),
+    ...(!isTrueMasterOwner && (user as any)?.features?.business_contact_enrichment_studio
+      ? [{ name: "Business Contact Enrichment Studio", href: "/app/admin/business-enrichment", icon: Building2 }]
+      : []),
+    ...(!isTrueMasterOwner && (user as any)?.features?.linkedin_research_studio
+      ? [{ name: "LinkedIn Research Studio", href: "/app/admin/linkedin-research", icon: Users2 }]
+      : []),
+    ...(!isTrueMasterOwner && (user as any)?.features?.linkedin_profile_enrichment
+      ? [{ name: "LinkedIn Profile Enrichment", href: "/app/admin/linkedin-enrichment", icon: Database }]
+      : []),
+    ...(!isTrueMasterOwner && (user as any)?.features?.whatsapp_contacts_management
+      ? [{ name: "Google Contacts Management Studio", href: "/app/admin/whatsapp-contacts", icon: MessageCircle }]
+      : []),
+    ...(!isTrueMasterOwner && (user as any)?.features?.software_buyer_discovery
+      ? [{ name: "Software Buyer Discovery Studio", href: "/app/admin/buyer-discovery", icon: Briefcase }]
+      : []),
+    ...(!isTrueMasterOwner && (user as any)?.features?.all_other_resources_research
+      ? [{ name: "All Other Resources", href: "/app/admin/other-resources", icon: Globe }]
+      : []),
     ...(!isTrueMasterOwner && (user as any)?.features?.google_sheets_mail_merge
       ? [{ name: "Google Sheets Mail Merge", href: "/app/admin/mail-merge", icon: FileSpreadsheet }]
-      : []),
-    ...(!isTrueMasterOwner && (user as any)?.features?.owner_live_research_studio
-      ? [{ name: "Live Research Studio", href: "/app/owner-research", icon: Lock }]
       : []),
   ];
 
@@ -206,11 +225,10 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       { name: "Google Maps Research Studio", href: "/app/admin/maps-research", icon: MapPin },
       { name: "LinkedIn Research Studio", href: "/app/admin/linkedin-research", icon: Users2 },
       { name: "LinkedIn Profile Enrichment", href: "/app/admin/linkedin-enrichment", icon: Database },
-      { name: "WhatsApp Contacts Management Studio", href: "/app/admin/whatsapp-contacts", icon: MessageCircle },
-      { name: "WhatsApp Number Verification Studio", href: "/app/admin/whatsapp-verification", icon: MessageCircle },
+      { name: "Google Contacts Management Studio", href: "/app/admin/whatsapp-contacts", icon: MessageCircle },
       { name: "Software Buyer Discovery Studio", href: "/app/admin/buyer-discovery", icon: Briefcase },
+      { name: "All Other Resources", href: "/app/admin/other-resources", icon: Globe },
       { name: "Google Sheets Mail Merge", href: "/app/admin/mail-merge", icon: FileSpreadsheet },
-      { name: "Live Research Studio", href: "/app/owner-research", icon: Lock },
     ]
     : [];
 
@@ -230,7 +248,6 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     { title: "Dashboard Overview", subtitle: "Command center and real workspace metrics", url: "/app", badge: "DASHBOARD" },
     { title: "Business Profile", subtitle: "Voice and text business setup wizard for smart matching", url: "/app/business-profile", badge: "PROFILE" },
     { title: "AI GTM Autopilot", subtitle: "End-to-end campaign planning, website audits, scoring, replies & daily report", url: "/app/autopilot", badge: "AUTOPILOT" },
-    { title: "Inbound Growth Studio", subtitle: "AI Content Studio, Free Audit Lead Magnet & Official WhatsApp Hub", url: "/app/inbound", badge: "INBOUND" },
     { title: "Automation Control Center", subtitle: "Unified GTM pipeline queue, strict email verification & campaign approvals", url: "/app/automation", badge: "AUTOMATION" },
     { title: "Find Leads", subtitle: "Extract public commercial contacts across countries & cities", url: "/app/leads", badge: "SEARCH" },
     { title: "Google Maps Leads", subtitle: "Live local Places search with website email & phone extraction", url: "/app/google-maps", badge: "MAPS" },
@@ -246,9 +263,9 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       { title: "Google Maps Research Studio", subtitle: "Research Tools: Keyword automation & full Maps URL collector", url: "/app/admin/maps-research", badge: "OWNER TOOL" },
       { title: "LinkedIn Research Studio", subtitle: "Research Tools (Module A): Discover indexed linkedin.com/in/ URLs via search operators", url: "/app/admin/linkedin-research", badge: "OWNER TOOL" },
       { title: "LinkedIn Profile Enrichment", subtitle: "Research Tools (Module B): Authorized profile metadata, company email & MX enrichment", url: "/app/admin/linkedin-enrichment", badge: "OWNER TOOL" },
-      { title: "WhatsApp Contacts Management Studio", subtitle: "Research Tools: Auto-sync phones, GTM 01+ IDs, duplicate links & Google Contacts CSV", url: "/app/admin/whatsapp-contacts", badge: "OWNER TOOL" },
-      { title: "WhatsApp Number Verification Studio", subtitle: "Research Tools: E.164 normalization, authorized verification, wa.me chat links & intelligence", url: "/app/admin/whatsapp-verification", badge: "OWNER TOOL" },
+      { title: "Google Contacts Management Studio", subtitle: "Research Tools: Google Contacts CSV/XLSX organizer, source sync & GTM IDs", url: "/app/admin/whatsapp-contacts", badge: "OWNER TOOL" },
       { title: "Software Buyer Discovery Studio", subtitle: "Research Tools: Discover SaaS buyers, investors & software houses with Buyer CRM", url: "/app/admin/buyer-discovery", badge: "OWNER TOOL" },
+      { title: "All Other Resources", subtitle: "Research Tools: Public business discovery across Google Search & social platforms", url: "/app/admin/other-resources", badge: "OWNER TOOL" },
       { title: "Google Sheets Mail Merge", subtitle: "Research Tools: Transactional CUT into Google Sheets for Gmail Mail Merge", url: "/app/admin/mail-merge", badge: "OWNER TOOL" },
       { title: "Client Accounts", subtitle: "Manage client workspaces, Monthly/Yearly plans, and limits", url: "/app/admin/clients", badge: "OWNER ADMIN" },
       { title: "Payments & Bank Verification", subtitle: "Configure Easypaisa, JazzCash, Meezan, Binance, Payoneer & approve proofs", url: "/app/admin/payments", badge: "OWNER ADMIN" },

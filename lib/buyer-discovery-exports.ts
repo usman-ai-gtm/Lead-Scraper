@@ -1,5 +1,6 @@
 import * as XLSX from "xlsx";
 import { sanitizeSpreadsheetCell, escapeCsvCell } from "@/lib/export-formatter";
+import { buildStandardPdfBuffer } from "@/lib/pdf-table-export";
 
 export type BuyerExportScope =
   | "all"
@@ -95,7 +96,7 @@ function safeUrl(raw?: string | null): string {
 
 export function generateBuyerExportBuffer(
   prospects: any[],
-  format: "csv" | "xlsx"
+  format: "csv" | "xlsx" | "pdf"
 ): { buffer: Buffer; mimeType: string; extension: string } {
   const rows = [
     Array.from(BUYER_EXPORT_HEADERS),
@@ -131,6 +132,41 @@ export function generateBuyerExportBuffer(
       buffer: Buffer.from("\uFEFF" + csvText, "utf8"),
       mimeType: "text/csv; charset=utf-8",
       extension: "csv",
+    };
+  }
+
+  if (format === "pdf") {
+    const pdfRows = prospects.map((p) => ({
+      company: p.company_name || "-",
+      qualification: `${p.qualification_type || "-"} (${p.qualification_score ?? 0})`,
+      stage: p.crm_status || "New",
+      phone: p.normalized_phone || p.primary_phone || "No public phone",
+      email: p.primary_email || "-",
+      website: p.website || "-",
+      geo: [p.city, p.country || p.geography_scope].filter(Boolean).join(", ") || "-",
+      category: p.company_category || "-",
+    }));
+    const buffer = buildStandardPdfBuffer({
+      title: "USMAN AI GTM — Software Buyer Discovery Prospects",
+      subtitle: "Verified Public Acquisition Signals, Phones, Emails & CRM Pipeline Stages",
+      filenamePrefix: "buyer_prospects",
+      orientation: "landscape",
+      columns: [
+        { header: "Company Name", key: "company", width: 42 },
+        { header: "Qualification", key: "qualification", width: 44 },
+        { header: "CRM Stage", key: "stage", width: 22 },
+        { header: "Phone", key: "phone", width: 32 },
+        { header: "Email", key: "email", width: 40 },
+        { header: "Website", key: "website", width: 40 },
+        { header: "Geography", key: "geo", width: 28 },
+        { header: "Category", key: "category", width: 34 },
+      ],
+      rows: pdfRows,
+    });
+    return {
+      buffer,
+      mimeType: "application/pdf",
+      extension: "pdf",
     };
   }
 

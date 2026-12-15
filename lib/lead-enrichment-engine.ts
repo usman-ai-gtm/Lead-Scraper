@@ -9,6 +9,7 @@
  */
 
 import { getNeonSql } from "@/lib/neon-db";
+import { resolveProviderKey } from "@/lib/provider-credentials";
 import { calculateLeadQualityScore, validateEmailSyntax } from "@/lib/lead-quality-engine";
 import { crawlWebsiteForContacts } from "@/lib/search-intelligence";
 import { lookupGleifEntity, lookupRdapDomainMeta } from "@/lib/free-sources";
@@ -33,7 +34,7 @@ export async function enrichLeadRecord(
 
   const businessName = (lead.business_name || "").trim();
   const location = [lead.city, lead.country].filter(Boolean).join(" ");
-  const serperKey = (process.env.SERPER_API_KEY || "").trim();
+  const serperKey = (await resolveProviderKey("serper", "SERPER_API_KEY")) || "";
 
   const updated = { ...lead };
   let existingEnrichment: Record<string, any> = {};

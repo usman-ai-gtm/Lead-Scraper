@@ -313,10 +313,13 @@ export function detectPhoneSpreadsheetColumns(headers: string[]): DetectedColumn
   };
 
   const phoneCandidates = cleanHeaders.filter((h) =>
-    /(phone|mobile|whatsapp|contact\s*number|telephone|\btel\b|\bcell\b)/i.test(h)
+    /(phone|mobile|whatsapp|contact\s*number|telephone|\btel\b|\bcell\b)/i.test(h) &&
+    !/\b(type|label|rel|notes?)\b/i.test(h)
   );
 
   const phone = pick([
+    /^phone\s*1\s*-\s*value$/i,
+    /^phone[\s_-]*value$/i,
     /^normalized[\s_-]*phone$/i,
     /^phone[\s_-]*number$/i,
     /^whatsapp[\s_-]*(number)?$/i,
@@ -325,21 +328,29 @@ export function detectPhoneSpreadsheetColumns(headers: string[]): DetectedColumn
     /^mobile([\s_-]*number)?$/i,
     /^contact[\s_-]*number$/i,
     /^telephone$/i,
-    /phone/i,
+    /phone\s*\d*\s*-\s*value/i,
     /mobile/i,
     /whatsapp/i,
     /\btel\b/i,
     /\bcell\b/i,
+    /phone/i,
   ]);
 
   const mapping: PhoneColumnMapping = {
     phone,
-    businessName: pick([/^business[\s_-]*name$/i, /^company([\s_-]*name)?$/i, /^full[\s_-]*name$/i, /^name$/i]),
+    businessName: pick([
+      /^organization[\s_-]*name$/i,
+      /^business[\s_-]*name$/i,
+      /^company([\s_-]*name)?$/i,
+      /^full[\s_-]*name$/i,
+      /^name$/i,
+      /^given[\s_-]*name$/i,
+    ]),
     businessCategory: pick([/^business[\s_-]*category$/i, /^category$/i, /^industry$/i, /^headline$/i]),
     country: pick([/^country$/i, /^nation$/i]),
     location: pick([/^city[\s_/-]*location$/i, /^location$/i, /^city$/i, /^business[\s_-]*address$/i, /^address$/i]),
     website: pick([/^website$/i, /^company[\s_-]*website$/i, /^public[\s_-]*business[\s_-]*website$/i, /^url$/i]),
-    email: pick([/^email$/i, /^business[\s_-]*email$/i, /^work[\s_-]*email$/i]),
+    email: pick([/^email\s*1\s*-\s*value$/i, /^email$/i, /^business[\s_-]*email$/i, /^work[\s_-]*email$/i]),
     googleMapsUrl: pick([/^google[\s_-]*maps[\s_-]*url$/i, /^maps[\s_-]*url$/i, /^full[\s_-]*maps[\s_-]*url$/i]),
     linkedinProfileUrl: pick([/^linkedin[\s_-]*(profile[\s_-]*)?url$/i, /^profile[\s_-]*url$/i]),
     keyword: pick([/^original[\s_-]*keyword$/i, /^keyword$/i, /^search[\s_-]*query$/i]),
@@ -421,7 +432,7 @@ export function parseUploadedPhoneSpreadsheet(
     };
   }
 
-  const wb = XLSX.read(buffer, { type: "buffer", raw: false });
+  const wb = XLSX.read(buffer, { type: "buffer", raw: ext === "csv" });
   const sheetName =
     wb.SheetNames.find((s) => /record|lead|url|profile|data|sheet1/i.test(s)) || wb.SheetNames[0];
   if (!sheetName) {

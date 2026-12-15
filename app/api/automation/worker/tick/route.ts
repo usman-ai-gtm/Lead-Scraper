@@ -31,7 +31,7 @@ export async function POST(req: Request) {
   let scopedWorkspaceId: number | null = null;
 
   if (!isInternalWorker) {
-    const gate = await requireV3Feature(req, "workflow_builder", { routePath: "/api/automation/worker/tick" });
+    const gate = await requireV3Feature(req, "automation_center", { routePath: "/api/automation/worker/tick" });
     if (!gate.allowed) {
       return NextResponse.json({ detail: gate.detail }, { status: gate.statusCode });
     }

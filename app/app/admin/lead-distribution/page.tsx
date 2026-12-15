@@ -219,7 +219,7 @@ export default function MasterOwnerLeadDistributionPage() {
     }
   };
 
-  const handleDownloadFile = async (distId: string, params: { type: "summary" | "slot"; slot?: number; format?: "xlsx" | "csv" }, filename: string) => {
+  const handleDownloadFile = async (distId: string, params: { type: "summary" | "slot"; slot?: number; format?: "xlsx" | "csv" | "pdf" }, filename: string) => {
     const qs = new URLSearchParams({
       distribution_id: distId,
       type: params.type,
@@ -606,19 +606,34 @@ export default function MasterOwnerLeadDistributionPage() {
                 Unique Leads Distributed: <strong className="text-emerald-300">{Number(activeDist.total_valid_leads || 0).toLocaleString()}</strong> · Duplicates Removed: <strong className="text-amber-300">{Number(activeDist.duplicates_removed || 0).toLocaleString()}</strong> · Suppressed/Invalid Skipped: <strong>{Number(activeDist.suppressed_skipped || 0).toLocaleString()}</strong> · Strategy: Equal Round-Robin (Zero Overlap)
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() =>
-                void handleDownloadFile(
-                  activeDist.id,
-                  { type: "summary" },
-                  `Distribution_Summary_${activeDist.id}.xlsx`
-                )
-              }
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold cursor-pointer"
-            >
-              <Download className="h-3.5 w-3.5" /> Export Distribution Summary (.xlsx)
-            </button>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  void handleDownloadFile(
+                    activeDist.id,
+                    { type: "summary", format: "xlsx" },
+                    `Distribution_Summary_${activeDist.id}.xlsx`
+                  )
+                }
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold cursor-pointer"
+              >
+                <Download className="h-3.5 w-3.5" /> Summary (.xlsx)
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  void handleDownloadFile(
+                    activeDist.id,
+                    { type: "summary", format: "pdf" },
+                    `Distribution_Summary_${activeDist.id}.pdf`
+                  )
+                }
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-rose-500/40 bg-rose-500/15 hover:bg-rose-500/25 text-rose-200 text-xs font-bold cursor-pointer"
+              >
+                <Download className="h-3.5 w-3.5" /> Summary (.pdf)
+              </button>
+            </div>
           </div>
 
           {/* Sender Assignment Buckets */}
@@ -665,6 +680,19 @@ export default function MasterOwnerLeadDistributionPage() {
                     className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-700 hover:bg-slate-800 text-[11px] font-semibold text-slate-200 cursor-pointer"
                   >
                     CSV
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void handleDownloadFile(
+                        activeDist.id,
+                        { type: "slot", slot: a.slot, format: "pdf" },
+                        `${a.label}_${activeDist.id}.pdf`
+                      )
+                    }
+                    className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg border border-rose-500/35 bg-rose-500/10 hover:bg-rose-500/20 text-[11px] font-semibold text-rose-200 cursor-pointer"
+                  >
+                    PDF
                   </button>
                   <button
                     type="button"
@@ -738,11 +766,11 @@ export default function MasterOwnerLeadDistributionPage() {
                 Created <strong>{handoffResult.created_count}</strong> draft campaign(s):{" "}
                 {handoffResult.campaigns.map((c: any) => `#${c.id} (${c.sender_label})`).join(", ")}
               </span>
-              <Link
-                href="/app/cold-campaigns"
+                <Link
+                href="/app/outreach"
                 className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold"
               >
-                Open Cold Email Studio <ArrowRight className="h-3.5 w-3.5" />
+                Open Cold Email <ArrowRight className="h-3.5 w-3.5" />
               </Link>
             </div>
           )}

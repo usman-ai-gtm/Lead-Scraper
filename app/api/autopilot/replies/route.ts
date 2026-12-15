@@ -147,8 +147,8 @@ export async function POST(req: Request) {
     } else {
       await sql
         .query(
-          `INSERT INTO crm_deals (workspace_id, title, stage, amount, currency, probability, owner, source, lead_id, created_at, updated_at)
-           VALUES ($1,$2,$3,1500,'USD',70,'AI Reply Intelligence','Reply Intelligence',$4,NOW()::text,NOW()::text)`,
+          `INSERT INTO crm_deals (workspace_id, title, stage, amount, currency, probability, expected_value, owner, source, payment_status, is_manual, is_legacy_unverified, lead_id, created_at, updated_at)
+           VALUES ($1,$2,$3,0,'USD',50,0,'AI Reply Intelligence','Reply Intelligence','UNPAID',FALSE,FALSE,$4,NOW()::text,NOW()::text)`,
           [wsId, `${businessName || leadRows?.[0]?.business_name || senderEmail} - Reply`, analysis.crmStage, leadId]
         )
         .catch(() => {});
@@ -156,20 +156,20 @@ export async function POST(req: Request) {
     crmUpdated = true;
   }
 
-  // Notify workspace owner on hot opportunities cleanly
+  // Notify workspace owner on hot opportunities cleanly using valid system_notifications schema
   if (["Interested", "Meeting Request", "Price Inquiry", "Needs More Information"].includes(analysis.classification)) {
-    await sql
-      .query(
-        `INSERT INTO system_notifications (user_id, workspace_id, title, message, type, created_at)
-         VALUES ($1, $2, $3, $4, 'opportunity', NOW())`,
-        [
-          userId,
-          wsId,
-          `Hot Prospect Reply (${analysis.classification})`,
-          `${businessName || senderEmail} replied: "${replyText.slice(0, 140)}"`,
-        ]
-      )
-      .catch(() => {});
+    const { createSystemNotification } = await import("@/lib/notifications-db");
+    await createSystemNotification({
+      workspaceId: wsId,
+      userId,
+      title: `Hot Prospect Reply (${analysis.classification})`,
+      message: `${businessName || senderEmail} replied: "${replyText.slice(0, 140)}"`,
+      type: "info",
+      category: "autopilot_reply",
+      link: "/app/autopilot",
+      refType: "email_reply",
+      refId: String(leadId || senderEmail),
+    }).catch(() => {});
   }
 
   const replyId = `rep_${crypto.randomBytes(6).toString("hex")}`;
