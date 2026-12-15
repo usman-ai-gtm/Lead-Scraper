@@ -11,7 +11,8 @@ import { getCitiesForCountry } from "@/lib/cities";
 import {
   Search, Database, Download, RefreshCw,
   Building2, Globe, Mail, Phone, CheckCircle2,
-  ExternalLink, ArrowRight, ShieldCheck, Layers, Sparkles, Lock, MessageCircle
+  ExternalLink, ArrowRight, ShieldCheck, Layers, Sparkles, Lock, MessageCircle,
+  History, Activity, Cpu, MapPin, Send, Gauge
 } from "lucide-react";
 
 const STANDARD_INDUSTRIES = [
@@ -55,6 +56,14 @@ export default function DashboardPage() {
     remaining_quota: 0,
     max_quota: 0,
   });
+  const [recentSearches, setRecentSearches] = useState<any[]>([]);
+  const [recentExports, setRecentExports] = useState<any[]>([]);
+  const [analyticsSummary, setAnalyticsSummary] = useState<{
+    searches_count: number;
+    new_leads_count: number;
+    campaigns_created: number;
+    replies_detected: number;
+  }>({ searches_count: 0, new_leads_count: 0, campaigns_created: 0, replies_detected: 0 });
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -76,9 +85,12 @@ export default function DashboardPage() {
   const fetchWorkspaceOverview = async () => {
     try {
       setRefreshing(true);
-      const [leadsRes, metricsRes] = await Promise.all([
+      const [leadsRes, metricsRes, searchesRes, exportsRes, dashRes] = await Promise.all([
         api.get<any>("/leads", { page: 1, page_size: 10 }).catch(() => null),
         api.get<any>("/workspace/metrics").catch(() => null),
+        api.get<any>("/searches").catch(() => null),
+        api.get<any>("/exports/history").catch(() => null),
+        api.get<any>("/analytics/dashboard").catch(() => null),
       ]);
 
       const items = leadsRes?.leads || (Array.isArray(leadsRes) ? leadsRes : []);
@@ -88,6 +100,19 @@ export default function DashboardPage() {
       if (metricsRes) {
         setMetrics(metricsRes);
       }
+      const srList = Array.isArray(searchesRes?.records) ? searchesRes.records : [];
+      setRecentSearches(srList.slice(0, 6));
+      const exList = Array.isArray(exportsRes?.history) ? exportsRes.history : [];
+      setRecentExports(exList.slice(0, 6));
+
+      const stageList = Array.isArray(dashRes?.pipeline_by_stage) ? dashRes.pipeline_by_stage : [];
+      const newStageRow = stageList.find((s: any) => String(s.stage || "").toLowerCase() === "new");
+      setAnalyticsSummary({
+        searches_count: Number(dashRes?.searches_count ?? srList.length ?? 0),
+        new_leads_count: Number(newStageRow?.count ?? 0),
+        campaigns_created: Number(dashRes?.campaigns_created ?? 0),
+        replies_detected: Number(dashRes?.replies_detected ?? 0),
+      });
     } catch (err) {
       console.warn("Could not load leads overview", err);
     } finally {
@@ -211,96 +236,119 @@ export default function DashboardPage() {
       </div>
 
       {/* Real Workspace Metric Cards (Strictly Derived from Database) */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
         {/* Card 1: Total Leads Found */}
-        <div className="p-3.5 rounded-2xl border border-white/[0.08] bg-[#0c1017] hover:border-blue-500/30 transition-all">
+        <div className="p-4 rounded-2xl border border-white/[0.08] bg-[#0c1017] hover:border-blue-500/30 transition-all">
           <div className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">
             Total Leads Found
           </div>
-          <div className="text-xl font-extrabold text-white font-mono">
-            {metrics.total_leads_found}
-          </div>
-          <div className="text-[10px] text-slate-500 mt-0.5">Search history total</div>
+          {loading ? (
+            <div className="h-7 w-16 rounded bg-white/10 animate-pulse my-0.5" />
+          ) : (
+            <div className="text-xl font-extrabold text-white font-mono">
+              {metrics.total_leads_found}
+            </div>
+          )}
+          <div className="text-[10px] text-slate-500 mt-0.5">Search history &amp; discovered</div>
         </div>
 
-        {/* Card 2: Saved Leads */}
-        <div className="p-3.5 rounded-2xl border border-white/[0.08] bg-[#0c1017] hover:border-blue-500/30 transition-all">
+        {/* Card 2: New Leads */}
+        <div className="p-4 rounded-2xl border border-white/[0.08] bg-[#0c1017] hover:border-sky-500/30 transition-all">
+          <div className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">
+            New Unworked Leads
+          </div>
+          {loading ? (
+            <div className="h-7 w-14 rounded bg-white/10 animate-pulse my-0.5" />
+          ) : (
+            <div className="text-xl font-extrabold text-sky-400 font-mono">
+              {analyticsSummary.new_leads_count}
+            </div>
+          )}
+          <div className="text-[10px] text-slate-500 mt-0.5">Stage: New in workspace</div>
+        </div>
+
+        {/* Card 3: Saved Leads */}
+        <div className="p-4 rounded-2xl border border-white/[0.08] bg-[#0c1017] hover:border-blue-500/30 transition-all">
           <div className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">
             Saved Leads
           </div>
-          <div className="text-xl font-extrabold text-blue-400 font-mono">
-            {metrics.saved_leads}
-          </div>
-          <div className="text-[10px] text-slate-500 mt-0.5">Auto-saved in workspace</div>
+          {loading ? (
+            <div className="h-7 w-14 rounded bg-white/10 animate-pulse my-0.5" />
+          ) : (
+            <div className="text-xl font-extrabold text-blue-400 font-mono">
+              {metrics.saved_leads}
+            </div>
+          )}
+          <div className="text-[10px] text-slate-500 mt-0.5">Stored in database</div>
         </div>
 
-        {/* Card 3: Leads with Email */}
-        <div className="p-3.5 rounded-2xl border border-white/[0.08] bg-[#0c1017] hover:border-emerald-500/30 transition-all">
+        {/* Card 4: Research Activity */}
+        <div className="p-4 rounded-2xl border border-white/[0.08] bg-[#0c1017] hover:border-purple-500/30 transition-all">
           <div className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">
-            Leads with Email
+            Research Activity
           </div>
-          <div className="text-xl font-extrabold text-emerald-400 font-mono">
-            {metrics.leads_with_email ?? metrics.available_email_contacts ?? 0}
-          </div>
-          <div className="text-[10px] text-slate-500 mt-0.5">Syntax-checked emails</div>
-        </div>
-
-        {/* Card 4: Leads with Phone */}
-        <div className="p-3.5 rounded-2xl border border-white/[0.08] bg-[#0c1017] hover:border-teal-500/30 transition-all">
-          <div className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">
-            Leads with Phone
-          </div>
-          <div className="text-xl font-extrabold text-teal-400 font-mono">
-            {metrics.leads_with_phone ?? metrics.available_phone_contacts ?? 0}
-          </div>
-          <div className="text-[10px] text-slate-500 mt-0.5">Valid phone numbers</div>
-        </div>
-
-        {/* Card 5: Both Email & Phone */}
-        <div className="p-3.5 rounded-2xl border border-white/[0.08] bg-[#0c1017] hover:border-amber-500/30 transition-all">
-          <div className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">
-            Both Email &amp; Phone
-          </div>
-          <div className="text-xl font-extrabold text-amber-400 font-mono">
-            {metrics.leads_with_both_contacts ?? 0}
-          </div>
-          <div className="text-[10px] text-slate-500 mt-0.5">Dual-channel contacts</div>
-        </div>
-
-        {/* Card 6: Connected Gmail Accounts */}
-        <div className="p-3.5 rounded-2xl border border-white/[0.08] bg-[#0c1017] hover:border-purple-500/30 transition-all">
-          <div className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">
-            Connected Email
-          </div>
-          <div className="text-xl font-extrabold text-purple-400 font-mono">
-            {metrics.connected_gmail_accounts ?? 0}
-          </div>
-          <div className="text-[10px] text-slate-500 mt-0.5">Active Gmail mailboxes</div>
-        </div>
-
-        {/* Card 7: Emails Sent */}
-        <div className="p-3.5 rounded-2xl border border-white/[0.08] bg-[#0c1017] hover:border-indigo-500/30 transition-all">
-          <div className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">
-            Emails Sent
-          </div>
-          <div className="text-xl font-extrabold text-indigo-400 font-mono">
-            {metrics.emails_sent ?? 0}
-          </div>
+          {loading ? (
+            <div className="h-7 w-14 rounded bg-white/10 animate-pulse my-0.5" />
+          ) : (
+            <div className="text-xl font-extrabold text-purple-400 font-mono">
+              {analyticsSummary.searches_count}
+            </div>
+          )}
           <div className="text-[10px] text-slate-500 mt-0.5">
-            Successful dispatches {metrics.failed_emails ? `(${metrics.failed_emails} failed)` : ""}
+            Recorded runs ({metrics.leads_with_email ?? 0} emails • {metrics.leads_with_phone ?? 0} phones)
           </div>
         </div>
 
-        {/* Card 8: Daily Send Quota */}
-        <div className="p-3.5 rounded-2xl border border-white/[0.08] bg-[#0c1017] hover:border-rose-500/30 transition-all">
-          <div className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">
-            Daily Send Quota
+        {/* Card 5: Available Account Usage */}
+        <div className="p-4 rounded-2xl border border-white/[0.08] bg-[#0c1017] hover:border-emerald-500/30 transition-all col-span-2 sm:col-span-1">
+          <div className="flex items-center justify-between text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">
+            <span>Account Usage</span>
+            <Gauge className="h-3.5 w-3.5 text-emerald-400" />
           </div>
-          <div className="text-xl font-extrabold text-white font-mono">
-            {metrics.emails_sent_today ?? 0} / {metrics.daily_email_limit ?? user?.daily_email_limit ?? 0}
+          {loading ? (
+            <div className="h-7 w-24 rounded bg-white/10 animate-pulse my-0.5" />
+          ) : (
+            <div className="text-xl font-extrabold text-emerald-400 font-mono">
+              {metrics.is_unlimited_quota
+                ? "Unlimited"
+                : `${Number(metrics.remaining_quota ?? 0).toLocaleString()} left`}
+            </div>
+          )}
+          <div className="text-[10px] text-slate-500 mt-0.5">
+            {metrics.is_unlimited_quota
+              ? `Daily Mail: ${metrics.emails_sent_today ?? 0} / ${metrics.daily_email_limit ?? 0}`
+              : `Used ${metrics.leads_used_in_period ?? 0} / ${metrics.max_quota ?? 0} leads • Mail ${metrics.emails_sent_today ?? 0}/${metrics.daily_email_limit ?? 0}`}
           </div>
-          <div className="text-[10px] text-slate-500 mt-0.5">Resets daily at 00:00 UTC</div>
         </div>
+      </div>
+
+      {/* WORKSPACE SHORTCUTS */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+        {[
+          { label: "Find Leads", sub: "Multi-country search", href: "/app/leads", icon: Search, cls: "text-blue-400 bg-blue-500/10 border-blue-500/20" },
+          { label: "Google Maps", sub: "Local business lookup", href: "/app/google-maps", icon: MapPin, cls: "text-amber-400 bg-amber-500/10 border-amber-500/20" },
+          { label: "Saved Leads", sub: `${metrics.saved_leads ?? 0} records`, href: "/app/saved-leads", icon: Database, cls: "text-emerald-400 bg-emerald-500/10 border-emerald-500/20" },
+          { label: "CRM Pipeline", sub: "Real deal tracking", href: "/app/crm", icon: Layers, cls: "text-indigo-400 bg-indigo-500/10 border-indigo-500/20" },
+          { label: "Cold Email", sub: `${metrics.connected_gmail_accounts ?? 0} Gmail linked`, href: "/app/outreach", icon: Send, cls: "text-purple-400 bg-purple-500/10 border-purple-500/20" },
+          { label: "Automation Center", sub: "Background jobs", href: "/app/automation", icon: Cpu, cls: "text-rose-400 bg-rose-500/10 border-rose-500/20" },
+        ].map((sc) => {
+          const Icon = sc.icon;
+          return (
+            <Link
+              key={sc.href}
+              href={sc.href}
+              className="group rounded-2xl border border-white/[0.08] bg-[#0c1017] hover:border-blue-500/35 p-3.5 transition-all flex items-center gap-3"
+            >
+              <span className={`h-9 w-9 rounded-xl border flex items-center justify-center shrink-0 ${sc.cls}`}>
+                <Icon className="h-4 w-4" />
+              </span>
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-white group-hover:text-blue-300 truncate">{sc.label}</div>
+                <div className="text-[10px] text-slate-400 truncate">{sc.sub}</div>
+              </div>
+            </Link>
+          );
+        })}
       </div>
 
       {/* CUSTOMER QUICK GETTING-STARTED CHECKLIST (Live DB Progress) */}
@@ -497,6 +545,96 @@ export default function DashboardPage() {
         </form>
       </div>
 
+      {/* RECENT SEARCHES & RECENT WORKSPACE ACTIVITIES */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div className="rounded-2xl border border-white/[0.08] bg-[#0c1017] p-5 space-y-3">
+          <div className="flex items-center justify-between border-b border-white/[0.06] pb-3">
+            <h2 className="text-sm font-bold text-white flex items-center gap-2">
+              <History className="h-4 w-4 text-blue-400" />
+              <span>Recent Searches</span>
+            </h2>
+            <Link href="/app/history" className="text-xs font-semibold text-blue-400 hover:underline flex items-center gap-1">
+              <span>All History</span>
+              <ArrowRight className="h-3 w-3" />
+            </Link>
+          </div>
+          {loading ? (
+            <div className="space-y-2 py-2">
+              {[1, 2, 3].map((i) => <div key={i} className="h-10 rounded-xl bg-white/[0.04] animate-pulse" />)}
+            </div>
+          ) : recentSearches.length === 0 ? (
+            <div className="py-8 text-center text-xs text-slate-400">
+              No searches recorded in this workspace yet. Launch Find Leads or Google Maps above.
+            </div>
+          ) : (
+            <div className="divide-y divide-white/[0.05]">
+              {recentSearches.map((s: any, i: number) => (
+                <div key={s.id || i} className="py-2.5 flex items-center justify-between gap-3 text-xs">
+                  <div className="min-w-0">
+                    <div className="font-semibold text-white truncate">{s.keyword || "General Search"}</div>
+                    <div className="text-[10px] text-slate-400 truncate">
+                      {[s.city, s.country].filter(Boolean).join(", ") || "Global"} • {s.search_date || String(s.created_at || "").slice(0, 10)}
+                    </div>
+                  </div>
+                  <span className="px-2 py-0.5 rounded bg-blue-500/15 border border-blue-500/25 text-blue-300 font-mono text-[10px] shrink-0">
+                    {Number(s.qualified_quantity ?? 0)} leads
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="rounded-2xl border border-white/[0.08] bg-[#0c1017] p-5 space-y-3">
+          <div className="flex items-center justify-between border-b border-white/[0.06] pb-3">
+            <h2 className="text-sm font-bold text-white flex items-center gap-2">
+              <Activity className="h-4 w-4 text-emerald-400" />
+              <span>Recent Activities</span>
+            </h2>
+            <Link href="/app/exports" className="text-xs font-semibold text-blue-400 hover:underline flex items-center gap-1">
+              <span>Exports &amp; Logs</span>
+              <ArrowRight className="h-3 w-3" />
+            </Link>
+          </div>
+          {loading ? (
+            <div className="space-y-2 py-2">
+              {[1, 2, 3].map((i) => <div key={i} className="h-10 rounded-xl bg-white/[0.04] animate-pulse" />)}
+            </div>
+          ) : recentExports.length === 0 && recentSearches.length === 0 ? (
+            <div className="py-8 text-center text-xs text-slate-400">
+              No workspace activities yet. Run a lead search, export, or outreach action to track live logs.
+            </div>
+          ) : (
+            <div className="divide-y divide-white/[0.05]">
+              {recentExports.map((ex: any, i: number) => (
+                <div key={`ex-${ex.id || i}`} className="py-2.5 flex items-center justify-between gap-3 text-xs">
+                  <div className="min-w-0">
+                    <div className="font-semibold text-white truncate">Exported: {ex.export_target || "Workspace Leads"}</div>
+                    <div className="text-[10px] text-slate-400">
+                      Format: {ex.format || "XLSX"} • {ex.export_date || String(ex.created_at || "").slice(0, 10)}
+                    </div>
+                  </div>
+                  <span className="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/25 text-emerald-300 font-mono text-[10px] shrink-0">
+                    {Number(ex.record_count ?? 0)} rows
+                  </span>
+                </div>
+              ))}
+              {recentExports.length < 3 && recentSearches.slice(0, 3 - recentExports.length).map((s: any, i: number) => (
+                <div key={`sr-${s.id || i}`} className="py-2.5 flex items-center justify-between gap-3 text-xs">
+                  <div className="min-w-0">
+                    <div className="font-semibold text-white truncate">Search Run: {s.keyword || "B2B Discovery"}</div>
+                    <div className="text-[10px] text-slate-400">{s.country || "Global"} • {s.search_date || String(s.created_at || "").slice(0, 10)}</div>
+                  </div>
+                  <span className="px-2 py-0.5 rounded bg-purple-500/15 border border-purple-500/25 text-purple-300 font-mono text-[10px] shrink-0">
+                    Search
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
       {/* RECENT SAVED LEADS */}
       {(() => {
         const displayLeads = leads;
@@ -520,7 +658,11 @@ export default function DashboardPage() {
             </div>
 
             {loading ? (
-              <div className="py-12 text-center text-xs text-slate-500">Loading workspace leads...</div>
+              <div className="space-y-2 py-4">
+                {[1, 2, 3, 4].map((i) => (
+                  <div key={i} className="h-10 rounded-xl bg-white/[0.04] animate-pulse" />
+                ))}
+              </div>
             ) : displayLeads.length === 0 ? (
               <div className="py-12 text-center space-y-3">
                 <Database className="h-8 w-8 text-slate-600 mx-auto" />
@@ -550,68 +692,56 @@ export default function DashboardPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-white/[0.04]">
-                    {displayLeads.map((l) => {
-                      const isDemo = l.id < 0;
-                      return (
-                        <tr key={l.id} className="hover:bg-white/[0.02]">
-                          <td className="py-3 px-3">
-                            <div className="font-bold text-white flex items-center gap-2">
-                              <span>{l.business_name}</span>
-                              {isDemo && (
-                                <span className="text-[9px] font-mono font-bold text-amber-300 bg-amber-500/15 border border-amber-500/30 px-1.5 py-0.5 rounded">
-                                  DEMO SAMPLE
-                                </span>
-                              )}
-                            </div>
-                            {l.website && (
-                              <a
-                                href={l.website.startsWith("http") ? l.website : `https://${l.website}`}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="text-[11px] text-blue-400 hover:underline flex items-center gap-1 font-mono"
-                              >
-                                <span>{l.website.replace(/^https?:\/\//, "").replace(/\/$/, "")}</span>
-                                <ExternalLink className="h-2.5 w-2.5" />
-                              </a>
-                            )}
-                          </td>
-                          <td className="py-3 px-3 text-slate-300">
-                            {[l.city, l.country].filter(Boolean).join(", ") || "—"}
-                          </td>
-                          <td className="py-3 px-3 text-slate-300">
-                            <span className="px-2 py-0.5 rounded bg-white/[0.04] text-[11px]">
-                              {l.industry || l.category || "General"}
-                            </span>
-                          </td>
-                          <td className="py-3 px-3">
-                            {l.email ? (
-                              <span className="text-emerald-400 font-mono text-[11px]">{l.email}</span>
-                            ) : (
-                              <span className="text-slate-500 text-[11px]">—</span>
-                            )}
-                          </td>
-                          <td className="py-3 px-3">
-                            {l.phone ? (
-                              <span className="text-slate-200 font-mono text-[11px]">{l.phone}</span>
-                            ) : (
-                              <span className="text-slate-500 text-[11px]">—</span>
-                            )}
-                          </td>
-                          <td className="py-3 px-3 text-right">
-                            {isDemo ? (
-                              <span className="text-[10px] text-amber-400 font-mono">Sample Preview</span>
-                            ) : (
-                              <Link
-                                href="/app/saved-leads"
-                                className="text-xs text-slate-400 hover:text-white px-2 py-1 rounded bg-white/[0.03] hover:bg-white/[0.08]"
-                              >
-                                Manage
-                              </Link>
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })}
+                    {displayLeads.map((l) => (
+                      <tr key={l.id} className="hover:bg-white/[0.02]">
+                        <td className="py-3 px-3">
+                          <div className="font-bold text-white flex items-center gap-2">
+                            <span>{l.business_name}</span>
+                          </div>
+                          {l.website && (
+                            <a
+                              href={l.website.startsWith("http") ? l.website : `https://${l.website}`}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="text-[11px] text-blue-400 hover:underline flex items-center gap-1 font-mono"
+                            >
+                              <span>{l.website.replace(/^https?:\/\//, "").replace(/\/$/, "")}</span>
+                              <ExternalLink className="h-2.5 w-2.5" />
+                            </a>
+                          )}
+                        </td>
+                        <td className="py-3 px-3 text-slate-300">
+                          {[l.city, l.country].filter(Boolean).join(", ") || "—"}
+                        </td>
+                        <td className="py-3 px-3 text-slate-300">
+                          <span className="px-2 py-0.5 rounded bg-white/[0.04] text-[11px]">
+                            {l.industry || l.category || "General"}
+                          </span>
+                        </td>
+                        <td className="py-3 px-3">
+                          {l.email ? (
+                            <span className="text-emerald-400 font-mono text-[11px]">{l.email}</span>
+                          ) : (
+                            <span className="text-slate-500 text-[11px]">—</span>
+                          )}
+                        </td>
+                        <td className="py-3 px-3">
+                          {l.phone ? (
+                            <span className="text-slate-200 font-mono text-[11px]">{l.phone}</span>
+                          ) : (
+                            <span className="text-slate-500 text-[11px]">—</span>
+                          )}
+                        </td>
+                        <td className="py-3 px-3 text-right">
+                          <Link
+                            href="/app/saved-leads"
+                            className="text-xs text-slate-400 hover:text-white px-2 py-1 rounded bg-white/[0.03] hover:bg-white/[0.08]"
+                          >
+                            Manage
+                          </Link>
+                        </td>
+                      </tr>
+                    ))}
                   </tbody>
                 </table>
               </div>

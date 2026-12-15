@@ -1077,7 +1077,15 @@ export default function WorkflowsStudioPage() {
                       <span className="text-white truncate">{st.node_label}</span>
                       <span className={st.status === "SUCCESS" ? "text-emerald-400" : "text-rose-400"}>{st.status}</span>
                     </div>
-                    <div className="text-[10px] text-slate-500">{st.node_type} • {st.duration_ms}ms</div>
+                    <div className="text-[10px] text-slate-500">
+                      {st.node_type} • {st.duration_ms}ms{st.records_processed != null ? ` • ${st.records_processed} record(s)` : ""}
+                    </div>
+                    {(st.started_at || st.completed_at) && (
+                      <div className="text-[9px] text-slate-500 font-mono">
+                        {st.started_at ? `Start: ${new Date(st.started_at).toLocaleTimeString()}` : ""}
+                        {st.completed_at ? ` -> Done: ${new Date(st.completed_at).toLocaleTimeString()}` : ""}
+                      </div>
+                    )}
                     {st.output?.counts && (
                       <div className="flex flex-wrap gap-1 text-[9px] font-mono">
                         <span className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">proc:{st.output.counts.processed ?? 0}</span>

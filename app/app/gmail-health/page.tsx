@@ -27,6 +27,7 @@ function statusIcon(status: string) {
 export default function GmailHealthCenterPage() {
   const { user } = useAuth();
   const [loading, setLoading] = useState(true);
+  const [entitlementBlocked, setEntitlementBlocked] = useState<string | null>(null);
   const [healthData, setHealthData] = useState<any>(null);
   const [domainInput, setDomainInput] = useState("");
   const [dkimSelector, setDkimSelector] = useState("");
@@ -44,7 +45,15 @@ export default function GmailHealthCenterPage() {
       setLoading(true);
       try {
         const res = await fetch("/api/integrations/gmail/health", { headers: authHeaders(), cache: "no-store" });
-        if (res.ok) setHealthData(await res.json());
+        if (res.status === 403) {
+          const j = await res.json().catch(() => ({}));
+          setEntitlementBlocked(j?.detail || "Gmail Connection & Deliverability Health requires Professional plan or higher.");
+          return;
+        }
+        if (res.ok) {
+          setEntitlementBlocked(null);
+          setHealthData(await res.json());
+        }
       } finally {
         setLoading(false);
       }
@@ -80,6 +89,22 @@ export default function GmailHealthCenterPage() {
     return (
       <div className="p-8 text-slate-300 flex items-center gap-2">
         <RefreshCw className="h-5 w-5 animate-spin text-blue-400" /> Running Mailbox Health Diagnostics...
+      </div>
+    );
+  }
+
+  if (entitlementBlocked) {
+    return (
+      <div className="p-6 max-w-3xl mx-auto">
+        <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-6 space-y-3">
+          <div className="flex items-center gap-2 text-amber-300 font-bold text-base">
+            <AlertTriangle className="h-5 w-5" /> Plan Upgrade Required
+          </div>
+          <p className="text-xs text-slate-200">{entitlementBlocked}</p>
+          <Link href="/app/subscription" className="inline-flex px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold">
+            View Plans &amp; Upgrade
+          </Link>
+        </div>
       </div>
     );
   }

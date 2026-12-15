@@ -342,6 +342,34 @@ export default function AutomationControlCenterPage() {
     await loadData();
   };
 
+  const handleExportRun = async (runId: string, format: "csv" | "xlsx" | "pdf") => {
+    setError("");
+    setNotice("");
+    try {
+      const token = typeof window !== "undefined" ? localStorage.getItem("usman_gtm_token") : "";
+      const res = await fetch(`/api/automation/runs/${encodeURIComponent(runId)}/export?format=${format}`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (!res.ok) {
+        const j = await res.json().catch(() => ({}));
+        setError(j?.detail || `Failed to export automation results (${format.toUpperCase()}).`);
+        return;
+      }
+      const blob = await res.blob();
+      const disp = res.headers.get("content-disposition") || "";
+      const m = disp.match(/filename="([^"]+)"/);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = m?.[1] || `automation_run_${runId}.${format}`;
+      a.click();
+      URL.revokeObjectURL(url);
+      setNotice(`Exported automation run (${format.toUpperCase()}) cleanly.`);
+    } catch (e: any) {
+      setError(e?.message || "Export failed.");
+    }
+  };
+
   if (loading) {
     return (
       <div className="p-8 text-slate-300 flex items-center gap-2">
@@ -634,6 +662,15 @@ export default function AutomationControlCenterPage() {
               </button>
               <button type="button" onClick={() => void handleRunControl(activeRun.id, "cancel")} className="px-2.5 py-1 rounded-lg bg-rose-600/20 border border-rose-500/30 text-rose-200 text-xs font-semibold flex items-center gap-1 cursor-pointer">
                 <Square className="h-3 w-3" /> Stop
+              </button>
+              <button type="button" onClick={() => void handleExportRun(activeRun.id, "csv")} className="px-2.5 py-1 rounded-lg bg-white/[0.06] border border-white/15 text-slate-200 text-xs font-semibold flex items-center gap-1 cursor-pointer">
+                <FileText className="h-3 w-3 text-emerald-300" /> CSV
+              </button>
+              <button type="button" onClick={() => void handleExportRun(activeRun.id, "xlsx")} className="px-2.5 py-1 rounded-lg bg-white/[0.06] border border-white/15 text-slate-200 text-xs font-semibold flex items-center gap-1 cursor-pointer">
+                <FileText className="h-3 w-3 text-blue-300" /> XLSX
+              </button>
+              <button type="button" onClick={() => void handleExportRun(activeRun.id, "pdf")} className="px-2.5 py-1 rounded-lg bg-white/[0.06] border border-white/15 text-slate-200 text-xs font-semibold flex items-center gap-1 cursor-pointer">
+                <FileText className="h-3 w-3 text-rose-300" /> PDF
               </button>
             </div>
           )}

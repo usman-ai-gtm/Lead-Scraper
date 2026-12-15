@@ -285,9 +285,15 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#07090e] flex flex-col items-center justify-center text-slate-300">
-        <div className="h-9 w-9 animate-spin rounded-full border-2 border-blue-500 border-t-transparent mb-4" />
-        <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">Verifying secure session...</p>
+      <div className="min-h-screen bg-[#07090e] flex flex-col items-center justify-center text-slate-300 px-4">
+        <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-tr from-blue-600 via-indigo-600 to-purple-600 shadow-glow-sm mb-3 motion-safe:animate-pulse">
+          <Sparkles className="h-5 w-5 text-white" />
+        </div>
+        <div className="text-sm font-extrabold tracking-tight text-white mb-1">
+          USMAN <span className="text-blue-500">AI GTM</span>
+        </div>
+        <div className="h-5 w-5 animate-spin motion-reduce:animate-none rounded-full border-2 border-blue-500 border-t-transparent my-2" />
+        <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Verifying secure workspace session...</p>
       </div>
     );
   }

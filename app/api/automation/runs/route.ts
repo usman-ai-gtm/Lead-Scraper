@@ -16,6 +16,7 @@ import {
 
 export const dynamic = "force-dynamic";
 export const fetchCache = "force-no-store";
+export const maxDuration = 60;
 
 export async function GET(req: Request) {
   noStore();
@@ -199,7 +200,7 @@ export async function POST(req: Request) {
       )
       .catch(() => {});
 
-    for (let i = 0; i < 2; i++) {
+    for (let i = 0; i < 1; i++) {
       const claimed = await claimNextAutomationJob(sql, workerId, {
         workspaceId: wsId,
         runId: run.id,

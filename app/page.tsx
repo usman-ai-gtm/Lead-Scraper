@@ -420,7 +420,20 @@ export default function HomePage() {
                     <div className="text-xs font-bold text-emerald-400 mb-3">{currencyMode === "PKR" ? "Save PKR 4,664/yr (26% OFF)" : "Save $28/yr (vs $108/yr)"}</div>
                   </>
                 )}
-                <p className="text-xs text-slate-400 mb-5 leading-relaxed">B2B lead discovery, Google Maps &amp; saved leads, Basic CRM, CSV/XLSX/JSON exports &amp; 2 visual workflows.</p>
+                <p className="text-xs text-slate-400 mb-4 leading-relaxed">B2B lead discovery, Google Maps &amp; saved leads, Basic CRM, and core workspace automation.</p>
+                <ul className="space-y-2 text-xs text-slate-300 mb-6">
+                  {[
+                    "2,500 Monthly Leads & Google Maps Search",
+                    "Saved Leads & Search History Archive",
+                    "Basic CRM Pipeline (Genuine Deal Tracking)",
+                    "CSV / XLSX / JSON Exports & 2 Workflows",
+                  ].map((f) => (
+                    <li key={f} className="flex items-start gap-2">
+                      <CheckCircle2 className="h-3.5 w-3.5 text-sky-400 shrink-0 mt-0.5" />
+                      <span>{f}</span>
+                    </li>
+                  ))}
+                </ul>
               </div>
               <Link href={`/app/subscription?plan=STARTER&interval=${billingInterval}&currency=${currencyMode}`} className="w-full text-center py-3 rounded-xl bg-white/[0.07] hover:bg-blue-600 text-xs font-bold text-white transition-colors">
                 Select Starter
@@ -445,7 +458,20 @@ export default function HomePage() {
                     <div className="text-xs font-bold text-emerald-400 mb-3">{currencyMode === "PKR" ? "Save PKR 10,734/yr (22% OFF)" : "Save $51/yr (vs $228/yr)"}</div>
                   </>
                 )}
-                <p className="text-xs text-slate-300 mb-5 leading-relaxed">Cold Email &amp; Gmail OAuth (200/day), PDF exports, Contact Enrichment, AI Personalization &amp; 10 workflows.</p>
+                <p className="text-xs text-slate-300 mb-4 leading-relaxed">Full outbound workflow, Cold Email, Gmail OAuth, Contact Enrichment, and PDF reports.</p>
+                <ul className="space-y-2 text-xs text-slate-200 mb-6">
+                  {[
+                    "25,000 Monthly Leads & AI Personalization",
+                    "Cold Email & Gmail OAuth (200 emails/day)",
+                    "Website Contact Enrichment & DNS Health",
+                    "Landscape PDF Reports & 10 Visual Workflows",
+                  ].map((f) => (
+                    <li key={f} className="flex items-start gap-2">
+                      <CheckCircle2 className="h-3.5 w-3.5 text-amber-400 shrink-0 mt-0.5" />
+                      <span>{f}</span>
+                    </li>
+                  ))}
+                </ul>
               </div>
               <Link href={`/app/subscription?plan=PROFESSIONAL&interval=${billingInterval}&currency=${currencyMode}`} className="w-full text-center py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-xs font-bold text-slate-950 transition-colors">
                 Select Professional
@@ -469,7 +495,20 @@ export default function HomePage() {
                     <div className="text-xs font-bold text-emerald-400 mb-3">{currencyMode === "PKR" ? "Save PKR 27,181/yr (25% OFF)" : "Save $148/yr (vs $588/yr)"}</div>
                   </>
                 )}
-                <p className="text-xs text-slate-400 mb-5 leading-relaxed">AI Agents, Script nodes, Negative Review Intel, Lead Distribution, Developer API &amp; 50 workflows.</p>
+                <p className="text-xs text-slate-400 mb-4 leading-relaxed">Scale revenue automation with custom AI Agents, Negative Review Intelligence &amp; team routing.</p>
+                <ul className="space-y-2 text-xs text-slate-300 mb-6">
+                  {[
+                    "100,000 Monthly Leads & 1,000 Emails/day",
+                    "Custom AI Agents & JS Script Workflow Nodes",
+                    "Negative Review Intelligence & Lead Distributor",
+                    "Webhooks, API Access & 50 Visual Workflows",
+                  ].map((f) => (
+                    <li key={f} className="flex items-start gap-2">
+                      <CheckCircle2 className="h-3.5 w-3.5 text-purple-400 shrink-0 mt-0.5" />
+                      <span>{f}</span>
+                    </li>
+                  ))}
+                </ul>
               </div>
               <Link href={`/app/subscription?plan=BUSINESS&interval=${billingInterval}&currency=${currencyMode}`} className="w-full text-center py-3 rounded-xl bg-white/[0.07] hover:bg-purple-600 text-xs font-bold text-white transition-colors">
                 Select Business
@@ -493,12 +532,77 @@ export default function HomePage() {
                     <div className="text-xs font-bold text-emerald-400 mb-3">{currencyMode === "PKR" ? "Save PKR 60,199+/yr (25% OFF)" : "Save $298+/yr (vs $1,188+/yr)"}</div>
                   </>
                 )}
-                <p className="text-xs text-slate-400 mb-5 leading-relaxed">Multi-client Agency Workspaces, up to 2 selectable Private Feature add-ons, client quota delegation &amp; custom scale.</p>
+                <p className="text-xs text-slate-400 mb-4 leading-relaxed">Multi-client agency workspaces plus Owner-approved Private Studio add-ons.</p>
+                <ul className="space-y-2 text-xs text-slate-300 mb-6">
+                  {[
+                    "All Business Capabilities + Agency Workspaces",
+                    "Multi-Client Sub-Workspace Provisioning",
+                    "Up to 2 Selectable Private Studio Add-Ons",
+                    "Custom Quotas & Dedicated Onboarding Support",
+                  ].map((f) => (
+                    <li key={f} className="flex items-start gap-2">
+                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                      <span>{f}</span>
+                    </li>
+                  ))}
+                </ul>
               </div>
               <Link href={`/app/subscription?plan=AGENCY&interval=${billingInterval}&currency=${currencyMode}`} className="w-full text-center py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white transition-colors">
                 Select Agency
               </Link>
             </div>
+          </div>
+
+          {/* Plan Comparison Table */}
+          <div className="mt-10 rounded-2xl border border-white/[0.08] bg-[#0c1018] overflow-x-auto">
+            <table className="w-full text-left text-xs min-w-[640px]">
+              <thead className="border-b border-white/[0.08] bg-white/[0.02] text-slate-300">
+                <tr>
+                  <th className="py-3 px-4 font-bold">Capability Comparison</th>
+                  <th className="py-3 px-4 font-bold text-sky-300">Starter</th>
+                  <th className="py-3 px-4 font-bold text-amber-300">Professional</th>
+                  <th className="py-3 px-4 font-bold text-purple-300">Business</th>
+                  <th className="py-3 px-4 font-bold text-emerald-300">Agency</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/[0.05] text-slate-300">
+                <tr>
+                  <td className="py-2.5 px-4 font-semibold text-white">Lead Discovery &amp; Google Maps</td>
+                  <td className="py-2.5 px-4">2,500 / mo</td>
+                  <td className="py-2.5 px-4">25,000 / mo</td>
+                  <td className="py-2.5 px-4">100,000 / mo</td>
+                  <td className="py-2.5 px-4">Custom Scale</td>
+                </tr>
+                <tr>
+                  <td className="py-2.5 px-4 font-semibold text-white">Cold Email &amp; Gmail OAuth</td>
+                  <td className="py-2.5 px-4 text-slate-500">Locked</td>
+                  <td className="py-2.5 px-4 text-emerald-300">200 emails / day</td>
+                  <td className="py-2.5 px-4 text-emerald-300">1,000 emails / day</td>
+                  <td className="py-2.5 px-4 text-emerald-300">Custom / Agency</td>
+                </tr>
+                <tr>
+                  <td className="py-2.5 px-4 font-semibold text-white">PDF Reports &amp; Contact Enrichment</td>
+                  <td className="py-2.5 px-4 text-slate-500">CSV / XLSX / JSON</td>
+                  <td className="py-2.5 px-4 text-emerald-300">Included</td>
+                  <td className="py-2.5 px-4 text-emerald-300">Included</td>
+                  <td className="py-2.5 px-4 text-emerald-300">Included</td>
+                </tr>
+                <tr>
+                  <td className="py-2.5 px-4 font-semibold text-white">AI Agents &amp; Review Intelligence</td>
+                  <td className="py-2.5 px-4 text-slate-500">Excluded</td>
+                  <td className="py-2.5 px-4 text-slate-500">Excluded</td>
+                  <td className="py-2.5 px-4 text-emerald-300">Included</td>
+                  <td className="py-2.5 px-4 text-emerald-300">Included</td>
+                </tr>
+                <tr>
+                  <td className="py-2.5 px-4 font-semibold text-white">Agency Workspaces &amp; Private Add-Ons</td>
+                  <td className="py-2.5 px-4 text-slate-500">Hidden</td>
+                  <td className="py-2.5 px-4 text-slate-500">Hidden</td>
+                  <td className="py-2.5 px-4 text-slate-500">Hidden</td>
+                  <td className="py-2.5 px-4 text-emerald-300">Unlocked (Max 2 Add-Ons)</td>
+                </tr>
+              </tbody>
+            </table>
           </div>
 
           <div className="mt-10 flex flex-wrap items-center justify-center gap-6 text-xs text-slate-400">
@@ -508,6 +612,7 @@ export default function HomePage() {
             </span>
             <span className="flex items-center gap-1.5"><Shield className="h-3.5 w-3.5 text-emerald-400" /> Official Google OAuth 2.0 (<code className="font-mono text-slate-300">gmail.send</code>)</span>
             <span className="flex items-center gap-1.5"><CheckCircle2 className="h-3.5 w-3.5 text-blue-400" /> Neon PostgreSQL Workspace Isolation</span>
+            <a href="mailto:telegramtiktokn1@gmail.com" className="flex items-center gap-1.5 hover:text-blue-300 transition-colors"><Mail className="h-3.5 w-3.5 text-blue-400" /> Email: telegramtiktokn1@gmail.com</a>
             <a href="https://wa.me/923174383702" target="_blank" rel="noopener noreferrer" className="flex items-center gap-1.5 hover:text-amber-300 transition-colors"><MessageSquare className="h-3.5 w-3.5 text-amber-300" /> WhatsApp Support (+923174383702)</a>
           </div>
         </div>

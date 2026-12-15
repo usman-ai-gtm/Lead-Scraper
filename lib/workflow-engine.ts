@@ -2,7 +2,7 @@ import vm from "node:vm";
 import crypto from "node:crypto";
 import dns from "node:dns";
 import net from "node:net";
-import { getNeonSql, isNeonConfigured } from "@/lib/neon-db";
+import { getNeonSql, isNeonConfigured, recordNeonExport } from "@/lib/neon-db";
 import {
   AuthoritativeV3Access,
   V3FeatureKey,
@@ -12,6 +12,8 @@ import { callUnifiedAiRouter } from "@/lib/ai-router";
 import { executeMultiProviderSearch } from "@/lib/search-providers";
 import { cleanDomain, isSocialOrDirectoryHost } from "@/lib/enrichment-website-researcher";
 import { sanitizeSnippet } from "@/lib/enrichment-intelligence";
+import { escapeCsvCell } from "@/lib/export-formatter";
+import { resolveSerperKeyAsync } from "@/lib/maps-extractor";
 
 import { extractSourceBackedEmailsFromHtml, verifyStrictSourceBackedEmail } from "@/lib/strict-email-engine";
 
@@ -60,6 +62,12 @@ export const WORKFLOW_NODE_ALIASES: Record<string, string> = {
   sandboxed_javascript: "code_js",
   save_python_script: "code_python",
   safe_python_script: "code_python",
+  google_maps_search: "gtm_maps_search",
+  maps_search: "gtm_maps_search",
+  export: "gtm_export",
+  export_csv: "gtm_export",
+  export_results: "gtm_export",
+  export_data: "gtm_export",
 };
 
 export function normalizeWorkflowNodeType(rawType: string): string {
@@ -116,7 +124,9 @@ export const WORKFLOW_NODE_CATALOG: NodeTypeMeta[] = [
 
   // GTM Actions
   { type: "gtm_discover_leads", label: "Discover Leads (Keyword / Batch)", category: "GTM", requiredFeature: "lead_scraper", minPlan: "STARTER", description: "Run real multi-provider business discovery across supplied keywords or CSV list.", defaultConfig: { keywords: [], num_results_per_keyword: 5, country_code: "us" } },
+  { type: "gtm_maps_search", label: "Google Maps Search", category: "GTM", requiredFeature: "google_maps", minPlan: "STARTER", description: "Search live Google Maps Places via authorized Maps provider key.", defaultConfig: { keyword: "", location: "", max_results: 5 } },
   { type: "gtm_save_lead", label: "Save Lead to DB", category: "GTM", requiredFeature: "saved_leads", minPlan: "STARTER", description: "Insert or update prospect(s) into workspace Saved Leads.", defaultConfig: { source: "Workflow Automation" } },
+  { type: "gtm_export", label: "Export Results (CSV + History)", category: "GTM", requiredFeature: "exports", minPlan: "STARTER", description: "Format processed workflow items into RFC-4180 CSV & record export audit log.", defaultConfig: { target_name: "Workflow Export Snapshot" } },
   { type: "gtm_crm_stage", label: "Create / Update CRM Deal", category: "GTM", requiredFeature: "basic_crm", minPlan: "STARTER", description: "Upsert prospect deal stage inside CRM Pipeline ($0 until confirmed).", defaultConfig: { stage: "Qualified", amount: 0 } },
   { type: "gtm_ai_draft", label: "AI Email Draft", category: "AI", requiredFeature: "ai_email_basic", minPlan: "STARTER", description: "Generate B2B outreach subject and personalized email body.", defaultConfig: { tone: "concise executive", goal: "Book a 10-minute discovery call" } },
   { type: "gtm_enrich_contact", label: "Website Contact Enrichment", category: "GTM", requiredFeature: "workflow_advanced_nodes", minPlan: "PROFESSIONAL", description: "Crawl prospect URL for public email addresses and phones.", defaultConfig: {} },
@@ -383,7 +393,7 @@ export async function executeWorkflowGraph(params: {
   triggerSource: "MANUAL" | "WEBHOOK" | "SCHEDULE" | "EVENT";
   resumeFromNodeId?: string | null;
 }) {
-  const { workflowId, nodes, edges, inputPayload, access, triggerSource, resumeFromNodeId } = params;
+  const { workflowId, workflowName, nodes, edges, inputPayload, access, triggerSource, resumeFromNodeId } = params;
 
   // 1. Validate entitlements across every single node cleanly (prevents JSON tampering)
   const check = validateWorkflowGraphForEntitlements(nodes, access);
@@ -1264,6 +1274,90 @@ export async function executeWorkflowGraph(params: {
             }
             stepOutput = { ...current.data, webhook_deliveries: deliveries };
           }
+          break;
+        }
+        case "gtm_maps_search": {
+          const kw = String(cfg.keyword || current.data?.keyword || current.data?.keywords?.[0] || "").trim();
+          const loc = String(cfg.location || current.data?.location || "").trim();
+          if (!kw) {
+            throw new Error("Google Maps Search keyword is required in node config or Trigger Input.");
+          }
+          const serperKey = await resolveSerperKeyAsync();
+          if (!serperKey) {
+            throw new Error("Google Maps search service is currently unavailable (provider key not configured).");
+          }
+          const queryStr = loc ? `${kw} in ${loc}` : kw;
+          const resp = await fetch("https://google.serper.dev/places", {
+            method: "POST",
+            headers: { "X-API-KEY": serperKey, "Content-Type": "application/json" },
+            body: JSON.stringify({ q: queryStr }),
+            signal: AbortSignal.timeout(7000),
+          });
+          const data = await resp.json().catch(() => ({}));
+          if (!resp.ok) {
+            throw new Error(`Google Maps search failed (HTTP ${resp.status})`);
+          }
+          const places: any[] = Array.isArray(data?.places) ? data.places : [];
+          const maxRes = Math.max(1, Math.min(20, Number(cfg.max_results || 10)));
+          const mapped = places.slice(0, maxRes).map((p: any) => ({
+            business_name: String(p.title || "Business"),
+            phone: p.phoneNumber || null,
+            website: p.website || null,
+            address: p.address || "",
+            category: p.category || kw,
+            rating: p.rating ?? null,
+            review_count: p.ratingCount ?? 0,
+            google_maps_url: p.cid ? `https://www.google.com/maps?cid=${p.cid}` : (p.placeId ? `https://www.google.com/maps/place/?q=place_id:${p.placeId}` : null),
+            keyword: kw,
+            source: "Google Maps Workflow",
+          }));
+          stepOutput = {
+            ...current.data,
+            ...(mapped[0] || {}),
+            items: mapped,
+            counts: { processed: places.length, created: mapped.length, skipped: Math.max(0, places.length - mapped.length), failed: 0, saved: 0 },
+          };
+          break;
+        }
+        case "gtm_export": {
+          const items: any[] = Array.isArray(current.data?.items) && current.data.items.length > 0
+            ? current.data.items
+            : (current.data && typeof current.data === "object" && Object.keys(current.data).length > 0 ? [current.data] : []);
+          const headers = ["business_name", "email", "phone", "website", "country", "city", "keyword", "status"];
+          const csvLines = [
+            headers.map(escapeCsvCell).join(","),
+            ...items.slice(0, 250).map((it) =>
+              [
+                it?.business_name || it?.name || "",
+                it?.email || "",
+                it?.phone || "",
+                it?.website || "",
+                it?.country || "",
+                it?.city || "",
+                it?.keyword || "",
+                it?.email_status || it?.crm_stage || "EXPORTED",
+              ]
+                .map(escapeCsvCell)
+                .join(",")
+            ),
+          ];
+          const csvPreview = csvLines.join("\n");
+          if (sql) {
+            await recordNeonExport(
+              access.workspaceId,
+              access.userId,
+              String(cfg.target_name || `Workflow Export (${workflowName})`),
+              "CSV",
+              items.length
+            ).catch(() => {});
+          }
+          stepOutput = {
+            ...current.data,
+            exported_count: items.length,
+            export_format: "CSV",
+            csv_content_preview: csvPreview.slice(0, 4000),
+            counts: { processed: items.length, created: 1, skipped: 0, failed: 0, saved: items.length },
+          };
           break;
         }
         case "code_js": {

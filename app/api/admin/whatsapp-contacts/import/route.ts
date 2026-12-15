@@ -48,7 +48,8 @@ export async function POST(req: Request) {
         valid_phone_count: parsed.validPhoneCount,
         invalid_or_ambiguous_count: parsed.invalidOrAmbiguousCount,
         duplicate_phone_count: parsed.duplicatePhoneCount,
-        sample_rows: parsed.rows.slice(0, 250),
+        all_row_numbers: parsed.rows.map((r) => Number(r.sourceRowNumber)),
+        sample_rows: parsed.rows.slice(0, 1000),
       },
     });
   }
@@ -64,7 +65,19 @@ export async function POST(req: Request) {
     let rowsToImport = parsed.rows;
     let skippedUnselected = 0;
     const rawSelected = fd.get("selected_row_numbers");
-    if (rawSelected) {
+    const importScope = String(fd.get("import_scope") || "").toLowerCase();
+    if (importScope === "selected_only") {
+      let selectedArr: any[] = [];
+      try {
+        selectedArr = rawSelected ? JSON.parse(String(rawSelected)) : [];
+      } catch {}
+      if (!Array.isArray(selectedArr) || selectedArr.length === 0) {
+        return NextResponse.json({ detail: "Select at least one contact row to import." }, { status: 400 });
+      }
+      const allowedSet = new Set(selectedArr.map((n: any) => Number(n)));
+      rowsToImport = parsed.rows.filter((r) => allowedSet.has(Number(r.sourceRowNumber)));
+      skippedUnselected = parsed.rows.length - rowsToImport.length;
+    } else if (rawSelected) {
       try {
         const selectedArr = JSON.parse(String(rawSelected));
         if (Array.isArray(selectedArr) && selectedArr.length > 0) {

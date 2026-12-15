@@ -34,14 +34,55 @@ function getConnectionString(): string | null {
   return dbUrl.replace("&channel_binding=require", "").replace("channel_binding=require&", "");
 }
 
+function isTransientNeonNetworkError(err: unknown): boolean {
+  const msg = String((err as any)?.message || err || "").toLowerCase();
+  const code = String((err as any)?.code || (err as any)?.cause?.code || "").toUpperCase();
+  return (
+    code === "ECONNRESET" ||
+    code === "ETIMEDOUT" ||
+    code === "UND_ERR_SOCKET" ||
+    msg.includes("fetch failed") ||
+    msg.includes("econnreset") ||
+    msg.includes("socket hang up") ||
+    msg.includes("other side closed")
+  );
+}
+
+async function retryTransientNeon<T>(fn: () => Promise<T>): Promise<T> {
+  let lastErr: unknown;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastErr = err;
+      if (attempt === 2 || !isTransientNeonNetworkError(err)) {
+        throw err;
+      }
+      await new Promise((resolve) => setTimeout(resolve, attempt === 0 ? 80 : 220));
+    }
+  }
+  throw lastErr;
+}
+
 export function getNeonSql() {
   const dbUrl = getConnectionString();
   if (!dbUrl) return null;
-  return neon(dbUrl, {
+  const rawSql = neon(dbUrl, {
     fetchOptions: {
       cache: "no-store",
     },
   });
+  const wrapped: any = function (strings: TemplateStringsArray, ...values: any[]) {
+    return retryTransientNeon(() => (rawSql as any)(strings, ...values));
+  };
+  Object.assign(wrapped, rawSql);
+  wrapped.query = (queryText: string, params?: any[], opts?: any) =>
+    retryTransientNeon(() => (rawSql as any).query(queryText, params, opts));
+  if (typeof (rawSql as any).transaction === "function") {
+    wrapped.transaction = (queriesOrFn: any, opts?: any) =>
+      retryTransientNeon(() => (rawSql as any).transaction(queriesOrFn, opts));
+  }
+  return wrapped as typeof rawSql;
 }
 
 export function isNeonConfigured(): boolean {

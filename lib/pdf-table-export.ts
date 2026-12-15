@@ -73,15 +73,20 @@ export function buildStandardPdfBuffer(opts: PdfExportOptions): Buffer {
         )
       : [[pdfText("No records matched the selected export scope.", 100), ...opts.columns.slice(1).map(() => "")]];
 
+  const usableWidth = pageWidth - 16;
+  const specifiedSum = opts.columns.reduce((acc, c) => acc + (c.width || 0), 0);
+  const scale = specifiedSum > usableWidth && specifiedSum > 0 ? usableWidth / specifiedSum : 1;
+
   const columnStyles: Record<number, { cellWidth?: number }> = {};
   opts.columns.forEach((c, idx) => {
     if (c.width) {
-      columnStyles[idx] = { cellWidth: c.width };
+      columnStyles[idx] = { cellWidth: Number((c.width * scale).toFixed(2)) };
     }
   });
 
   autoTable(doc, {
     startY: 26,
+    tableWidth: usableWidth,
     margin: { top: 20, right: 8, bottom: 14, left: 8 },
     head,
     body,

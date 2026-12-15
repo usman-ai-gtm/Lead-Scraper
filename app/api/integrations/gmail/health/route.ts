@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getCurrentUserFromRequest, isAuthorizedOwner, verifyClientActiveSubscription } from "@/lib/serverless-auth";
+import { requireV3Feature } from "@/lib/v3-entitlements";
 import { getNeonSql, isNeonConfigured, getNeonEmailsSentTodayUtc } from "@/lib/neon-db";
 import {
   GOOGLE_CLOUD_CONSOLE_LINKS,
@@ -19,9 +20,17 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: "Authentication required." }, { status: 401 });
   }
 
+  const gate = await requireV3Feature(req, "gmail_connection", { routePath: "/api/integrations/gmail/health" });
+  if (!gate.allowed) {
+    return NextResponse.json(
+      { detail: gate.detail || "Gmail connection & deliverability diagnostics require Professional plan or higher.", code: "ENTITLEMENT_REQUIRED" },
+      { status: gate.statusCode || 403 }
+    );
+  }
+
   const subCheck = await verifyClientActiveSubscription(user).catch(() => null);
-  const workspaceId = Number(subCheck?.userRecord?.workspace_id || user.workspace_id) || 1;
-  const authoritativeLimit = subCheck?.entitlements?.dailyEmailLimit ?? 0;
+  const workspaceId = Number(gate.access.workspaceId || subCheck?.userRecord?.workspace_id || user.workspace_id) || 1;
+  const authoritativeLimit = gate.access.quotas?.daily_emails ?? subCheck?.entitlements?.dailyEmailLimit ?? 0;
   const isOwner = isAuthorizedOwner(user);
   const [platformSettings, resolvedCreds] = await Promise.all([
     getOwnerPlatformSettings(),

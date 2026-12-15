@@ -175,7 +175,10 @@ export function ImportContactsModal({
       const data = await res.json().catch(() => ({}));
       if (!res.ok) { onError(data.detail || "Preview failed"); return; }
       setPreview(data.preview);
-      setSelectedRows((data.preview?.sample_rows || []).map((r: any) => Number(r.sourceRowNumber)));
+      const allNums = Array.isArray(data.preview?.all_row_numbers)
+        ? data.preview.all_row_numbers.map((n: any) => Number(n))
+        : (data.preview?.sample_rows || []).map((r: any) => Number(r.sourceRowNumber));
+      setSelectedRows(allNums);
       setColMap(data.preview?.analysis?.mapping || {});
     } catch (e: any) {
       onError(e?.message || "Failed to parse uploaded file");
@@ -186,15 +189,24 @@ export function ImportContactsModal({
 
   const confirmImport = async () => {
     if (!file) return;
+    if (selectedRows.length === 0) {
+      onError("Please select at least one contact row before importing.");
+      return;
+    }
     setBusy("import");
     onError("");
     try {
+      const totalRowCount = Array.isArray(preview?.all_row_numbers)
+        ? preview.all_row_numbers.length
+        : (preview?.sample_rows?.length || 0);
+      const importAllValid = totalRowCount > 0 && selectedRows.length >= totalRowCount;
       const fd = new FormData();
       fd.append("action", "import");
       fd.append("file", file);
       if (defaultCountry) fd.append("default_country", defaultCountry);
       fd.append("column_mapping", JSON.stringify(colMap));
-      if (selectedRows.length > 0 && selectedRows.length < (preview?.sample_rows?.length || 0)) {
+      fd.append("import_scope", importAllValid ? "all_valid" : "selected_only");
+      if (!importAllValid) {
         fd.append("selected_row_numbers", JSON.stringify(selectedRows));
       }
       const res = await fetch("/api/admin/whatsapp-contacts/import", {
@@ -275,11 +287,20 @@ export function ImportContactsModal({
             </div>
 
             <div className="flex items-center justify-between text-[11px] text-slate-300">
-              <span>Select rows to import ({selectedRows.length} selected)</span>
+              <span>
+                Select rows to import ({selectedRows.length}
+                {Array.isArray(preview.all_row_numbers) ? ` of ${preview.all_row_numbers.length}` : ""} selected)
+              </span>
               <div className="flex gap-2">
                 <button
                   type="button"
-                  onClick={() => setSelectedRows((preview.sample_rows || []).map((r: any) => Number(r.sourceRowNumber)))}
+                  onClick={() =>
+                    setSelectedRows(
+                      Array.isArray(preview.all_row_numbers)
+                        ? preview.all_row_numbers.map((n: any) => Number(n))
+                        : (preview.sample_rows || []).map((r: any) => Number(r.sourceRowNumber))
+                    )
+                  }
                   className="text-blue-300 hover:underline"
                 >
                   Select All
