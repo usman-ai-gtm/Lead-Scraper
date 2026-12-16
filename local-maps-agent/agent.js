@@ -80,6 +80,38 @@ async function runAgent() {
   await page.goto("https://www.google.com/maps", { waitUntil: "domcontentloaded", timeout: 45000 }).catch(() => {});
   console.log("[Maps Agent] Chrome opened visibly. Sending initial heartbeat to Studio...");
   let loggedConnected = false;
+  let activeSessionId = SESSION_FILTER || null;
+
+  const keepaliveTimer = setInterval(() => {
+    if (!running) return;
+    void apiFetch("/api/admin/maps-research/agent", {
+      method: "POST",
+      body: JSON.stringify({
+        action: "heartbeat",
+        session_id: activeSessionId || undefined,
+        browser_status: "CONNECTED",
+      }),
+    }).catch(() => {});
+  }, 12000);
+
+  const shutdownGracefully = async (reason) => {
+    if (!running) return;
+    running = false;
+    clearInterval(keepaliveTimer);
+    console.log(`[Maps Agent] ${reason}. Reporting DISCONNECTED heartbeat...`);
+    await apiFetch("/api/admin/maps-research/agent", {
+      method: "POST",
+      body: JSON.stringify({
+        action: "heartbeat",
+        session_id: activeSessionId || undefined,
+        browser_status: "DISCONNECTED",
+      }),
+    }).catch(() => {});
+    await context.close().catch(() => {});
+    process.exit(0);
+  };
+  process.on("SIGINT", () => void shutdownGracefully("SIGINT received"));
+  process.on("SIGTERM", () => void shutdownGracefully("SIGTERM received"));
 
   while (running) {
     try {
@@ -108,6 +140,7 @@ async function runAgent() {
       }
 
       const sess = poll.data.session;
+      activeSessionId = sess.id;
       const kwItem = poll.data.next_keyword;
       // Search Google Maps using the exact original keyword without appending extra location/country
       const queryText = String(kwItem.keyword || "").trim();

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { unstable_noStore as noStore } from "next/cache";
 import { randomUUID } from "node:crypto";
 import { verifyStrictOwnerModule, getOwnerModuleSql } from "@/lib/owner-only-auth";
+import { getNeonSql } from "@/lib/neon-db";
 import {
   BUYER_CRM_STAGES,
   buildBuyerSearchQueries,
@@ -166,36 +167,77 @@ export async function POST(req: Request) {
     const includeAllCategories = Boolean(body.buyer_category === "All Categories");
 
     try {
-      await sql.query(
-        `INSERT INTO owner_buyer_search_jobs (
-           id, owner_user_id, workspace_id, name, geography_mode, target_city, target_country,
-           buyer_category, custom_query, results_limit, status, queries_json, queries_total, started_at,
-           is_recurring, schedule_interval_hours, next_scheduled_run_at, include_all_categories
-         ) VALUES (
-           $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'RUNNING',$11::jsonb,$12,NOW(),
-           $13::boolean,
-           CASE WHEN $13::boolean THEN $14::int ELSE NULL END,
-           CASE WHEN $13::boolean THEN NOW() + make_interval(hours => $14::int) ELSE NULL END,
-           $15::boolean
-         )`,
-        [
-          jobId,
-          ownerId,
-          workspaceId,
-          jobName.slice(0, 200),
-          geographyMode,
-          targetCity,
-          targetCountry,
-          buyerCategory,
-          customQuery,
-          resultsLimit,
-          JSON.stringify(queriesPayload),
-          queriesPayload.length,
-          isRecurring,
-          intervalHours,
-          includeAllCategories,
-        ]
-      );
+      const rawSql = getNeonSql();
+      if (rawSql) {
+        await rawSql.transaction((txn) => [
+          txn.query(
+            `INSERT INTO owner_buyer_search_jobs (
+               id, owner_user_id, workspace_id, name, geography_mode, target_city, target_country,
+               buyer_category, custom_query, results_limit, status, queries_json, queries_total, started_at,
+               is_recurring, schedule_interval_hours, next_scheduled_run_at, include_all_categories
+             ) VALUES (
+               $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'RUNNING',$11::jsonb,$12,NOW(),
+               $13::boolean,
+               CASE WHEN $13::boolean THEN $14::int ELSE NULL END,
+               CASE WHEN $13::boolean THEN NOW() + make_interval(hours => $14::int) ELSE NULL END,
+               $15::boolean
+             )`,
+            [
+              jobId,
+              ownerId,
+              workspaceId,
+              jobName.slice(0, 200),
+              geographyMode,
+              targetCity,
+              targetCountry,
+              buyerCategory,
+              customQuery,
+              resultsLimit,
+              JSON.stringify(queriesPayload),
+              queriesPayload.length,
+              isRecurring,
+              intervalHours,
+              includeAllCategories,
+            ]
+          ),
+          txn.query(
+            `INSERT INTO owner_buyer_activity_logs (owner_user_id, job_id, event_type, status, message)
+             VALUES ($1, $2, 'JOB_CREATED', 'INFO', $3)`,
+            [ownerId, jobId, `Started buyer search job: ${jobName}`]
+          ),
+        ]);
+      } else {
+        await sql.query(
+          `INSERT INTO owner_buyer_search_jobs (
+             id, owner_user_id, workspace_id, name, geography_mode, target_city, target_country,
+             buyer_category, custom_query, results_limit, status, queries_json, queries_total, started_at,
+             is_recurring, schedule_interval_hours, next_scheduled_run_at, include_all_categories
+           ) VALUES (
+             $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'RUNNING',$11::jsonb,$12,NOW(),
+             $13::boolean,
+             CASE WHEN $13::boolean THEN $14::int ELSE NULL END,
+             CASE WHEN $13::boolean THEN NOW() + make_interval(hours => $14::int) ELSE NULL END,
+             $15::boolean
+           )`,
+          [
+            jobId,
+            ownerId,
+            workspaceId,
+            jobName.slice(0, 200),
+            geographyMode,
+            targetCity,
+            targetCountry,
+            buyerCategory,
+            customQuery,
+            resultsLimit,
+            JSON.stringify(queriesPayload),
+            queriesPayload.length,
+            isRecurring,
+            intervalHours,
+            includeAllCategories,
+          ]
+        );
+      }
     } catch (insertErr: any) {
       return NextResponse.json(
         { detail: insertErr?.message || "Failed to create buyer discovery search job" },
@@ -204,14 +246,6 @@ export async function POST(req: Request) {
     }
 
     try {
-      await sql
-        .query(
-          `INSERT INTO owner_buyer_activity_logs (owner_user_id, job_id, event_type, status, message)
-           VALUES ($1, $2, 'JOB_CREATED', 'INFO', $3)`,
-          [ownerId, jobId, `Started buyer search job: ${jobName}`]
-        )
-        .catch(() => {});
-
       const stepRes = await processBuyerDiscoveryJobStep(sql, jobId, ownerId, workspaceId);
       return NextResponse.json({
         created: true,

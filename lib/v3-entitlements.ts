@@ -59,6 +59,7 @@ export type V3FeatureKey =
   | "client_level_quotas"
   | "google_maps_research_studio"
   | "google_sheets_mail_merge"
+  | "daily_mail_merge_manager"
   | "ai_gtm_autopilot"
   | "inbound_growth_studio"
   | "automation_center";
@@ -810,7 +811,7 @@ export async function resolveAuthoritativeV3Access(tokenUser: any): Promise<Auth
         applyDynamicAlias(fk, false);
       } else if (
         lvl === "MASTER_OWNER_ONLY" &&
-        ["google_maps_research_studio", "google_sheets_mail_merge", "owner_live_research_studio", "business_contact_enrichment_studio"].includes(fk)
+        ["google_maps_research_studio", "google_sheets_mail_merge", "daily_mail_merge_manager", "owner_live_research_studio", "business_contact_enrichment_studio"].includes(fk)
       ) {
         applyDynamicAlias(fk, false);
       }
@@ -818,6 +819,7 @@ export async function resolveAuthoritativeV3Access(tokenUser: any): Promise<Auth
   } else if (isMasterOwner) {
     features.google_maps_research_studio = true;
     features.google_sheets_mail_merge = true;
+    features.daily_mail_merge_manager = true;
     features.owner_live_research_studio = true;
     features.business_contact_enrichment_studio = true;
     features.lead_distribution_studio = true;

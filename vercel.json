@@ -9,6 +9,10 @@
     {
       "path": "/api/admin/providers/health-monitor",
       "schedule": "0 6 * * *"
+    },
+    {
+      "path": "/api/daily-mail-merge/tick",
+      "schedule": "0 4 * * *"
     }
   ]
 }

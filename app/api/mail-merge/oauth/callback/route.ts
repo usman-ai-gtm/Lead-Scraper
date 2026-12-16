@@ -29,17 +29,21 @@ export async function GET(req: Request) {
   const error = url.searchParams.get("error");
   const state = url.searchParams.get("state");
   const appBase = getAppBase(req);
+  const verified = state ? verifyOAuthState(state, 60 * 60 * 1000) : null;
+  const safeReturnTo =
+    verified?.return_to === "/app/admin/daily-mail-merge"
+      ? "/app/admin/daily-mail-merge"
+      : "/app/admin/mail-merge";
 
   if (error || !code) {
     return NextResponse.redirect(
-      `${appBase}/app/admin/mail-merge?status=error&message=${encodeURIComponent(error || "Google authorization cancelled")}`
+      `${appBase}${safeReturnTo}?status=error&message=${encodeURIComponent(error || "Google authorization cancelled")}`
     );
   }
 
-  const verified = state ? verifyOAuthState(state, 60 * 60 * 1000) : null;
   if (!verified || verified.action !== "sheets_mail_merge_connect") {
     return NextResponse.redirect(
-      `${appBase}/app/admin/mail-merge?status=error&message=${encodeURIComponent("Invalid or expired OAuth security state")}`
+      `${appBase}${safeReturnTo}?status=error&message=${encodeURIComponent("Invalid or expired OAuth security state")}`
     );
   }
 
@@ -52,7 +56,7 @@ export async function GET(req: Request) {
 
   if (!creds.clientId || !creds.clientSecret) {
     return NextResponse.redirect(
-      `${appBase}/app/admin/mail-merge?status=error&message=${encodeURIComponent("Server OAuth client missing")}`
+      `${appBase}${safeReturnTo}?status=error&message=${encodeURIComponent("Server OAuth client missing")}`
     );
   }
 
@@ -70,7 +74,7 @@ export async function GET(req: Request) {
   const tokens = await tokenRes.json().catch(() => ({}));
   if (!tokenRes.ok || !tokens.access_token) {
     return NextResponse.redirect(
-      `${appBase}/app/admin/mail-merge?status=error&message=${encodeURIComponent(tokens.error_description || tokens.error || "Token exchange failed")}`
+      `${appBase}${safeReturnTo}?status=error&message=${encodeURIComponent(tokens.error_description || tokens.error || "Token exchange failed")}`
     );
   }
 
@@ -86,7 +90,7 @@ export async function GET(req: Request) {
   } catch {}
 
   if (!isNeonConfigured()) {
-    return NextResponse.redirect(`${appBase}/app/admin/mail-merge?status=error&message=DB+unavailable`);
+    return NextResponse.redirect(`${appBase}${safeReturnTo}?status=error&message=DB+unavailable`);
   }
 
   const sql = getNeonSql()!;
@@ -127,6 +131,6 @@ export async function GET(req: Request) {
   }).catch(() => {});
 
   return NextResponse.redirect(
-    `${appBase}/app/admin/mail-merge?status=connected&email=${encodeURIComponent(googleEmail)}`
+    `${appBase}${safeReturnTo}?status=connected&email=${encodeURIComponent(googleEmail)}`
   );
 }

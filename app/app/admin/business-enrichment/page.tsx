@@ -63,6 +63,12 @@ function computeWorkerBadge(activeBatch: any, workerStatus: any): {
       color: "text-slate-300 bg-slate-800/70 border-slate-700",
     };
   }
+  if (workerStatus?.worker_status === "DISCONNECTED") {
+    return {
+      label: "Worker Not Connected",
+      color: "text-slate-300 bg-slate-800/70 border-slate-700",
+    };
+  }
   if (workerStatus?.worker_status === "CAPTCHA_PAUSED") {
     return {
       label: "CAPTCHA / Human Check Needed",

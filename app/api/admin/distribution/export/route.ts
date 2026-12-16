@@ -137,20 +137,31 @@ export async function GET(req: Request) {
         DISTRIBUTION_EXPORT_HEADERS.map(escapeCsvCell).join(","),
         ...items.map((it: any) => {
           const urls = it.source_urls_json && typeof it.source_urls_json === "object" ? it.source_urls_json : {};
+          const mapsUrl = it.google_maps_url || urls.google_maps_url || "";
+          const emailSrc = it.email_source_url || urls.email_source_url || "";
+          const evidenceUrl = it.evidence_url || emailSrc || it.website || mapsUrl || "";
+          const acctId = slotMeta.senderEmail
+            ? `${slotMeta.label} (${slotMeta.senderEmail})`
+            : slotMeta.label;
           return [
-            slotMeta.label,
-            slotMeta.senderEmail || `Slot #${slot}`,
-            it.business_name || "",
+            acctId,
             it.email || "",
+            it.business_name || "",
+            it.contact_name || "",
+            it.personalized_subject || "",
+            it.personalized_body || "",
+            it.personalization_reason || it.review_summary || it.opportunity_analysis || "",
+            evidenceUrl,
+            it.lead_id ? String(it.lead_id) : it.id ? String(it.id) : "",
+            it.assigned_at ? new Date(it.assigned_at).toISOString() : "",
+            it.approval_status || "READY",
             it.phone || "",
             it.website || "",
             it.original_keyword || "",
-            it.personalized_subject || "",
-            it.personalized_body || "",
             it.review_summary || "",
             it.opportunity_analysis || "",
-            urls.google_maps_url || "",
-            urls.email_source_url || "",
+            mapsUrl,
+            emailSrc,
           ]
             .map(escapeCsvCell)
             .join(",");

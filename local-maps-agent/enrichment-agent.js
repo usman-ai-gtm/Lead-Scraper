@@ -611,9 +611,46 @@ async function runEnrichmentAgent() {
 
   let loggedConnected = false;
   let activeWorkersCount = 0;
+  let currentBatchId = null;
   let adaptiveConcurrencyCap = 5;
   let consecutiveCleanBatches = 0;
   let extraBackoffMs = 0;
+
+  // Periodic keepalive heartbeat every 12s so long multi-site scrapes (>25s) stay truthfully CONNECTED/RUNNING
+  const keepaliveTimer = setInterval(() => {
+    if (!running) return;
+    void apiFetch("/api/admin/enrichment/agent", {
+      method: "POST",
+      body: JSON.stringify({
+        action: "heartbeat",
+        batch_id: currentBatchId || undefined,
+        worker_status: activeWorkersCount > 0 ? "RUNNING" : "CONNECTED",
+        browser_ready: true,
+        active_workers: activeWorkersCount,
+      }),
+    }).catch(() => {});
+  }, 12000);
+
+  const shutdownGracefully = async (reason) => {
+    if (!running) return;
+    running = false;
+    clearInterval(keepaliveTimer);
+    console.log(`[Enrichment Agent] ${reason}. Sending DISCONNECTED heartbeat...`);
+    await apiFetch("/api/admin/enrichment/agent", {
+      method: "POST",
+      body: JSON.stringify({
+        action: "heartbeat",
+        batch_id: currentBatchId || undefined,
+        worker_status: "DISCONNECTED",
+        browser_ready: false,
+        active_workers: 0,
+      }),
+    }).catch(() => {});
+    await context.close().catch(() => {});
+    process.exit(0);
+  };
+  process.on("SIGINT", () => void shutdownGracefully("SIGINT received"));
+  process.on("SIGTERM", () => void shutdownGracefully("SIGTERM received"));
 
   while (running) {
     try {
@@ -646,6 +683,7 @@ async function runEnrichmentAgent() {
       }
 
       const batch = poll.data.batch;
+      currentBatchId = batch.id;
       const requestedConcurrency = Math.max(1, Math.min(5, Number(batch.concurrency_limit || 3)));
       const effectiveConcurrency = Math.max(1, Math.min(requestedConcurrency, adaptiveConcurrencyCap));
       const effectiveBatchConfig = {

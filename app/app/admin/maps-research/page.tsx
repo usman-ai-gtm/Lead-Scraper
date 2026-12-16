@@ -25,6 +25,9 @@ function computeHonestBridgeStatus(activeSession: any, agentStatus: any): {
     return { label: "Not Connected", color: "text-slate-400 bg-slate-800/70 border-slate-700" };
   }
   const bStatus = agentStatus?.browser_status || activeSession?.browser_status;
+  if (bStatus === "DISCONNECTED") {
+    return { label: "Not Connected", color: "text-slate-400 bg-slate-800/70 border-slate-700" };
+  }
   if (bStatus === "CAPTCHA_PAUSED") {
     return { label: "Error", color: "text-rose-300 bg-rose-500/20 border-rose-500/40" };
   }

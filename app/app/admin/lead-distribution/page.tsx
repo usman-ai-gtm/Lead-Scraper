@@ -41,17 +41,25 @@ export default function MasterOwnerLeadDistributionPage() {
   const [slotFilter, setSlotFilter] = useState<string>("ALL");
 
   // Source Builder State
-  const [sourceMode, setSourceMode] = useState<"enrichment_batch" | "upload_file">("enrichment_batch");
+  const [sourceMode, setSourceMode] = useState<"enrichment_batch" | "daily_mail_merge" | "upload_file">("enrichment_batch");
   const [selectedBatchId, setSelectedBatchId] = useState("");
   const [selectedBatchFilter, setSelectedBatchFilter] = useState("only_email");
+  const [dailyMmCounts, setDailyMmCounts] = useState<{ pending_or_ready: number; ready_or_approved: number }>({
+    pending_or_ready: 0,
+    ready_or_approved: 0,
+  });
+  const [dailyMmFilter, setDailyMmFilter] = useState<"READY_OR_APPROVED" | "APPROVED" | "ALL_ELIGIBLE">("READY_OR_APPROVED");
   const [distName, setDistName] = useState("");
   const [uploadedFilename, setUploadedFilename] = useState("");
   const [parsedRows, setParsedRows] = useState<DistributionLeadInput[]>([]);
   const [rawUploadCount, setRawUploadCount] = useState(0);
 
-  // Sender Selection State (Supports connected Gmail accounts + custom multi-slot counts 1..20+)
+  // Sender Selection & Allocation Strategy State
   const [selectedAccountIds, setSelectedAccountIds] = useState<number[]>([]);
   const [customSlotCount, setCustomSlotCount] = useState<number>(0);
+  const [requestedTotalLimit, setRequestedTotalLimit] = useState<string>("");
+  const [allocationMode, setAllocationMode] = useState<"EQUAL" | "CUSTOM">("EQUAL");
+  const [accountTargetMap, setAccountTargetMap] = useState<Record<string, number>>({});
   const [excludeSuppressed, setExcludeSuppressed] = useState(true);
   const [excludePriorCampaigns, setExcludePriorCampaigns] = useState(false);
   const [distributing, setDistributing] = useState(false);
@@ -106,6 +114,9 @@ export default function MasterOwnerLeadDistributionPage() {
       }
       const batches = data.enrichment_batches || [];
       setEnrichmentBatches(batches);
+      if (data.daily_mail_merge_counts) {
+        setDailyMmCounts(data.daily_mail_merge_counts);
+      }
       if (!selectedBatchId && batches[0]?.id) {
         setSelectedBatchId(batches[0].id);
       }
@@ -173,10 +184,21 @@ export default function MasterOwnerLeadDistributionPage() {
 
     const linkedSenders = gmailAccounts
       .filter((a) => selectedAccountIds.includes(Number(a.id)))
-      .map((a) => ({ account_id: Number(a.id), sender_email: a.sender_email }));
-    const extraSlots = Array.from({ length: Math.max(0, customSlotCount) }, () => ({
+      .map((a) => ({
+        account_id: Number(a.id),
+        sender_email: a.sender_email,
+        target_limit:
+          allocationMode === "CUSTOM" && accountTargetMap[`acc_${a.id}`] != null
+            ? Number(accountTargetMap[`acc_${a.id}`])
+            : undefined,
+      }));
+    const extraSlots = Array.from({ length: Math.max(0, customSlotCount) }, (_, idx) => ({
       account_id: null,
       sender_email: null,
+      target_limit:
+        allocationMode === "CUSTOM" && accountTargetMap[`extra_${idx}`] != null
+          ? Number(accountTargetMap[`extra_${idx}`])
+          : undefined,
     }));
     const allSenders = [...linkedSenders, ...extraSlots];
 
@@ -184,6 +206,8 @@ export default function MasterOwnerLeadDistributionPage() {
       setError("Select at least 1 connected Gmail account or set additional sender slots.");
       return;
     }
+
+    const totalLimitNum = Number(requestedTotalLimit) > 0 ? Math.floor(Number(requestedTotalLimit)) : null;
 
     setDistributing(true);
     try {
@@ -195,6 +219,19 @@ export default function MasterOwnerLeadDistributionPage() {
               filter: selectedBatchFilter,
               name: distName.trim() || undefined,
               senders: allSenders,
+              total_limit: totalLimitNum,
+              allocation_mode: allocationMode,
+              exclude_suppressed: excludeSuppressed,
+              exclude_prior_campaigns: excludePriorCampaigns,
+            }
+          : sourceMode === "daily_mail_merge"
+          ? {
+              action: "create_from_daily_mail_merge",
+              daily_filter: dailyMmFilter,
+              name: distName.trim() || undefined,
+              senders: allSenders,
+              total_limit: totalLimitNum,
+              allocation_mode: allocationMode,
               exclude_suppressed: excludeSuppressed,
               exclude_prior_campaigns: excludePriorCampaigns,
             }
@@ -204,6 +241,8 @@ export default function MasterOwnerLeadDistributionPage() {
               source_filename: uploadedFilename || "uploaded_leads.xlsx",
               rows: parsedRows,
               senders: allSenders,
+              total_limit: totalLimitNum,
+              allocation_mode: allocationMode,
               exclude_suppressed: excludeSuppressed,
               exclude_prior_campaigns: excludePriorCampaigns,
             };
@@ -218,8 +257,12 @@ export default function MasterOwnerLeadDistributionPage() {
         setError(data.detail || "Distribution failed");
         return;
       }
+      const unavailNote =
+        Number(data?.summary?.unavailable_count || 0) > 0
+          ? ` Requested ${data.summary.requested_total_limit}; ${data.summary.unavailable_count} unavailable after dedupe/suppression (not fabricated).`
+          : "";
       setSuccess(
-        `Distributed ${Number(data.summary.total_valid_unique).toLocaleString()} unique leads across ${allSenders.length} Gmail bucket(s) with ZERO duplicates (${data.summary.duplicates_removed} duplicate(s) removed).`
+        `Distributed ${Number(data.summary.total_valid_unique).toLocaleString()} unique leads across ${allSenders.length} Gmail bucket(s) with ZERO duplicates (${data.summary.duplicates_removed} duplicate(s) removed).${unavailNote}`
       );
       setSlotFilter("ALL");
       await loadStudio({ distributionId: data.distribution.id, page: 1 });
@@ -376,7 +419,7 @@ export default function MasterOwnerLeadDistributionPage() {
               <Database className="h-4 w-4 text-purple-400" />
               1. Choose Enriched Lead Source
             </h2>
-            <div className="inline-flex rounded-lg border border-slate-700 bg-slate-950 p-0.5 text-[11px]">
+            <div className="inline-flex flex-wrap rounded-lg border border-slate-700 bg-slate-950 p-0.5 text-[11px]">
               <button
                 type="button"
                 onClick={() => setSourceMode("enrichment_batch")}
@@ -384,7 +427,16 @@ export default function MasterOwnerLeadDistributionPage() {
                   sourceMode === "enrichment_batch" ? "bg-purple-600 text-white" : "text-slate-400"
                 }`}
               >
-                From Enrichment Studio
+                Enrichment Studio
+              </button>
+              <button
+                type="button"
+                onClick={() => setSourceMode("daily_mail_merge")}
+                className={`px-2.5 py-1 rounded-md font-bold cursor-pointer ${
+                  sourceMode === "daily_mail_merge" ? "bg-purple-600 text-white" : "text-slate-400"
+                }`}
+              >
+                Daily Mail Merge ({dailyMmCounts.ready_or_approved})
               </button>
               <button
                 type="button"
@@ -446,6 +498,25 @@ export default function MasterOwnerLeadDistributionPage() {
                 </select>
               </div>
             </div>
+          ) : sourceMode === "daily_mail_merge" ? (
+            <div className="space-y-3">
+              <div className="p-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-xs text-emerald-200">
+                Daily Mail Merge Records: <strong>{dailyMmCounts.ready_or_approved}</strong> ready/approved ·{" "}
+                <strong>{dailyMmCounts.pending_or_ready}</strong> unimported total
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-400 mb-1">Select Daily Mail Merge Records</label>
+                <select
+                  value={dailyMmFilter}
+                  onChange={(e) => setDailyMmFilter(e.target.value as any)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-700 bg-slate-950 text-xs text-white"
+                >
+                  <option value="READY_OR_APPROVED">Ready for Review + Approved Records</option>
+                  <option value="APPROVED">Approved Records Only</option>
+                  <option value="ALL_ELIGIBLE">All Eligible (Excludes Rejected &amp; Duplicates)</option>
+                </select>
+              </div>
+            </div>
           ) : (
             <div className="space-y-2.5">
               <label className="block text-[11px] font-semibold text-slate-400">Upload Enriched Excel / CSV File</label>
@@ -465,6 +536,33 @@ export default function MasterOwnerLeadDistributionPage() {
               )}
             </div>
           )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-800 text-xs">
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-400 mb-1">
+                Requested Total Leads Limit (Optional)
+              </label>
+              <input
+                type="number"
+                min={0}
+                value={requestedTotalLimit}
+                onChange={(e) => setRequestedTotalLimit(e.target.value)}
+                placeholder="Blank = all unique leads"
+                className="w-full px-3 py-1.5 rounded-lg border border-slate-700 bg-slate-950 text-xs text-white font-mono"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-400 mb-1">Allocation Mode</label>
+              <select
+                value={allocationMode}
+                onChange={(e) => setAllocationMode(e.target.value as any)}
+                className="w-full px-3 py-1.5 rounded-lg border border-slate-700 bg-slate-950 text-xs text-white"
+              >
+                <option value="EQUAL">Equal Round-Robin</option>
+                <option value="CUSTOM">Custom Per-Account Caps</option>
+              </select>
+            </div>
+          </div>
 
           <div className="space-y-1.5 pt-2 border-t border-slate-800 text-xs text-slate-300">
             <label className="flex items-center gap-2 cursor-pointer">
@@ -566,8 +664,26 @@ export default function MasterOwnerLeadDistributionPage() {
                           {hLabel}
                         </span>
                       </span>
-                      <span className="text-[10px] font-mono text-slate-400 shrink-0 ml-2">
-                        {acc.sent_today_utc ?? 0}/{acc.daily_limit ?? 500} sent today
+                      <span className="flex items-center gap-2 shrink-0 ml-2">
+                        {allocationMode === "CUSTOM" && checked && (
+                          <input
+                            type="number"
+                            min={0}
+                            placeholder="Cap"
+                            value={accountTargetMap[`acc_${aid}`] ?? ""}
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={(e) =>
+                              setAccountTargetMap((prev) => ({
+                                ...prev,
+                                [`acc_${aid}`]: Math.max(0, Number(e.target.value) || 0),
+                              }))
+                            }
+                            className="w-16 px-2 py-0.5 rounded border border-slate-700 bg-black text-[11px] text-white font-mono"
+                          />
+                        )}
+                        <span className="text-[10px] font-mono text-slate-400">
+                          {acc.sent_today_utc ?? 0}/{acc.daily_limit ?? 500} sent today
+                        </span>
                       </span>
                     </label>
                   );
@@ -594,6 +710,29 @@ export default function MasterOwnerLeadDistributionPage() {
             />
           </div>
 
+          {allocationMode === "CUSTOM" && customSlotCount > 0 && customSlotCount <= 30 && (
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1">
+              {Array.from({ length: customSlotCount }, (_, idx) => (
+                <div key={`extra_${idx}`} className="flex items-center justify-between gap-1.5 p-2 rounded-lg border border-slate-800 bg-slate-950 text-[11px]">
+                  <span className="text-slate-300 font-mono">Slot #{selectedAccountIds.length + idx + 1}</span>
+                  <input
+                    type="number"
+                    min={0}
+                    placeholder="Cap"
+                    value={accountTargetMap[`extra_${idx}`] ?? ""}
+                    onChange={(e) =>
+                      setAccountTargetMap((prev) => ({
+                        ...prev,
+                        [`extra_${idx}`]: Math.max(0, Number(e.target.value) || 0),
+                      }))
+                    }
+                    className="w-16 px-1.5 py-0.5 rounded border border-slate-700 bg-black text-white font-mono"
+                  />
+                </div>
+              ))}
+            </div>
+          )}
+
           <button
             type="button"
             disabled={distributing || totalSelectedSenders === 0}
@@ -602,8 +741,8 @@ export default function MasterOwnerLeadDistributionPage() {
           >
             <Split className="h-4 w-4" />
             {distributing
-              ? "Deduplicating & Distributing Equally..."
-              : `Distribute Equally Across ${totalSelectedSenders} Gmail Account(s)`}
+              ? "Deduplicating, Personalizing & Distributing..."
+              : `Distribute (${allocationMode === "CUSTOM" ? "Custom Limits" : "Equal"}) Across ${totalSelectedSenders} Account(s)`}
           </button>
         </div>
       </div>
@@ -615,8 +754,14 @@ export default function MasterOwnerLeadDistributionPage() {
             <div>
               <h2 className="text-base font-bold text-white">{activeDist.name}</h2>
               <p className="text-xs text-slate-400 mt-0.5">
-                Unique Leads Distributed: <strong className="text-emerald-300">{Number(activeDist.total_valid_leads || 0).toLocaleString()}</strong> · Duplicates Removed: <strong className="text-amber-300">{Number(activeDist.duplicates_removed || 0).toLocaleString()}</strong> · Suppressed/Invalid Skipped: <strong>{Number(activeDist.suppressed_skipped || 0).toLocaleString()}</strong> · Strategy: Equal Round-Robin (Zero Overlap)
+                Unique Leads Distributed: <strong className="text-emerald-300">{Number(activeDist.total_valid_leads || 0).toLocaleString()}</strong> · Duplicates Removed: <strong className="text-amber-300">{Number(activeDist.duplicates_removed || 0).toLocaleString()}</strong> · Suppressed/Invalid Skipped: <strong>{Number(activeDist.suppressed_skipped || 0).toLocaleString()}</strong> · Strategy: {activeDist.allocation_mode || "EQUAL"} (Zero Overlap)
               </p>
+              {Number(activeDist.unavailable_count || 0) > 0 && (
+                <div className="mt-2 px-3 py-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 text-[11px] text-amber-200 inline-block">
+                  Requested {Number(activeDist.requested_total_limit || 0).toLocaleString()} unique leads; exported {Number(activeDist.total_valid_leads || 0).toLocaleString()}.{" "}
+                  <strong>{Number(activeDist.unavailable_count || 0).toLocaleString()} unavailable</strong> after deduplication/suppression (no fake leads fabricated).
+                </div>
+              )}
             </div>
             <div className="flex flex-wrap gap-2">
               <button
@@ -647,6 +792,44 @@ export default function MasterOwnerLeadDistributionPage() {
               </button>
             </div>
           </div>
+
+          {/* Per-Account Allocation Breakdown Summary Table */}
+          {assignments.length > 0 && (
+            <div className="overflow-x-auto rounded-xl border border-slate-800">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="bg-slate-950/70 border-b border-slate-800 text-[10px] uppercase text-slate-400">
+                    <th className="py-2 px-3">Account Identifier</th>
+                    <th className="py-2 px-3">Gmail Address</th>
+                    <th className="py-2 px-3">Target</th>
+                    <th className="py-2 px-3">Assigned</th>
+                    <th className="py-2 px-3">Unique</th>
+                    <th className="py-2 px-3">Dups Regenerated</th>
+                    <th className="py-2 px-3">Remaining</th>
+                    <th className="py-2 px-3">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/80">
+                  {assignments.map((a) => (
+                    <tr key={`row_${a.slot}`}>
+                      <td className="py-2 px-3 font-bold text-purple-300">{a.label}</td>
+                      <td className="py-2 px-3 font-mono text-slate-300">{a.senderEmail || "Unlinked Export Slot"}</td>
+                      <td className="py-2 px-3 font-mono text-slate-400">{a.target_allocation != null ? a.target_allocation : "Auto"}</td>
+                      <td className="py-2 px-3 font-mono font-bold text-emerald-300">{Number(a.assigned_count ?? a.count ?? 0)}</td>
+                      <td className="py-2 px-3 font-mono text-white">{Number(a.unique_email_count ?? a.count ?? 0)}</td>
+                      <td className="py-2 px-3 font-mono text-amber-300">{Number(a.duplicate_count ?? 0)}</td>
+                      <td className="py-2 px-3 font-mono text-slate-400">{Number(a.remaining_count ?? 0)}</td>
+                      <td className="py-2 px-3">
+                        <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 text-[10px] font-bold">
+                          {a.export_status || "READY_FOR_EXPORT"}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
 
           {/* Sender Assignment Buckets */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">

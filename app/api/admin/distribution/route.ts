@@ -7,6 +7,12 @@ import {
   DistributionLeadInput,
   SenderSlotSpec,
 } from "@/lib/lead-distribution";
+import {
+  computeBigramJaccard,
+  generateUniqueEvidenceBackedEmail,
+  inspectBusinessEvidenceReal,
+  sha256Text,
+} from "@/lib/evidence-personalization";
 import { getNeonEmailsSentTodayUtc } from "@/lib/neon-db";
 
 export const dynamic = "force-dynamic";
@@ -48,6 +54,12 @@ function buildSenderSlotsFromInput(rawSenders: any[], fallbackCount: number): Se
       label: `Gmail_${idx + 1}`,
       accountId: s.account_id ? Number(s.account_id) : s.id ? Number(s.id) : null,
       senderEmail: s.sender_email ? String(s.sender_email).trim().toLowerCase() : null,
+      targetLimit:
+        s.target_limit != null && Number(s.target_limit) >= 0
+          ? Math.floor(Number(s.target_limit))
+          : s.targetLimit != null && Number(s.targetLimit) >= 0
+          ? Math.floor(Number(s.targetLimit))
+          : null,
     }));
   }
   const n = Math.max(1, Math.min(500, Math.floor(Number(fallbackCount) || 1)));
@@ -56,7 +68,110 @@ function buildSenderSlotsFromInput(rawSenders: any[], fallbackCount: number): Se
     label: `Gmail_${idx + 1}`,
     accountId: null,
     senderEmail: null,
+    targetLimit: null,
   }));
+}
+
+async function applyDistributorEvidenceAndUniqueness(
+  assigned: any[],
+  senderCounts: any[]
+): Promise<{ assigned: any[]; senderCounts: any[] }> {
+  const recentSamples: Array<{ subject: string; body: string; email_fingerprint: string }> = [];
+  const seenFp = new Set<string>();
+  const deepCheckCap = 300;
+  const dupCountBySlot = new Map<number, number>();
+  const failCountBySlot = new Map<number, number>();
+
+  for (let i = 0; i < assigned.length; i++) {
+    const it = assigned[i];
+    const origSubj = String(it.personalized_subject || "").trim();
+    const origBody = String(it.personalized_body || "").trim();
+    const origFp = origBody ? sha256Text(origBody) : "";
+
+    let needsUniqueGen = !origSubj || !origBody || (origFp && seenFp.has(origFp));
+    if (!needsUniqueGen && i < deepCheckCap && recentSamples.length > 0) {
+      let maxSim = 0;
+      for (const s of recentSamples.slice(-40)) {
+        const sim = computeBigramJaccard(origBody, s.body);
+        if (sim > maxSim) maxSim = sim;
+      }
+      if (maxSim >= 0.75) {
+        needsUniqueGen = true;
+        dupCountBySlot.set(it.sender_slot, (dupCountBySlot.get(it.sender_slot) || 0) + 1);
+      }
+    }
+
+    if (needsUniqueGen) {
+      const inspection = await inspectBusinessEvidenceReal(
+        {
+          id: it.lead_id ?? i + 1,
+          business_name: it.business_name,
+          email: it.email,
+          website: it.website,
+          phone: it.phone,
+          google_maps_url: it.google_maps_url,
+          original_keyword: it.original_keyword,
+          review_summary: it.review_summary,
+          opportunity_analysis: it.opportunity_analysis,
+        },
+        { skipLiveHttp: true }
+      );
+      const gen = await generateUniqueEvidenceBackedEmail(
+        {
+          id: it.lead_id ?? i + 1,
+          business_name: it.business_name,
+          email: it.email,
+          website: it.website,
+          phone: it.phone,
+          google_maps_url: it.google_maps_url,
+          original_keyword: it.original_keyword,
+          review_summary: it.review_summary,
+          opportunity_analysis: it.opportunity_analysis,
+        },
+        inspection,
+        recentSamples.slice(-60),
+        { regenerationCount: i, allowAiPolish: false }
+      );
+
+      if (gen.eligible && gen.subject_line && gen.email_body) {
+        it.personalized_subject = gen.subject_line;
+        it.personalized_body = gen.email_body;
+        it.personalization_reason = gen.personalization_reason;
+        it.evidence_url = inspection.primary_evidence_url || it.evidence_url || it.website || it.google_maps_url || "";
+        it.email_fingerprint = gen.email_fingerprint || sha256Text(gen.email_body);
+        it.uniqueness_status = gen.uniqueness_status;
+        it.approval_status = it.approval_status || "READY";
+      } else {
+        it.personalization_reason =
+          it.personalization_reason || gen.personalization_reason || "Needs verification before outreach";
+        it.email_fingerprint = origFp || sha256Text(`${it.business_name || ""}:${it.normalized_email}`);
+        it.uniqueness_status = gen.uniqueness_status || "NEEDS_NEW_EVIDENCE";
+        it.approval_status = "NEEDS_EVIDENCE";
+        failCountBySlot.set(it.sender_slot, (failCountBySlot.get(it.sender_slot) || 0) + 1);
+      }
+    } else {
+      it.email_fingerprint = origFp;
+      it.uniqueness_status = "UNIQUE";
+      it.approval_status = it.approval_status || "READY";
+    }
+
+    if (it.email_fingerprint) seenFp.add(it.email_fingerprint);
+    if (it.personalized_body && recentSamples.length < 150) {
+      recentSamples.push({
+        subject: String(it.personalized_subject || ""),
+        body: String(it.personalized_body || ""),
+        email_fingerprint: String(it.email_fingerprint || ""),
+      });
+    }
+  }
+
+  const updatedCounts = senderCounts.map((sc) => ({
+    ...sc,
+    duplicate_count: dupCountBySlot.get(sc.slot) || 0,
+    failed_count: failCountBySlot.get(sc.slot) || 0,
+  }));
+
+  return { assigned, senderCounts: updatedCounts };
 }
 
 async function persistDistributedItemsChunked(sql: any, distributionId: string, ownerId: number, assigned: any[]) {
@@ -66,15 +181,18 @@ async function persistDistributedItemsChunked(sql: any, distributionId: string, 
     await sql.query(
       `INSERT INTO lead_distribution_items (
          distribution_id, owner_user_id, sender_slot, sender_label, sender_account_id, sender_email,
-         business_name, email, normalized_email, phone, website, original_keyword,
-         personalized_subject, personalized_body, review_summary, opportunity_analysis,
+         business_name, contact_name, lead_id, email, normalized_email, phone, website, original_keyword,
+         personalized_subject, personalized_body, personalization_reason, evidence_url, approval_status,
+         email_fingerprint, uniqueness_status, assigned_at, review_summary, opportunity_analysis,
          source_urls_json, meta_json
        )
        SELECT
          $1::text, $2::int4,
          r.sender_slot, r.sender_label, r.sender_account_id, r.sender_email,
-         r.business_name, r.email, r.normalized_email, r.phone, r.website, r.original_keyword,
-         r.personalized_subject, r.personalized_body, r.review_summary, r.opportunity_analysis,
+         r.business_name, r.contact_name, r.lead_id, r.email, r.normalized_email, r.phone, r.website, r.original_keyword,
+         r.personalized_subject, r.personalized_body, r.personalization_reason, r.evidence_url,
+         COALESCE(r.approval_status, 'READY'), r.email_fingerprint, r.uniqueness_status,
+         COALESCE(r.assigned_at, NOW()), r.review_summary, r.opportunity_analysis,
          COALESCE(r.source_urls_json, '{}'::jsonb), COALESCE(r.meta_json, '{}'::jsonb)
        FROM jsonb_to_recordset($3::jsonb) AS r(
          sender_slot INTEGER,
@@ -82,6 +200,8 @@ async function persistDistributedItemsChunked(sql: any, distributionId: string, 
          sender_account_id INTEGER,
          sender_email TEXT,
          business_name TEXT,
+         contact_name TEXT,
+         lead_id INTEGER,
          email TEXT,
          normalized_email TEXT,
          phone TEXT,
@@ -89,6 +209,12 @@ async function persistDistributedItemsChunked(sql: any, distributionId: string, 
          original_keyword TEXT,
          personalized_subject TEXT,
          personalized_body TEXT,
+         personalization_reason TEXT,
+         evidence_url TEXT,
+         approval_status TEXT,
+         email_fingerprint TEXT,
+         uniqueness_status TEXT,
+         assigned_at TIMESTAMPTZ,
          review_summary TEXT,
          opportunity_analysis TEXT,
          source_urls_json JSONB,
@@ -117,7 +243,7 @@ export async function GET(req: Request) {
     const pageSize = Math.max(10, Math.min(200, Number(url.searchParams.get("page_size") || 50)));
     const offset = (page - 1) * pageSize;
 
-    const [gmailAccountsRaw, batches, distributions, signatures] = await Promise.all([
+    const [gmailAccountsRaw, batches, distributions, signatures, dailyMmCntRows] = await Promise.all([
       sql
         .query(
           `SELECT id, sender_email, sender_name, account_name, health_status, daily_limit, is_active, created_at
@@ -150,6 +276,16 @@ export async function GET(req: Request) {
           [workspaceId]
         )
         .catch(() => []),
+      sql
+        .query(
+          `SELECT
+             COUNT(*) FILTER (WHERE review_status != 'REJECTED' AND import_status != 'IMPORTED')::int AS pending_or_ready,
+             COUNT(*) FILTER (WHERE review_status IN ('READY_FOR_REVIEW', 'APPROVED'))::int AS ready_or_approved
+           FROM daily_mail_merge_items
+           WHERE workspace_id = $1`,
+          [workspaceId]
+        )
+        .catch(() => [{ pending_or_ready: 0, ready_or_approved: 0 }]),
     ]);
 
     const gmailAccounts = [];
@@ -198,6 +334,7 @@ export async function GET(req: Request) {
     return NextResponse.json({
       gmail_accounts: gmailAccounts,
       enrichment_batches: batches,
+      daily_mail_merge_counts: dailyMmCntRows?.[0] || { pending_or_ready: 0, ready_or_approved: 0 },
       distributions,
       signatures,
       active_distribution: activeDistribution,
@@ -250,7 +387,7 @@ export async function POST(req: Request) {
       });
 
       const dbLeads = await sql.query(
-        `SELECT business_name, source_business_name, email, normalized_phone, phone, website,
+        `SELECT id, business_name, source_business_name, email, normalized_phone, phone, website,
                 original_keyword, personalized_subject, personalized_body, review_summary,
                 opportunity_analysis, google_maps_url, email_source_url
          FROM enrichment_items
@@ -267,12 +404,16 @@ export async function POST(req: Request) {
       }
 
       const senders = buildSenderSlotsFromInput(body.senders, body.sender_count || 1);
+      const totalLimit =
+        body.total_limit != null && Number(body.total_limit) > 0 ? Math.floor(Number(body.total_limit)) : null;
+      const allocationMode = String(body.allocation_mode || "EQUAL").toUpperCase() === "CUSTOM" ? "CUSTOM" : "EQUAL";
       const excluded = await loadOwnerExclusionEmails(sql, workspaceId, {
         excludeSuppressed: body.exclude_suppressed !== false,
         excludePriorCampaigns: Boolean(body.exclude_prior_campaigns),
       });
 
       const formattedInput: DistributionLeadInput[] = dbLeads.map((r: any) => ({
+        lead_id: r.id ? Number(r.id) : null,
         business_name: r.business_name || r.source_business_name || "",
         email: r.email,
         phone: r.normalized_phone || r.phone || "",
@@ -284,6 +425,7 @@ export async function POST(req: Request) {
         opportunity_analysis: r.opportunity_analysis || "",
         google_maps_url: r.google_maps_url || "",
         email_source_url: r.email_source_url || "",
+        evidence_url: r.email_source_url || r.website || r.google_maps_url || "",
         source_urls_json: {
           ...(r.google_maps_url ? { google_maps_url: r.google_maps_url } : {}),
           ...(r.email_source_url ? { email_source_url: r.email_source_url } : {}),
@@ -291,17 +433,21 @@ export async function POST(req: Request) {
         meta_json: { batch_id: batchId, filter_key: filterKey },
       }));
 
-      const result = distributeLeadsAcrossSenders(formattedInput, senders, {
+      const rawResult = distributeLeadsAcrossSenders(formattedInput, senders, {
         excludedNormalizedEmails: excluded,
         autoFillColdEmailIfMissing: true,
+        totalLimit,
+        allocationMode,
       });
 
-      if (result.assigned.length === 0) {
+      if (rawResult.assigned.length === 0) {
         return NextResponse.json(
           { detail: "After deduplication and suppression checks, 0 unique deliverable leads remained." },
           { status: 400 }
         );
       }
+
+      const verified = await applyDistributorEvidenceAndUniqueness(rawResult.assigned, rawResult.senderCounts);
 
       const distId = `DST-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`;
       const distName = String(body.name || `${batch.name} (${senders.length} Gmails)`).trim().slice(0, 180);
@@ -310,8 +456,9 @@ export async function POST(req: Request) {
         `INSERT INTO lead_distributions (
            id, owner_user_id, name, source_batch_id, source_filename,
            total_valid_leads, duplicates_removed, suppressed_skipped,
-           sender_count, distribution_strategy, status, sender_assignments_json
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'EQUAL_ROUND_ROBIN','READY',$10::jsonb)
+           sender_count, distribution_strategy, requested_total_limit, allocation_mode, unavailable_count,
+           status, sender_assignments_json
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,'READY',$14::jsonb)
          RETURNING *`,
         [
           distId,
@@ -319,26 +466,157 @@ export async function POST(req: Request) {
           distName,
           batchId,
           batch.original_filename || batch.name,
-          result.totalValidUnique,
-          result.duplicatesRemoved,
-          result.suppressedSkipped + result.invalidRemoved,
+          rawResult.totalValidUnique,
+          rawResult.duplicatesRemoved,
+          rawResult.suppressedSkipped + rawResult.invalidRemoved,
           senders.length,
-          JSON.stringify(result.senderCounts),
+          allocationMode === "CUSTOM" ? "CUSTOM_ALLOCATION" : "EQUAL_ROUND_ROBIN",
+          rawResult.requestedTotalLimit,
+          allocationMode,
+          rawResult.unavailableCount,
+          JSON.stringify(verified.senderCounts),
         ]
       );
 
-      await persistDistributedItemsChunked(sql, distId, ownerId, result.assigned);
+      await persistDistributedItemsChunked(sql, distId, ownerId, verified.assigned);
 
       return NextResponse.json(
         {
           distribution: headerRows[0],
           summary: {
-            total_input: result.totalInput,
-            total_valid_unique: result.totalValidUnique,
-            duplicates_removed: result.duplicatesRemoved,
-            invalid_removed: result.invalidRemoved,
-            suppressed_skipped: result.suppressedSkipped,
-            sender_assignments: result.senderCounts,
+            total_input: rawResult.totalInput,
+            total_valid_unique: rawResult.totalValidUnique,
+            available_unique_count: rawResult.availableUniqueCount,
+            requested_total_limit: rawResult.requestedTotalLimit,
+            unavailable_count: rawResult.unavailableCount,
+            allocation_mode: allocationMode,
+            duplicates_removed: rawResult.duplicatesRemoved,
+            invalid_removed: rawResult.invalidRemoved,
+            suppressed_skipped: rawResult.suppressedSkipped,
+            sender_assignments: verified.senderCounts,
+          },
+        },
+        { status: 201 }
+      );
+    }
+
+    // 1B. Distribute directly from Daily Mail Merge Manager Queue / Approved Records
+    if (action === "create_from_daily_mail_merge") {
+      const filterStatus = String(body.daily_filter || "READY_OR_APPROVED").toUpperCase();
+      const sqlFilter =
+        filterStatus === "APPROVED"
+          ? `review_status = 'APPROVED'`
+          : filterStatus === "ALL_ELIGIBLE"
+          ? `review_status NOT IN ('REJECTED', 'DUPLICATE_DETECTED')`
+          : `review_status IN ('READY_FOR_REVIEW', 'APPROVED')`;
+
+      const mmRows = await sql.query(
+        `SELECT id, lead_id, business_name, contact_name, recipient_email, normalized_email, phone, website,
+                lead_source, subject_line, email_body, personalization_reason, primary_evidence_url,
+                review_summary, google_maps_url, review_status
+         FROM daily_mail_merge_items
+         WHERE workspace_id = $1 AND ${sqlFilter} AND recipient_email IS NOT NULL
+         ORDER BY id ASC`,
+        [workspaceId]
+      );
+
+      if (!mmRows || mmRows.length === 0) {
+        return NextResponse.json(
+          { detail: "No matching Daily Mail Merge records found for distribution." },
+          { status: 400 }
+        );
+      }
+
+      const senders = buildSenderSlotsFromInput(body.senders, body.sender_count || 1);
+      const totalLimit =
+        body.total_limit != null && Number(body.total_limit) > 0 ? Math.floor(Number(body.total_limit)) : null;
+      const allocationMode = String(body.allocation_mode || "EQUAL").toUpperCase() === "CUSTOM" ? "CUSTOM" : "EQUAL";
+      const excluded = await loadOwnerExclusionEmails(sql, workspaceId, {
+        excludeSuppressed: body.exclude_suppressed !== false,
+        excludePriorCampaigns: Boolean(body.exclude_prior_campaigns),
+      });
+
+      const formattedInput: DistributionLeadInput[] = mmRows.map((r: any) => ({
+        lead_id: r.lead_id ? Number(r.lead_id) : Number(r.id),
+        contact_name: r.contact_name || "",
+        business_name: r.business_name || "",
+        email: r.recipient_email,
+        phone: r.phone || "",
+        website: r.website || "",
+        original_keyword: r.lead_source || "Daily Mail Merge",
+        personalized_subject: r.subject_line || "",
+        personalized_body: r.email_body || "",
+        personalization_reason: r.personalization_reason || "",
+        evidence_url: r.primary_evidence_url || r.website || r.google_maps_url || "",
+        approval_status: r.review_status || "READY",
+        review_summary: r.review_summary || "",
+        google_maps_url: r.google_maps_url || "",
+        email_source_url: r.primary_evidence_url || "",
+        source_urls_json: {
+          ...(r.google_maps_url ? { google_maps_url: r.google_maps_url } : {}),
+          ...(r.primary_evidence_url ? { email_source_url: r.primary_evidence_url } : {}),
+        },
+        meta_json: { source: "daily_mail_merge_items", item_id: r.id },
+      }));
+
+      const rawResult = distributeLeadsAcrossSenders(formattedInput, senders, {
+        excludedNormalizedEmails: excluded,
+        autoFillColdEmailIfMissing: true,
+        totalLimit,
+        allocationMode,
+      });
+
+      if (rawResult.assigned.length === 0) {
+        return NextResponse.json(
+          { detail: "After deduplication and suppression checks, 0 unique leads remained from Daily Mail Merge." },
+          { status: 400 }
+        );
+      }
+
+      const verified = await applyDistributorEvidenceAndUniqueness(rawResult.assigned, rawResult.senderCounts);
+      const distId = `DST-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`;
+      const distName = String(body.name || `Daily Mail Merge Split (${senders.length} Accounts)`).trim().slice(0, 180);
+
+      const headerRows = await sql.query(
+        `INSERT INTO lead_distributions (
+           id, owner_user_id, name, source_batch_id, source_filename,
+           total_valid_leads, duplicates_removed, suppressed_skipped,
+           sender_count, distribution_strategy, requested_total_limit, allocation_mode, unavailable_count,
+           status, sender_assignments_json
+         ) VALUES ($1,$2,$3,NULL,'daily_mail_merge_items',$4,$5,$6,$7,$8,$9,$10,$11,'READY',$12::jsonb)
+         RETURNING *`,
+        [
+          distId,
+          ownerId,
+          distName,
+          rawResult.totalValidUnique,
+          rawResult.duplicatesRemoved,
+          rawResult.suppressedSkipped + rawResult.invalidRemoved,
+          senders.length,
+          allocationMode === "CUSTOM" ? "CUSTOM_ALLOCATION" : "EQUAL_ROUND_ROBIN",
+          rawResult.requestedTotalLimit,
+          allocationMode,
+          rawResult.unavailableCount,
+          JSON.stringify(verified.senderCounts),
+        ]
+      );
+
+      await persistDistributedItemsChunked(sql, distId, ownerId, verified.assigned);
+
+      return NextResponse.json(
+        {
+          distribution: headerRows[0],
+          summary: {
+            total_input: rawResult.totalInput,
+            total_valid_unique: rawResult.totalValidUnique,
+            available_unique_count: rawResult.availableUniqueCount,
+            requested_total_limit: rawResult.requestedTotalLimit,
+            unavailable_count: rawResult.unavailableCount,
+            allocation_mode: allocationMode,
+            duplicates_removed: rawResult.duplicatesRemoved,
+            invalid_removed: rawResult.invalidRemoved,
+            suppressed_skipped: rawResult.suppressedSkipped,
+            sender_assignments: verified.senderCounts,
           },
         },
         { status: 201 }
@@ -352,22 +630,29 @@ export async function POST(req: Request) {
         return NextResponse.json({ detail: "At least one lead row with an email is required." }, { status: 400 });
       }
       const senders = buildSenderSlotsFromInput(body.senders, body.sender_count || 1);
+      const totalLimit =
+        body.total_limit != null && Number(body.total_limit) > 0 ? Math.floor(Number(body.total_limit)) : null;
+      const allocationMode = String(body.allocation_mode || "EQUAL").toUpperCase() === "CUSTOM" ? "CUSTOM" : "EQUAL";
       const excluded = await loadOwnerExclusionEmails(sql, workspaceId, {
         excludeSuppressed: body.exclude_suppressed !== false,
         excludePriorCampaigns: Boolean(body.exclude_prior_campaigns),
       });
 
-      const result = distributeLeadsAcrossSenders(rawRows, senders, {
+      const rawResult = distributeLeadsAcrossSenders(rawRows, senders, {
         excludedNormalizedEmails: excluded,
         autoFillColdEmailIfMissing: true,
+        totalLimit,
+        allocationMode,
       });
 
-      if (result.assigned.length === 0) {
+      if (rawResult.assigned.length === 0) {
         return NextResponse.json(
           { detail: "No valid unique email leads found after deduplication & suppression checks." },
           { status: 400 }
         );
       }
+
+      const verified = await applyDistributorEvidenceAndUniqueness(rawResult.assigned, rawResult.senderCounts);
 
       const distId = `DST-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`;
       const distName = String(body.name || `Lead Distribution (${senders.length} Gmails)`).trim().slice(0, 180);
@@ -377,34 +662,43 @@ export async function POST(req: Request) {
         `INSERT INTO lead_distributions (
            id, owner_user_id, name, source_batch_id, source_filename,
            total_valid_leads, duplicates_removed, suppressed_skipped,
-           sender_count, distribution_strategy, status, sender_assignments_json
-         ) VALUES ($1,$2,$3,NULL,$4,$5,$6,$7,$8,'EQUAL_ROUND_ROBIN','READY',$9::jsonb)
+           sender_count, distribution_strategy, requested_total_limit, allocation_mode, unavailable_count,
+           status, sender_assignments_json
+         ) VALUES ($1,$2,$3,NULL,$4,$5,$6,$7,$8,$9,$10,$11,$12,'READY',$13::jsonb)
          RETURNING *`,
         [
           distId,
           ownerId,
           distName,
           sourceFilename,
-          result.totalValidUnique,
-          result.duplicatesRemoved,
-          result.suppressedSkipped + result.invalidRemoved,
+          rawResult.totalValidUnique,
+          rawResult.duplicatesRemoved,
+          rawResult.suppressedSkipped + rawResult.invalidRemoved,
           senders.length,
-          JSON.stringify(result.senderCounts),
+          allocationMode === "CUSTOM" ? "CUSTOM_ALLOCATION" : "EQUAL_ROUND_ROBIN",
+          rawResult.requestedTotalLimit,
+          allocationMode,
+          rawResult.unavailableCount,
+          JSON.stringify(verified.senderCounts),
         ]
       );
 
-      await persistDistributedItemsChunked(sql, distId, ownerId, result.assigned);
+      await persistDistributedItemsChunked(sql, distId, ownerId, verified.assigned);
 
       return NextResponse.json(
         {
           distribution: headerRows[0],
           summary: {
-            total_input: result.totalInput,
-            total_valid_unique: result.totalValidUnique,
-            duplicates_removed: result.duplicatesRemoved,
-            invalid_removed: result.invalidRemoved,
-            suppressed_skipped: result.suppressedSkipped,
-            sender_assignments: result.senderCounts,
+            total_input: rawResult.totalInput,
+            total_valid_unique: rawResult.totalValidUnique,
+            available_unique_count: rawResult.availableUniqueCount,
+            requested_total_limit: rawResult.requestedTotalLimit,
+            unavailable_count: rawResult.unavailableCount,
+            allocation_mode: allocationMode,
+            duplicates_removed: rawResult.duplicatesRemoved,
+            invalid_removed: rawResult.invalidRemoved,
+            suppressed_skipped: rawResult.suppressedSkipped,
+            sender_assignments: verified.senderCounts,
           },
         },
         { status: 201 }

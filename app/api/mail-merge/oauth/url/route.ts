@@ -14,7 +14,17 @@ function getSheetsRedirectUri(req: Request): string {
 }
 
 export async function GET(req: Request) {
-  const auth = await verifyWorkspaceToolOrOwnerAccess(req, "google_sheets_mail_merge", "google_sheets_mail_merge");
+  const url = new URL(req.url);
+  const rawReturnTo = String(url.searchParams.get("return_to") || "").trim();
+  const safeReturnTo =
+    rawReturnTo === "/app/admin/daily-mail-merge"
+      ? "/app/admin/daily-mail-merge"
+      : "/app/admin/mail-merge";
+
+  const auth =
+    safeReturnTo === "/app/admin/daily-mail-merge"
+      ? await verifyWorkspaceToolOrOwnerAccess(req, "daily_mail_merge_manager", "daily_mail_merge_manager")
+      : await verifyWorkspaceToolOrOwnerAccess(req, "google_sheets_mail_merge", "google_sheets_mail_merge");
   if (!auth.ok || !auth.ownerUser) {
     return NextResponse.json({ detail: auth.detail || "Forbidden" }, { status: auth.status });
   }
@@ -35,6 +45,7 @@ export async function GET(req: Request) {
     workspace_id: workspaceId,
     user_id: userId,
     oauth_source: creds.source,
+    return_to: safeReturnTo,
   });
 
   const scopes = [

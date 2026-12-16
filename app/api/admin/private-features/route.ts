@@ -22,6 +22,7 @@ const GENUINE_PRIVATE_MODULE_KEYS = new Set<string>([
   "software_buyer_discovery",
   "all_other_resources_research",
   "lead_distribution_studio",
+  "daily_mail_merge_manager",
 ]);
 
 async function syncDynamicCatalogToPrivateFeatures(sql: any) {
@@ -47,6 +48,8 @@ async function syncDynamicCatalogToPrivateFeatures(sql: any) {
         ? "/app/admin/business-enrichment"
         : fk === "lead_distribution_studio"
         ? "/app/admin/lead-distribution"
+        : fk === "daily_mail_merge_manager"
+        ? "/app/admin/daily-mail-merge"
         : null;
 
     await sql

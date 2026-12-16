@@ -11,7 +11,7 @@ import {
   Shield, Users2, SlidersHorizontal, Activity, LogOut,
   Menu, X, Sparkles, Bell, CheckCircle2, Mail, Send,
   Briefcase, History, CreditCard, Receipt, MessageCircle, AlertCircle, MapPin, RefreshCw, StopCircle,
-  BarChart3, FileSignature, Layers, Lock, Building2, Split, GitBranch, Bot, Plug, MailCheck, MessageSquareWarning, Crown, FileSpreadsheet, Globe
+  BarChart3, FileSignature, Layers, Lock, Building2, Split, GitBranch, Bot, Plug, MailCheck, MessageSquareWarning, Crown, FileSpreadsheet, Globe, CalendarClock
 } from "lucide-react";
 
 interface NavItem {
@@ -216,6 +216,9 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     ...(!isTrueMasterOwner && (user as any)?.features?.google_sheets_mail_merge
       ? [{ name: "Google Sheets Mail Merge", href: "/app/admin/mail-merge", icon: FileSpreadsheet }]
       : []),
+    ...(!isTrueMasterOwner && (user as any)?.features?.daily_mail_merge_manager
+      ? [{ name: "Daily Mail Merge Manager", href: "/app/admin/daily-mail-merge", icon: CalendarClock }]
+      : []),
   ];
 
   // Research Tools (strictly Master Owner)
@@ -229,6 +232,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       { name: "Software Buyer Discovery Studio", href: "/app/admin/buyer-discovery", icon: Briefcase },
       { name: "All Other Resources", href: "/app/admin/other-resources", icon: Globe },
       { name: "Google Sheets Mail Merge", href: "/app/admin/mail-merge", icon: FileSpreadsheet },
+      { name: "Daily Mail Merge Manager", href: "/app/admin/daily-mail-merge", icon: CalendarClock },
     ]
     : [];
 
@@ -267,6 +271,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       { title: "Software Buyer Discovery Studio", subtitle: "Research Tools: Discover SaaS buyers, investors & software houses with Buyer CRM", url: "/app/admin/buyer-discovery", badge: "OWNER TOOL" },
       { title: "All Other Resources", subtitle: "Research Tools: Public business discovery across Google Search & social platforms", url: "/app/admin/other-resources", badge: "OWNER TOOL" },
       { title: "Google Sheets Mail Merge", subtitle: "Research Tools: Transactional CUT into Google Sheets for Gmail Mail Merge", url: "/app/admin/mail-merge", badge: "OWNER TOOL" },
+      { title: "Daily Mail Merge Manager", subtitle: "Research Tools: Daily/Weekly/Date-Range PKT Mail Merge Scheduler with 1-by-1 Approval", url: "/app/admin/daily-mail-merge", badge: "OWNER TOOL" },
       { title: "Client Accounts", subtitle: "Manage client workspaces, Monthly/Yearly plans, and limits", url: "/app/admin/clients", badge: "OWNER ADMIN" },
       { title: "Payments & Bank Verification", subtitle: "Configure Easypaisa, JazzCash, Meezan, Binance, Payoneer & approve proofs", url: "/app/admin/payments", badge: "OWNER ADMIN" },
       { title: "Google OAuth & Bonus Time", subtitle: "Shared OAuth config, custom JSON review, and Gmail setup time bonuses", url: "/app/admin/integrations/google", badge: "OWNER ADMIN" },
