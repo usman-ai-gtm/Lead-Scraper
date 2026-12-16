@@ -3,6 +3,8 @@ import { saveNeonGmailAccount, getNeonSql, isNeonConfigured, logAccountAudit } f
 import { createJwtToken, verifyOAuthState, verifyClientActiveSubscription, isAuthorizedOwner } from "@/lib/serverless-auth";
 import { classifyGoogleOAuthError } from "@/lib/google-oauth-diagnostics";
 import { resolveWorkspaceGmailOAuthCredentials } from "@/lib/platform-settings-db";
+import { encryptToken } from "@/lib/token-crypto";
+import { ensureMailMergeSchema, loadOrCreateMailMergeConfig } from "@/lib/google-sheets-mail-merge";
 
 export const dynamic = "force-dynamic";
 
@@ -39,6 +41,7 @@ export async function GET(request: Request) {
   let userId = 1;
   let stateVerified = false;
   let stateOAuthSource: "shared" | "customer" = "shared";
+  let stateReturnTo = "/app/admin/mail-merge";
   if (state) {
     const verified = verifyOAuthState(state, 60 * 60 * 1000);
     if (verified) {
@@ -47,6 +50,9 @@ export async function GET(request: Request) {
       if (verified.workspace_id) workspaceId = Number(verified.workspace_id);
       if (verified.user_id) userId = Number(verified.user_id);
       if (verified.oauth_source === "customer") stateOAuthSource = "customer";
+      if (verified.return_to === "/app/admin/daily-mail-merge") {
+        stateReturnTo = "/app/admin/daily-mail-merge";
+      }
     } else {
       // Allow legacy unsigned payload ONLY for read-only login flow (never elevate gmail_connect)
       try {
@@ -85,12 +91,22 @@ export async function GET(request: Request) {
     if (stateAction === "google_login") {
       return NextResponse.redirect(`${appBase}/login?error=${encodeURIComponent(errorMsg)}`);
     }
+    if (stateAction === "sheets_mail_merge_connect") {
+      return NextResponse.redirect(
+        `${appBase}${stateReturnTo}?status=error&message=${encodeURIComponent(errorMsg)}`
+      );
+    }
     return NextResponse.redirect(
       `${appBase}/app/accounts?status=error&error_code=${encodeURIComponent(errorCode)}&message=${encodeURIComponent(errorMsg)}`
     );
   }
 
   if (stateAction !== "google_login" && (!stateVerified || workspaceId <= 0 || userId <= 0)) {
+    if (stateAction === "sheets_mail_merge_connect") {
+      return NextResponse.redirect(
+        `${appBase}${stateReturnTo}?status=error&message=${encodeURIComponent("Invalid or expired Google Sheets OAuth security state.")}`
+      );
+    }
     return NextResponse.redirect(
       `${appBase}/app/accounts?status=error&error_code=invalid_state&message=${encodeURIComponent(
         "Invalid or expired Gmail OAuth security state. Please retry connecting Gmail from your dashboard."
@@ -128,6 +144,11 @@ export async function GET(request: Request) {
       if (stateAction === "google_login") {
         return NextResponse.redirect(`${appBase}/login?error=${encodeURIComponent(errText)}`);
       }
+      if (stateAction === "sheets_mail_merge_connect") {
+        return NextResponse.redirect(
+          `${appBase}${stateReturnTo}?status=error&message=${encodeURIComponent(errText)}`
+        );
+      }
       return NextResponse.redirect(
         `${appBase}/app/accounts?status=error&error_code=${encodeURIComponent(diag.code)}&message=${encodeURIComponent(errText)}`
       );
@@ -146,6 +167,11 @@ export async function GET(request: Request) {
       if (stateAction === "google_login") {
         return NextResponse.redirect(`${appBase}/login?error=${encodeURIComponent(msg)}`);
       }
+      if (stateAction === "sheets_mail_merge_connect") {
+        return NextResponse.redirect(
+          `${appBase}${stateReturnTo}?status=error&message=${encodeURIComponent(msg)}`
+        );
+      }
       return NextResponse.redirect(`${appBase}/app/accounts?status=error&message=${encodeURIComponent(msg)}`);
     }
 
@@ -153,6 +179,55 @@ export async function GET(request: Request) {
     const profileEmail = String(profile.email || "").trim().toLowerCase();
     const profileName = String(profile.name || profileEmail.split("@")[0]).trim();
     const profileGoogleSub = String(profile.id || profile.sub || "").trim() || null;
+
+    // ========================================================
+    // CASE 0: GOOGLE SHEETS MAIL MERGE CONNECTION FLOW
+    // ========================================================
+    if (stateAction === "sheets_mail_merge_connect") {
+      if (!isNeonConfigured()) {
+        return NextResponse.redirect(`${appBase}${stateReturnTo}?status=error&message=DB+unavailable`);
+      }
+      const sql = getNeonSql()!;
+      await ensureMailMergeSchema(sql);
+      const cfgRow = await loadOrCreateMailMergeConfig(sql, workspaceId, userId);
+
+      const encAccess = encryptToken(String(accessToken));
+      const encRefresh = tokens.refresh_token ? encryptToken(String(tokens.refresh_token)) : null;
+      const expiresSec = Number(tokens.expires_in || 3500);
+
+      await sql.query(
+        `UPDATE google_sheets_mail_merge_configs
+         SET connected_google_email = COALESCE(NULLIF($2, ''), connected_google_email),
+             oauth_access_token_encrypted = $3,
+             oauth_refresh_token_encrypted = COALESCE($4, oauth_refresh_token_encrypted),
+             oauth_token_expires_at = NOW() + ($5::int4 * INTERVAL '1 second'),
+             oauth_scopes = $6,
+             last_error = NULL,
+             updated_at = NOW()
+         WHERE id = $1`,
+        [
+          cfgRow.id,
+          profileEmail,
+          encAccess,
+          encRefresh,
+          Math.max(60, Math.floor(expiresSec)),
+          String(tokens.scope || "spreadsheets userinfo.email"),
+        ]
+      );
+
+      await logAccountAudit({
+        adminId: userId,
+        adminEmail: profileEmail || "sheets_oauth",
+        clientId: userId,
+        workspaceId,
+        action: "MAIL_MERGE_GOOGLE_SHEETS_CONNECTED",
+        details: { email: profileEmail, has_refresh: Boolean(encRefresh), return_to: stateReturnTo },
+      }).catch(() => {});
+
+      return NextResponse.redirect(
+        `${appBase}${stateReturnTo}?status=connected&email=${encodeURIComponent(profileEmail)}`
+      );
+    }
 
     // ========================================================
     // CASE A: GOOGLE SIGN-IN / AUTHENTICATION FLOW
@@ -444,6 +519,11 @@ export async function GET(request: Request) {
     if (stateAction === "google_login") {
       return NextResponse.redirect(
         `${appBase}/login?error=${encodeURIComponent("Google authentication could not be completed. Please try again or contact WhatsApp (+923174383702).")}`
+      );
+    }
+    if (stateAction === "sheets_mail_merge_connect") {
+      return NextResponse.redirect(
+        `${appBase}${stateReturnTo}?status=error&message=${encodeURIComponent(err?.message || "Failed to connect Google Sheets account.")}`
       );
     }
     return NextResponse.redirect(

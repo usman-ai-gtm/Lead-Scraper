@@ -15,11 +15,14 @@ export const dynamic = "force-dynamic";
 export const fetchCache = "force-no-store";
 
 function getSheetsRedirectUri(req: Request): string {
+  if (process.env.GOOGLE_GMAIL_REDIRECT_URI && process.env.GOOGLE_GMAIL_REDIRECT_URI.trim()) {
+    return process.env.GOOGLE_GMAIL_REDIRECT_URI.trim();
+  }
   const url = new URL(req.url);
   if (url.hostname === "localhost" || url.hostname === "127.0.0.1") {
-    return `${url.origin}/api/mail-merge/oauth/callback`;
+    return `${url.origin}/api/integrations/gmail/callback`;
   }
-  return "https://lead-scraper-mxs5.vercel.app/api/mail-merge/oauth/callback";
+  return "https://lead-scraper-mxs5.vercel.app/api/integrations/gmail/callback";
 }
 
 export async function GET(req: Request) {
