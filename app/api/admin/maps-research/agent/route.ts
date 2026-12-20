@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getNeonSql, getPktDateTime } from "@/lib/neon-db";
+import { DbQuotaExceededError, isQuotaExceededError } from "@/lib/db-usage-governor";
 import {
   verifyStrictMasterOwner,
   isCanonicalMapsListingUrl,
@@ -8,12 +9,36 @@ import {
 
 export const dynamic = "force-dynamic";
 
+function handleMapsAgentDbError(err: unknown) {
+  if (err instanceof DbQuotaExceededError || isQuotaExceededError(err)) {
+    const retryAfter = err instanceof DbQuotaExceededError ? err.retryAfterSeconds : 120;
+    return NextResponse.json(
+      {
+        detail: "Database quota exceeded. Agent paused safely until quota resets or plan upgrades.",
+        code: "DB_QUOTA_EXCEEDED",
+        retry_after_seconds: retryAfter,
+      },
+      { status: 503, headers: { "Retry-After": String(retryAfter), "Cache-Control": "no-store" } }
+    );
+  }
+  console.error("[Maps Agent API] Error:", err);
+  return NextResponse.json({ detail: "Temporary server error." }, { status: 500 });
+}
+
 /**
  * Local Chrome Automation Agent Poll Endpoint
  * Fetches the active RUNNING session & next eligible PENDING/RUNNING keyword item,
  * and updates browser heartbeat.
  */
 export async function GET(req: Request) {
+  try {
+    return await handleGet(req);
+  } catch (err) {
+    return handleMapsAgentDbError(err);
+  }
+}
+
+async function handleGet(req: Request) {
   const auth = await verifyStrictMasterOwner(req, { isAgentRequest: true });
   if (!auth.ok) return NextResponse.json({ detail: auth.detail }, { status: auth.status });
 
@@ -89,11 +114,15 @@ export async function GET(req: Request) {
     [nextKw.id, nextKw.sort_order, nextKw.keyword, nextKw.location, nextKw.country, sess.id]
   );
 
-  // Return existing normalized keys so local agent can skip duplicates cleanly on resume
-  const existingKeys = await sql.query(
-    "SELECT normalized_key FROM maps_keyword_urls WHERE session_id = $1",
-    [sess.id]
-  );
+  // Skip returning the full normalized_key list when agent passes skip_keys=1
+  // (server enforces UNIQUE(session_id, normalized_key) atomically on insert).
+  const skipKeys = url.searchParams.get("skip_keys") === "1";
+  const existingKeys = skipKeys
+    ? []
+    : await sql.query(
+        "SELECT normalized_key FROM maps_keyword_urls WHERE session_id = $1",
+        [sess.id]
+      );
 
   return NextResponse.json({
     active: true,
@@ -107,6 +136,14 @@ export async function GET(req: Request) {
  * Local Chrome Automation Agent Checkpoint & Immediate URL Persistence Endpoint
  */
 export async function POST(req: Request) {
+  try {
+    return await handlePost(req);
+  } catch (err) {
+    return handleMapsAgentDbError(err);
+  }
+}
+
+async function handlePost(req: Request) {
   const auth = await verifyStrictMasterOwner(req, { isAgentRequest: true });
   if (!auth.ok) return NextResponse.json({ detail: auth.detail }, { status: auth.status });
 

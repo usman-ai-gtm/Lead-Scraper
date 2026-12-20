@@ -3,10 +3,11 @@ import { getCurrentUserFromRequest, createJwtToken } from "@/lib/serverless-auth
 import { getNeonSql, isNeonConfigured } from "@/lib/neon-db";
 import { requireV3Feature, V3FeatureKey } from "@/lib/v3-entitlements";
 import { checkPrivateFeatureAccess } from "@/lib/private-features";
+import { isQuotaExceededError } from "@/lib/db-usage-governor";
 
 /**
  * Retries transient Neon HTTP transport errors (such as brief UND_ERR_CONNECT_TIMEOUT)
- * without masking real SQL constraint/query errors.
+ * without masking real SQL constraint/query errors or retrying HTTP 402 quota blocks.
  */
 export async function execEnrichmentSql(sql: any, query: string, params: any[] = [], retries = 2): Promise<any[]> {
   let lastErr: any;
@@ -14,6 +15,7 @@ export async function execEnrichmentSql(sql: any, query: string, params: any[] =
     try {
       return await sql.query(query, params);
     } catch (err: any) {
+      if (isQuotaExceededError(err)) throw err;
       lastErr = err;
       const msg = String(err?.message || "");
       const causeCode = String(err?.sourceError?.cause?.code || err?.cause?.code || "");

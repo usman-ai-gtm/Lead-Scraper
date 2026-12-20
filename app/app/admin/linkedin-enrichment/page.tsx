@@ -204,7 +204,7 @@ export default function LinkedInProfileEnrichmentPage() {
       if (typeof document !== "undefined" && !document.hidden && !autoRunning) {
         void loadWorkspace({ silent: true });
       }
-    }, 5000);
+    }, 10000);
     return () => clearInterval(timer);
   }, [loading, forbidden, isTrueMasterOwner, activeBatchStatus, autoRunning]);
 

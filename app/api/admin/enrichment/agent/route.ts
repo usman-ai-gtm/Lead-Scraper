@@ -8,14 +8,39 @@ import {
   computeEmailUniquenessMetadata,
   generatePersonalizedColdEmail,
 } from "@/lib/enrichment-intelligence";
+import { DbQuotaExceededError, isQuotaExceededError } from "@/lib/db-usage-governor";
 
 export const dynamic = "force-dynamic";
+
+function handleEnrichmentAgentDbError(err: unknown) {
+  if (err instanceof DbQuotaExceededError || isQuotaExceededError(err)) {
+    const retryAfter = err instanceof DbQuotaExceededError ? err.retryAfterSeconds : 120;
+    return NextResponse.json(
+      {
+        detail: "Database quota exceeded. Enrichment worker paused safely until quota resets or plan upgrades.",
+        code: "DB_QUOTA_EXCEEDED",
+        retry_after_seconds: retryAfter,
+      },
+      { status: 503, headers: { "Retry-After": String(retryAfter), "Cache-Control": "no-store" } }
+    );
+  }
+  console.error("[Enrichment Agent API] Error:", err);
+  return NextResponse.json({ detail: "Temporary server error." }, { status: 500 });
+}
 
 /**
  * Local Enrichment Worker Polling & Checkpoint Endpoint
  * Authenticated ONLY via Master Owner's revocable enrichment worker JWT.
  */
 export async function GET(req: Request) {
+  try {
+    return await handleGet(req);
+  } catch (err) {
+    return handleEnrichmentAgentDbError(err);
+  }
+}
+
+async function handleGet(req: Request) {
   const auth = await verifyStrictEnrichmentOwner(req, { isAgentRequest: true });
   if (!auth.ok) return NextResponse.json({ detail: auth.detail }, { status: auth.status });
 
@@ -71,6 +96,14 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
+  try {
+    return await handlePost(req);
+  } catch (err) {
+    return handleEnrichmentAgentDbError(err);
+  }
+}
+
+async function handlePost(req: Request) {
   const auth = await verifyStrictEnrichmentOwner(req, { isAgentRequest: true });
   if (!auth.ok) return NextResponse.json({ detail: auth.detail }, { status: auth.status });
 

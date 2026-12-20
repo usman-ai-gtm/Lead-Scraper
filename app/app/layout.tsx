@@ -143,9 +143,11 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!user?.id) return;
+    // Bandwidth-safe notifications poll: 120s and skip hidden tabs so serverless DB can auto-suspend
     const interval = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
       void loadNotifications();
-    }, 30000);
+    }, 120000);
     return () => clearInterval(interval);
   }, [user?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -244,6 +246,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       { name: "API & Health Monitor", href: "/app/admin/providers", icon: SlidersHorizontal },
       { name: "Private Features", href: "/app/admin/private-features", icon: Shield },
       { name: "48h Free Leads", href: "/app/admin/free-48h", icon: Sparkles },
+      { name: "DB Usage & Quotas", href: "/app/admin/database-usage", icon: Database },
       { name: "System Usage", href: "/app/admin", icon: Activity },
     ]
     : [];
@@ -276,6 +279,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       { title: "Payments & Bank Verification", subtitle: "Configure Easypaisa, JazzCash, Meezan, Binance, Payoneer & approve proofs", url: "/app/admin/payments", badge: "OWNER ADMIN" },
       { title: "Google OAuth & Bonus Time", subtitle: "Shared OAuth config, custom JSON review, and Gmail setup time bonuses", url: "/app/admin/integrations/google", badge: "OWNER ADMIN" },
       { title: "API & Health Monitor", subtitle: "Manage provider keys & automated health monitoring schedules", url: "/app/admin/providers", badge: "OWNER ADMIN" },
+      { title: "DB Usage & Quotas", subtitle: "Neon quota monitor, HTTP 402 circuit breaker & compliant project routing", url: "/app/admin/database-usage", badge: "OWNER ADMIN" },
       { title: "System Usage & Telemetry", subtitle: "Database metrics and live serverless activity", url: "/app/admin", badge: "OWNER ADMIN" },
     ] : [])
   ];

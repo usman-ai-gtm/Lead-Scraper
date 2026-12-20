@@ -110,12 +110,14 @@ export default function AutomationControlCenterPage() {
   useEffect(() => {
     const active = (data.runs || []).find((r: any) => r.id === selectedRunId) || data.runs?.[0];
     if (!active) return;
-    if (!["QUEUED", "PROCESSING", "WAITING_FOR_WORKER", "RETRYING"].includes(String(active.status || "").toUpperCase())) return;
+    const stUpper = String(active.status || "").toUpperCase();
+    if (!["QUEUED", "PROCESSING", "WAITING_FOR_WORKER", "RETRYING"].includes(stUpper)) return;
+    const pollMs = stUpper === "PROCESSING" ? 6000 : 10000;
     const t = setInterval(() => {
       if (typeof document !== "undefined" && !document.hidden && !autoRunning && !submitting) {
         void loadData();
       }
-    }, 3500);
+    }, pollMs);
     return () => clearInterval(t);
   }, [data.runs, selectedRunId, autoRunning, submitting, loadData]);
 

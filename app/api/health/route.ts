@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getNeonSql, isNeonConfigured } from "@/lib/neon-db";
+import { DbQuotaExceededError, isBreakerOpen, isQuotaExceededError } from "@/lib/db-usage-governor";
 
 export const dynamic = "force-dynamic";
 export const fetchCache = "force-no-store";
@@ -17,6 +18,27 @@ export async function GET() {
         timestamp,
       },
       { status: 503, headers: { "Cache-Control": "no-store" } }
+    );
+  }
+
+  const breaker = isBreakerOpen("PRODUCTION");
+  if (breaker.open) {
+    return NextResponse.json(
+      {
+        status: "degraded",
+        service: "usman-ai-gtm",
+        database: "quota_exceeded",
+        code: "DB_QUOTA_EXCEEDED",
+        retry_after_seconds: breaker.retryAfterSeconds,
+        timestamp,
+      },
+      {
+        status: 503,
+        headers: {
+          "Cache-Control": "no-store",
+          "Retry-After": String(breaker.retryAfterSeconds),
+        },
+      }
     );
   }
 
@@ -45,16 +67,25 @@ export async function GET() {
       },
       { status: 200, headers: { "Cache-Control": "no-store" } }
     );
-  } catch {
+  } catch (err) {
+    const isQuota = err instanceof DbQuotaExceededError || isQuotaExceededError(err);
+    const retryAfter = err instanceof DbQuotaExceededError ? err.retryAfterSeconds : 120;
     return NextResponse.json(
       {
         status: "degraded",
         service: "usman-ai-gtm",
-        database: "error",
+        database: isQuota ? "quota_exceeded" : "error",
+        ...(isQuota ? { code: "DB_QUOTA_EXCEEDED", retry_after_seconds: retryAfter } : {}),
         latency_ms: Date.now() - started,
         timestamp,
       },
-      { status: 503, headers: { "Cache-Control": "no-store" } }
+      {
+        status: 503,
+        headers: {
+          "Cache-Control": "no-store",
+          ...(isQuota ? { "Retry-After": String(retryAfter) } : {}),
+        },
+      }
     );
   }
 }

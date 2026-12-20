@@ -21,7 +21,7 @@ function computeHonestBridgeStatus(activeSession: any, agentStatus: any): {
     return { label: "Not Connected", color: "text-slate-400 bg-slate-800/70 border-slate-700" };
   }
   const ageMs = Date.now() - new Date(hbIso).getTime();
-  if (ageMs > 25000) {
+  if (ageMs > 45000) {
     return { label: "Not Connected", color: "text-slate-400 bg-slate-800/70 border-slate-700" };
   }
   const bStatus = agentStatus?.browser_status || activeSession?.browser_status;
@@ -67,6 +67,7 @@ export default function GoogleMapsResearchStudioPage() {
 
   const hasLoadedRef = useRef(false);
   const selectedSessionIdRef = useRef<string | undefined>(undefined);
+  const lastUrlCountRef = useRef<number>(0);
 
   const isTrueMasterOwner =
     user?.role === "SUPER_ADMIN" ||
@@ -75,11 +76,14 @@ export default function GoogleMapsResearchStudioPage() {
   const getToken = () =>
     typeof window !== "undefined" ? localStorage.getItem("usman_gtm_token") || "" : "";
 
-  const loadStudio = async (sessionId?: string, silent = false) => {
+  const loadStudio = async (sessionId?: string, silent = false, lite = false) => {
     if (!silent) setInitialLoading(true);
     try {
       const targetSid = sessionId || selectedSessionIdRef.current;
-      const qs = targetSid ? `?session_id=${encodeURIComponent(targetSid)}` : "";
+      const params = new URLSearchParams();
+      if (targetSid) params.set("session_id", targetSid);
+      if (lite) params.set("lite", "1");
+      const qs = params.toString() ? `?${params.toString()}` : "";
       const res = await fetch(`/api/admin/maps-research/sessions${qs}`, {
         headers: { Authorization: `Bearer ${getToken()}` },
         cache: "no-store",
@@ -93,6 +97,8 @@ export default function GoogleMapsResearchStudioPage() {
         if (!silent) setError(data.detail || "Failed to load Google Maps Research Studio");
         return;
       }
+      const prevCount = lastUrlCountRef.current;
+      const nextCount = Number(data.active_session?.total_urls_saved || 0);
       setSessions(data.sessions || []);
       setActiveSession(data.active_session || null);
       if (data.agent_status) setAgentStatus(data.agent_status);
@@ -100,7 +106,14 @@ export default function GoogleMapsResearchStudioPage() {
         selectedSessionIdRef.current = data.active_session.id;
       }
       setItems(data.items || []);
-      setUrls(data.urls || []);
+      if (!data.urls_omitted) {
+        lastUrlCountRef.current = nextCount;
+        setUrls(data.urls || []);
+      } else if (nextCount !== prevCount && data.active_session?.id) {
+        lastUrlCountRef.current = nextCount;
+        // Fetch full URL rows only when new URLs were actually saved
+        void loadStudio(data.active_session.id, true, false);
+      }
       setRecoverableSession(data.recoverable_session || null);
       if (data.agent_token) setAgentToken(data.agent_token);
     } catch (e: any) {
@@ -125,17 +138,19 @@ export default function GoogleMapsResearchStudioPage() {
     }
   }, [authLoading, user?.id, isTrueMasterOwner]);
 
-  // Silent live connection & queue polling while Studio is open (never triggers initialLoading spinner)
+  // Bandwidth-safe polling: 8s (lite) while RUNNING, 60s (lite) while idle/paused (cuts egress ~95%)
+  const activeSessionStatus = String(activeSession?.status || "").toUpperCase();
   useEffect(() => {
     const hasMapsAccess = isTrueMasterOwner || Boolean((user as any)?.features?.google_maps_research_studio);
     if (initialLoading || forbidden || !hasMapsAccess) return;
+    const pollMs = activeSessionStatus === "RUNNING" ? 8000 : 60000;
     const t = setInterval(() => {
       if (typeof document !== "undefined" && !document.hidden) {
-        void loadStudio(selectedSessionIdRef.current, true);
+        void loadStudio(selectedSessionIdRef.current, true, true);
       }
-    }, 4000);
+    }, pollMs);
     return () => clearInterval(t);
-  }, [initialLoading, forbidden, isTrueMasterOwner]);
+  }, [initialLoading, forbidden, isTrueMasterOwner, activeSessionStatus]);
 
   const handleAddSingleKeyword = async (e: React.FormEvent) => {
     e.preventDefault();

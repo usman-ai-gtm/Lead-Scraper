@@ -179,16 +179,21 @@ async function main() {
           console.error("Worker authorization revoked or expired:", poll.data?.detail);
           process.exit(1);
         }
-        console.warn(`Poll error (HTTP ${poll.status}): ${poll.data?.detail || "retrying"}`);
-        await sleep(errorBackoffMs);
-        errorBackoffMs = Math.min(30000, errorBackoffMs * 2);
+        const isQuota = poll.status === 402 || poll.data?.code === "DB_QUOTA_EXCEEDED" || String(poll.data?.detail || "").toLowerCase().includes("quota");
+        const retrySec = Number(poll.data?.retry_after_seconds || 0);
+        const waitMs = isQuota
+          ? Math.max(60000, Math.min(300000, (retrySec > 0 ? retrySec : 120) * 1000))
+          : errorBackoffMs;
+        console.warn(`Poll error (HTTP ${poll.status}${isQuota ? " DB_QUOTA_EXCEEDED" : ""}): ${poll.data?.detail || "retrying"} — waiting ${Math.round(waitMs / 1000)}s`);
+        await sleep(waitMs);
+        errorBackoffMs = Math.min(300000, errorBackoffMs * 2);
         continue;
       }
-      errorBackoffMs = 2000;
+      errorBackoffMs = 5000;
 
       if (!poll.data?.active || !poll.data?.batch) {
         activeBatchForShutdown = null;
-        await sleep(4500);
+        await sleep(15000);
         continue;
       }
 

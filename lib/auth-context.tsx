@@ -93,15 +93,27 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           if (targetWs) {
             localStorage.setItem("usman_gtm_workspace_id", String(targetWs.id));
           }
-        } catch (e) {
-          console.warn("Session expired or invalid, clearing local session");
-          localStorage.removeItem("usman_gtm_token");
-          localStorage.removeItem("usman_gtm_workspace_id");
-          localStorage.removeItem("usman_gtm_user");
-          localStorage.removeItem("usman_gtm_workspaces");
-          setUser(null);
-          setWorkspaces([]);
-          setActiveWorkspace(null);
+        } catch (e: any) {
+          if (e?.status === 401) {
+            console.warn("Session expired or invalid, clearing local session");
+            localStorage.removeItem("usman_gtm_token");
+            localStorage.removeItem("usman_gtm_workspace_id");
+            localStorage.removeItem("usman_gtm_user");
+            localStorage.removeItem("usman_gtm_workspaces");
+            setUser(null);
+            setWorkspaces([]);
+            setActiveWorkspace(null);
+          } else {
+            // Preserve cached session metadata during transient 503/402 database outages
+            console.warn("Auth check temporarily unavailable (status:", e?.status || "network", "); preserving cached session");
+            const cachedUserRaw = localStorage.getItem("usman_gtm_user");
+            if (cachedUserRaw) {
+              try {
+                const parsed = JSON.parse(cachedUserRaw);
+                if (parsed?.id) setUser(parsed);
+              } catch {}
+            }
+          }
         }
       }
       setLoading(false);
@@ -110,14 +122,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     initAuth();
   }, []);
 
-  // Background sync: poll every 30s and throttle focus refreshes (>=10s gap) to keep UI flicker-free
+  // Background sync: poll every 180s (3m) and throttle focus refreshes (>=60s) to conserve serverless DB quota
   useEffect(() => {
     if (!user) return;
     let lastSyncAt = Date.now();
 
     const triggerSync = (force = false) => {
       const now = Date.now();
-      if (!force && now - lastSyncAt < 10000) return;
+      if (!force && now - lastSyncAt < 60000) return;
       if (typeof document !== "undefined" && document.hidden) return;
       lastSyncAt = now;
       refreshUser();
@@ -125,7 +137,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     const interval = setInterval(() => {
       triggerSync(true);
-    }, 30000);
+    }, 180000);
 
     const onFocus = () => {
       triggerSync(false);

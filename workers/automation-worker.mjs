@@ -36,7 +36,7 @@ function readDatabaseUrl() {
 const API_BASE = (process.env.USMAN_API_BASE || process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000").replace(/\/+$/, "");
 const WORKER_SECRET = (process.env.AUTOMATION_WORKER_SECRET || process.env.CRON_SECRET || process.env.SECRET_KEY || "").trim();
 const WORKER_ID = `cloud-worker-${os.hostname()}-${process.pid}`;
-const POLL_MS = Math.max(1500, Number(process.env.AUTOMATION_POLL_MS || 4000));
+const POLL_MS = Math.max(5000, Number(process.env.AUTOMATION_POLL_MS || 15000));
 const BATCH_SIZE = Math.max(1, Math.min(5, Number(process.env.AUTOMATION_WORKER_BATCH || 3)));
 const ONCE_MODE = process.argv.includes("--once");
 
@@ -46,6 +46,18 @@ const sql = dbUrl ? neon(dbUrl) : null;
 let shuttingDown = false;
 let processedTotal = 0;
 let failedTotal = 0;
+let quotaPausedUntilMs = 0;
+
+function isQuotaErrorLike(msgOrStatus, errText = "") {
+  const s = String(errText || "").toLowerCase();
+  return (
+    Number(msgOrStatus) === 402 ||
+    s.includes("db_quota_exceeded") ||
+    s.includes("exceeded the quota") ||
+    s.includes("http status 402") ||
+    s.includes("upgrade your plan to increase limits")
+  );
+}
 
 process.on("SIGINT", () => {
   console.log(`[${WORKER_ID}] SIGINT received, draining cleanly...`);
@@ -57,7 +69,7 @@ process.on("SIGTERM", () => {
 });
 
 async function recordHeartbeat(status, currentJobId = null, lastError = null) {
-  if (!sql) return;
+  if (!sql || Date.now() < quotaPausedUntilMs) return;
   await sql
     .query(
       `INSERT INTO automation_worker_heartbeats (
@@ -111,8 +123,16 @@ async function runTick() {
     clearTimeout(timer);
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      throw new Error(data?.detail || `HTTP ${res.status}`);
+      const detail = data?.detail || `HTTP ${res.status}`;
+      if (isQuotaErrorLike(res.status, `${data?.code || ""} ${detail}`)) {
+        const retrySec = Math.max(60, Math.min(300, Number(data?.retry_after_seconds || 180)));
+        quotaPausedUntilMs = Date.now() + retrySec * 1000;
+        clearTimeout(timer);
+        return { processed: 0, error: detail, quotaExceeded: true, retryAfterMs: retrySec * 1000 };
+      }
+      throw new Error(detail);
     }
+    quotaPausedUntilMs = 0;
     const done = Number(data?.completed_count || 0);
     const fail = Number(data?.failed_count || 0);
     processedTotal += done;
@@ -121,8 +141,13 @@ async function runTick() {
     return data;
   } catch (err) {
     clearTimeout(timer);
-    await recordHeartbeat("IDLE", null, err?.message || "Tick request failed");
-    return { processed: 0, error: err?.message || "Tick request failed" };
+    const msg = err?.message || "Tick request failed";
+    if (isQuotaErrorLike(0, msg)) {
+      quotaPausedUntilMs = Date.now() + 180000;
+      return { processed: 0, error: msg, quotaExceeded: true, retryAfterMs: 180000 };
+    }
+    await recordHeartbeat("IDLE", null, msg);
+    return { processed: 0, error: msg };
   }
 }
 
@@ -135,15 +160,17 @@ async function main() {
     const out = await runTick();
     if (out?.error) {
       errorStreak++;
-      const backoffMs = Math.min(30000, POLL_MS * Math.pow(2, Math.min(4, errorStreak)));
-      console.warn(`[${WORKER_ID}] Tick error (${out.error}); backoff ${backoffMs}ms`);
+      const backoffMs = out.quotaExceeded
+        ? out.retryAfterMs || 180000
+        : Math.min(300000, POLL_MS * Math.pow(2, Math.min(5, errorStreak)));
+      console.warn(`[${WORKER_ID}] ${out.quotaExceeded ? "DB quota reached — pausing safely" : "Tick error"} (${out.error}); backoff ${Math.round(backoffMs / 1000)}s`);
       if (ONCE_MODE) break;
       await new Promise((r) => setTimeout(r, backoffMs));
     } else {
       errorStreak = 0;
       const worked = Number(out?.claimed_count || 0);
       if (ONCE_MODE) break;
-      await new Promise((r) => setTimeout(r, worked > 0 ? 750 : POLL_MS));
+      await new Promise((r) => setTimeout(r, worked > 0 ? 1500 : POLL_MS));
     }
   }
 

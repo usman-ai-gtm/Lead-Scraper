@@ -57,7 +57,7 @@ function computeWorkerBadge(activeBatch: any, workerStatus: any): {
     };
   }
   const ageMs = Date.now() - new Date(hbIso).getTime();
-  if (ageMs > 25000) {
+  if (ageMs > 45000) {
     return {
       label: "Worker Not Connected",
       color: "text-slate-300 bg-slate-800/70 border-slate-700",
@@ -303,16 +303,19 @@ export default function BusinessContactEnrichmentStudioPage() {
     }
   }, [authLoading, user?.id, isTrueMasterOwner]);
 
+  const activeBatchStatus = String(activeBatch?.status || "").toUpperCase();
   useEffect(() => {
     const hasAccess = isTrueMasterOwner || Boolean((user as any)?.features?.business_contact_enrichment_studio);
     if (initialLoading || forbidden || !hasAccess) return;
+    // Bandwidth-safe polling: 8s while RUNNING, 60s when idle/paused (prevents Neon egress exhaustion)
+    const pollMs = activeBatchStatus === "RUNNING" ? 8000 : 60000;
     const t = setInterval(() => {
       if (typeof document !== "undefined" && !document.hidden && !importing) {
         void loadStudio(undefined, true);
       }
-    }, 4000);
+    }, pollMs);
     return () => clearInterval(t);
-  }, [initialLoading, forbidden, isTrueMasterOwner, importing]);
+  }, [initialLoading, forbidden, isTrueMasterOwner, importing, activeBatchStatus]);
 
   const handleFileChange = async (file: File | null) => {
     setError("");

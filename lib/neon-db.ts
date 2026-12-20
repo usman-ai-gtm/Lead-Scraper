@@ -16,25 +16,24 @@ import {
 } from "@/lib/entitlements";
 import { resolvePlanLeadAllowance } from "@/lib/custom-plans";
 import { extractOwnedCompanyDomain } from "@/lib/b2b-verticals";
+import {
+  getCachedRawNeonClient,
+  isBreakerOpen,
+  isQuotaExceededError,
+  recordBlockedByBreaker,
+  recordQuotaExceeded,
+  recordDbSuccess,
+  recordDbError,
+  estimatePayloadBytes,
+  getSlotRawConnectionString,
+} from "@/lib/db-usage-governor";
 
 function getConnectionString(): string | null {
-  let dbUrl = process.env.DATABASE_URL || process.env.POSTGRES_URL;
-  if (!dbUrl || !dbUrl.includes("postgres")) {
-    try {
-      // Local fallback for local development and test scripts
-      const fs = require("fs");
-      const p = "C:/Users/Dell/.config/neon/db_url.txt";
-      if (fs.existsSync(p)) {
-        dbUrl = fs.readFileSync(p, "utf8").trim();
-      }
-    } catch {}
-  }
-  if (!dbUrl || !dbUrl.includes("postgres")) return null;
-  // Sanitize connection string for serverless HTTP fetch driver
-  return dbUrl.replace("&channel_binding=require", "").replace("channel_binding=require&", "");
+  return getSlotRawConnectionString("PRODUCTION");
 }
 
 function isTransientNeonNetworkError(err: unknown): boolean {
+  if (isQuotaExceededError(err)) return false;
   const msg = String((err as any)?.message || err || "").toLowerCase();
   const code = String((err as any)?.code || (err as any)?.cause?.code || "").toUpperCase();
   return (
@@ -48,14 +47,25 @@ function isTransientNeonNetworkError(err: unknown): boolean {
   );
 }
 
-async function retryTransientNeon<T>(fn: () => Promise<T>): Promise<T> {
+async function retryTransientNeon<T>(callerLabel: string, fn: () => Promise<T>): Promise<T> {
+  const breaker = isBreakerOpen("PRODUCTION");
+  if (breaker.open) {
+    throw recordBlockedByBreaker("PRODUCTION");
+  }
   let lastErr: unknown;
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      return await fn();
+      const out = await fn();
+      recordDbSuccess("PRODUCTION", callerLabel, estimatePayloadBytes(out));
+      return out;
     } catch (err) {
+      if (isQuotaExceededError(err)) {
+        recordDbError("PRODUCTION", callerLabel, true);
+        throw recordQuotaExceeded("PRODUCTION", err);
+      }
       lastErr = err;
       if (attempt === 2 || !isTransientNeonNetworkError(err)) {
+        recordDbError("PRODUCTION", callerLabel, false);
         throw err;
       }
       await new Promise((resolve) => setTimeout(resolve, attempt === 0 ? 80 : 220));
@@ -64,23 +74,25 @@ async function retryTransientNeon<T>(fn: () => Promise<T>): Promise<T> {
   throw lastErr;
 }
 
+function extractCallerHint(sqlText: string): string {
+  const m = sqlText.match(/\b(FROM|INTO|UPDATE|TABLE)\s+([a-zA-Z0-9_."]+)/i);
+  return m?.[2] ? m[2].replace(/"/g, "").slice(0, 48) : sqlText.trim().slice(0, 32) || "sql";
+}
+
 export function getNeonSql() {
   const dbUrl = getConnectionString();
   if (!dbUrl) return null;
-  const rawSql = neon(dbUrl, {
-    fetchOptions: {
-      cache: "no-store",
-    },
-  });
+  const rawSql = getCachedRawNeonClient(dbUrl);
   const wrapped: any = function (strings: TemplateStringsArray, ...values: any[]) {
-    return retryTransientNeon(() => (rawSql as any)(strings, ...values));
+    const label = extractCallerHint(strings.join(" "));
+    return retryTransientNeon(label, () => (rawSql as any)(strings, ...values));
   };
   Object.assign(wrapped, rawSql);
   wrapped.query = (queryText: string, params?: any[], opts?: any) =>
-    retryTransientNeon(() => (rawSql as any).query(queryText, params, opts));
+    retryTransientNeon(extractCallerHint(queryText), () => (rawSql as any).query(queryText, params, opts));
   if (typeof (rawSql as any).transaction === "function") {
     wrapped.transaction = (queriesOrFn: any, opts?: any) =>
-      retryTransientNeon(() => (rawSql as any).transaction(queriesOrFn, opts));
+      retryTransientNeon("transaction", () => (rawSql as any).transaction(queriesOrFn, opts));
   }
   return wrapped as typeof rawSql;
 }

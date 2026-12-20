@@ -83,16 +83,16 @@ async function runAgent() {
   let activeSessionId = SESSION_FILTER || null;
 
   const keepaliveTimer = setInterval(() => {
-    if (!running) return;
+    if (!running || !activeSessionId) return;
     void apiFetch("/api/admin/maps-research/agent", {
       method: "POST",
       body: JSON.stringify({
         action: "heartbeat",
-        session_id: activeSessionId || undefined,
+        session_id: activeSessionId,
         browser_status: "CONNECTED",
       }),
     }).catch(() => {});
-  }, 12000);
+  }, 60000);
 
   const shutdownGracefully = async (reason) => {
     if (!running) return;
@@ -113,21 +113,29 @@ async function runAgent() {
   process.on("SIGINT", () => void shutdownGracefully("SIGINT received"));
   process.on("SIGTERM", () => void shutdownGracefully("SIGTERM received"));
 
+  let errorStreak = 0;
   while (running) {
     try {
-      const qs = new URLSearchParams({ browser_status: "CONNECTED" });
+      const qs = new URLSearchParams({ browser_status: "CONNECTED", skip_keys: "1" });
       if (SESSION_FILTER) qs.set("session_id", SESSION_FILTER);
       const poll = await apiFetch(`/api/admin/maps-research/agent?${qs.toString()}`);
 
       if (!poll.ok) {
         loggedConnected = false;
-        console.error(`[Maps Agent] Auth/Poll HTTP ${poll.status}:`, poll.data?.detail || "");
+        errorStreak++;
+        const isQuota = poll.status === 402 || poll.data?.code === "DB_QUOTA_EXCEEDED" || String(poll.data?.detail || "").toLowerCase().includes("quota");
+        const retrySec = Number(poll.data?.retry_after_seconds || 0);
+        const backoffMs = isQuota
+          ? Math.max(60000, Math.min(300000, (retrySec > 0 ? retrySec : 120) * 1000))
+          : Math.min(120000, 5000 * Math.pow(2, Math.min(5, errorStreak - 1)));
+        console.error(`[Maps Agent] Auth/Poll HTTP ${poll.status}${isQuota ? " (DB_QUOTA_EXCEEDED — pausing safely)" : ""}:`, poll.data?.detail || "", `Next retry in ${Math.round(backoffMs / 1000)}s`);
         if (poll.status === 401 || poll.status === 403) {
           console.error("[Maps Agent] Token rejected or revoked. Copy a fresh Launch Command from Google Maps Research Studio.");
         }
-        await sleep(5000);
+        await sleep(backoffMs);
         continue;
       }
+      errorStreak = 0;
 
       if (!loggedConnected) {
         console.log("[Maps Agent] CONNECTED cleanly to Studio! Waiting for START RESEARCH...");
@@ -135,7 +143,7 @@ async function runAgent() {
       }
 
       if (!poll.data?.active || !poll.data?.next_keyword) {
-        await sleep(3000);
+        await sleep(15000);
         continue;
       }
 

@@ -163,7 +163,7 @@ export default function AiGtmAutopilotPage() {
       if (typeof document !== "undefined" && !document.hidden) {
         void loadAll(true);
       }
-    }, 3500);
+    }, 8000);
     return () => clearInterval(t);
   }, [campaigns, cloudLoopBusyId]); // eslint-disable-line react-hooks/exhaustive-deps
 

@@ -228,13 +228,14 @@ function DailyMailMergeInner() {
     return () => clearInterval(id);
   }, []);
 
-  // Silent background polling while schedule is ACTIVE (never flashes loading spinner!)
+  // Silent background polling while schedule is ACTIVE (skips hidden tabs, 30s interval)
   useEffect(() => {
     const isActive = payload?.schedule?.schedule_status === "ACTIVE";
     if (!isActive || forbidden) return;
     const id = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
       void loadWorkspace({ silent: true });
-    }, 15000);
+    }, 30000);
     return () => clearInterval(id);
   }, [payload?.schedule?.schedule_status, forbidden, loadWorkspace]);
 

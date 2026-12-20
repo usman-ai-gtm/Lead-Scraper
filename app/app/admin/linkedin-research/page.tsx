@@ -170,7 +170,7 @@ export default function LinkedInResearchStudioPage() {
       if (typeof document !== "undefined" && !document.hidden && !autoRunning) {
         void loadStudio(selectedSessionRef.current, true);
       }
-    }, 5000);
+    }, 10000);
     return () => clearInterval(timer);
   }, [loading, forbidden, isTrueMasterOwner, activeSessionStatus, autoRunning]);
 

@@ -4,6 +4,7 @@ import { verifyJwtToken, isAuthorizedOwner } from "@/lib/serverless-auth";
 import { getNeonSql, isNeonConfigured, computeAuthoritativeUserStatus, getWorkspaceLeadQuotaState } from "@/lib/neon-db";
 import { resolveUserEntitlements, TRIAL_48H_FEATURES } from "@/lib/entitlements";
 import { getClientFree48hStatus } from "@/lib/free-48h";
+import { DbQuotaExceededError, isQuotaExceededError } from "@/lib/db-usage-governor";
 
 export const dynamic = "force-dynamic";
 export const fetchCache = "force-no-store";
@@ -211,9 +212,22 @@ export async function GET(request: Request) {
           }
         } catch (err) {
           console.error("[Auth Me] Neon authoritative lookup failed:", err);
+          const isQuota = err instanceof DbQuotaExceededError || isQuotaExceededError(err);
+          const retryAfter = err instanceof DbQuotaExceededError ? err.retryAfterSeconds : 120;
           return NextResponse.json(
-            { detail: "Authoritative account check temporarily unavailable. Please retry." },
-            { status: 503, headers: { "Cache-Control": "no-store, no-cache, must-revalidate, proxy-revalidate" } }
+            {
+              detail: isQuota
+                ? "Database quota exceeded. Account check paused temporarily — please try again after quota reset or upgrade."
+                : "Authoritative account check temporarily unavailable. Please retry.",
+              ...(isQuota ? { code: "DB_QUOTA_EXCEEDED", retry_after_seconds: retryAfter } : {}),
+            },
+            {
+              status: 503,
+              headers: {
+                "Cache-Control": "no-store, no-cache, must-revalidate, proxy-revalidate",
+                ...(isQuota ? { "Retry-After": String(retryAfter) } : {}),
+              },
+            }
           );
         }
       }

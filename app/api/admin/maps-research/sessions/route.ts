@@ -12,6 +12,7 @@ export async function GET(req: Request) {
   const sql = getNeonSql()!;
   const url = new URL(req.url);
   const sessionId = url.searchParams.get("session_id");
+  const isLitePoll = url.searchParams.get("lite") === "1";
 
   const [sessions, agentStatus] = await Promise.all([
     sql.query(
@@ -32,16 +33,27 @@ export async function GET(req: Request) {
     if (!owns) {
       return NextResponse.json({ detail: "Session not found" }, { status: 404 });
     }
-    [items, urls] = await Promise.all([
-      sql.query(
+    if (isLitePoll) {
+      items = await sql.query(
         "SELECT * FROM maps_keyword_items WHERE session_id = $1 ORDER BY sort_order ASC",
         [targetId]
-      ),
-      sql.query(
-        "SELECT * FROM maps_keyword_urls WHERE session_id = $1 ORDER BY id DESC LIMIT 1000",
-        [targetId]
-      ),
-    ]);
+      );
+    } else {
+      [items, urls] = await Promise.all([
+        sql.query(
+          "SELECT * FROM maps_keyword_items WHERE session_id = $1 ORDER BY sort_order ASC",
+          [targetId]
+        ),
+        sql.query(
+          `SELECT id, session_id, keyword_item_id, business_name, keyword, location, country,
+                  full_maps_url, original_url, normalized_key, collected_date, collected_time, status, extra_keywords
+           FROM maps_keyword_urls
+           WHERE session_id = $1
+           ORDER BY id DESC LIMIT 500`,
+          [targetId]
+        ),
+      ]);
+    }
   }
 
   // Detect recoverable incomplete session (RUNNING or PAUSED)
@@ -56,7 +68,8 @@ export async function GET(req: Request) {
     sessions,
     active_session: targetId ? sessions.find((s: any) => s.id === targetId) || null : null,
     items,
-    urls,
+    urls: isLitePoll ? undefined : urls,
+    urls_omitted: isLitePoll,
     recoverable_session: recoverable,
     agent_status: isActualOwner ? agentStatus : null,
     agent_token: isActualOwner ? issueMasterAgentToken(auth.ownerUser, agentStatus.token_version) : null,

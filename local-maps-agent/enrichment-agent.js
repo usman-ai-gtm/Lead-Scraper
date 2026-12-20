@@ -616,20 +616,20 @@ async function runEnrichmentAgent() {
   let consecutiveCleanBatches = 0;
   let extraBackoffMs = 0;
 
-  // Periodic keepalive heartbeat every 12s so long multi-site scrapes (>25s) stay truthfully CONNECTED/RUNNING
+  // Periodic keepalive heartbeat every 60s ONLY while actively processing so idle Neon computes can auto-suspend
   const keepaliveTimer = setInterval(() => {
-    if (!running) return;
+    if (!running || activeWorkersCount <= 0) return;
     void apiFetch("/api/admin/enrichment/agent", {
       method: "POST",
       body: JSON.stringify({
         action: "heartbeat",
         batch_id: currentBatchId || undefined,
-        worker_status: activeWorkersCount > 0 ? "RUNNING" : "CONNECTED",
+        worker_status: "RUNNING",
         browser_ready: true,
         active_workers: activeWorkersCount,
       }),
     }).catch(() => {});
-  }, 12000);
+  }, 60000);
 
   const shutdownGracefully = async (reason) => {
     if (!running) return;
@@ -652,6 +652,7 @@ async function runEnrichmentAgent() {
   process.on("SIGINT", () => void shutdownGracefully("SIGINT received"));
   process.on("SIGTERM", () => void shutdownGracefully("SIGTERM received"));
 
+  let errorStreak = 0;
   while (running) {
     try {
       const qs = new URLSearchParams({
@@ -664,13 +665,20 @@ async function runEnrichmentAgent() {
       const poll = await apiFetch(`/api/admin/enrichment/agent?${qs.toString()}`);
       if (!poll.ok) {
         loggedConnected = false;
-        console.error(`[Enrichment Agent] HTTP ${poll.status}:`, poll.data?.detail || "");
+        errorStreak++;
+        const isQuota = poll.status === 402 || poll.data?.code === "DB_QUOTA_EXCEEDED" || String(poll.data?.detail || "").toLowerCase().includes("quota");
+        const retrySec = Number(poll.data?.retry_after_seconds || 0);
+        const backoffMs = isQuota
+          ? Math.max(60000, Math.min(300000, (retrySec > 0 ? retrySec : 120) * 1000))
+          : Math.min(120000, 5000 * Math.pow(2, Math.min(5, errorStreak - 1)));
+        console.error(`[Enrichment Agent] HTTP ${poll.status}${isQuota ? " (DB_QUOTA_EXCEEDED — pausing safely)" : ""}:`, poll.data?.detail || "", `Next retry in ${Math.round(backoffMs / 1000)}s`);
         if (poll.status === 401 || poll.status === 403) {
           console.error("[Enrichment Agent] Worker token rejected or revoked. Copy fresh Launch Command from Business Contact Enrichment Studio.");
         }
-        await sleep(5000);
+        await sleep(backoffMs);
         continue;
       }
+      errorStreak = 0;
 
       if (!loggedConnected) {
         console.log("[Enrichment Agent] CONNECTED cleanly to Business Contact Enrichment Studio! Waiting for RUNNING batch...");
@@ -678,7 +686,7 @@ async function runEnrichmentAgent() {
       }
 
       if (!poll.data?.active || !poll.data?.batch) {
-        await sleep(3000);
+        await sleep(15000);
         continue;
       }
 

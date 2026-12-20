@@ -17,8 +17,10 @@ export interface SystemNotificationItem {
   created_at: string;
 }
 
+let notificationsSchemaEnsured = false;
+
 export async function ensureNotificationsSchema() {
-  if (!isNeonConfigured()) return;
+  if (notificationsSchemaEnsured || !isNeonConfigured()) return;
   const sql = getNeonSql();
   if (!sql) return;
   try {
@@ -42,6 +44,7 @@ export async function ensureNotificationsSchema() {
         ADD COLUMN IF NOT EXISTS ref_type TEXT,
         ADD COLUMN IF NOT EXISTS ref_id TEXT
     `);
+    notificationsSchemaEnsured = true;
   } catch (e) {
     console.warn("[Notifications] Schema ensure warning:", e);
   }

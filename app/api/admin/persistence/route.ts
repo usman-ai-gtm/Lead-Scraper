@@ -5,6 +5,8 @@ import { getNeonSql, isNeonConfigured } from "@/lib/neon-db";
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
+let persistenceSchemaEnsured = false;
+
 export async function GET(req: Request) {
   const user = getCurrentUserFromRequest(req);
   if (!user || !isAuthorizedOwner(user)) {
@@ -35,18 +37,21 @@ export async function GET(req: Request) {
         if (pingRes && pingRes.length > 0) {
           dbConnected = true;
 
-          // Safe non-destructive column auto-ensure
-          try {
-            await sql`
-              ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS updated_at TEXT;
-              ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS plan TEXT DEFAULT 'STARTER';
-              ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS status TEXT DEFAULT 'ACTIVE';
-              ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS max_seats INTEGER DEFAULT 1;
-              ALTER TABLE users ADD COLUMN IF NOT EXISTS updated_at TEXT;
-              ALTER TABLE users ALTER COLUMN username DROP NOT NULL;
-            `;
-          } catch (mErr) {
-            console.warn("Schema migration non-blocking warning:", mErr);
+          // Safe non-destructive column auto-ensure (memoized per warm instance to avoid DDL churn)
+          if (!persistenceSchemaEnsured) {
+            try {
+              await sql`
+                ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS updated_at TEXT;
+                ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS plan TEXT DEFAULT 'STARTER';
+                ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS status TEXT DEFAULT 'ACTIVE';
+                ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS max_seats INTEGER DEFAULT 1;
+                ALTER TABLE users ADD COLUMN IF NOT EXISTS updated_at TEXT;
+                ALTER TABLE users ALTER COLUMN username DROP NOT NULL;
+              `;
+              persistenceSchemaEnsured = true;
+            } catch (mErr) {
+              console.warn("Schema migration non-blocking warning:", mErr);
+            }
           }
 
           const leadsRes = await sql`SELECT COUNT(*) as cnt FROM leads`;

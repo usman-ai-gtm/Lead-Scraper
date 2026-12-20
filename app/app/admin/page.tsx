@@ -91,6 +91,13 @@ export default function AdminPage() {
             <span>API Providers</span>
           </Link>
           <Link
+            href="/app/admin/database-usage"
+            className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-emerald-200 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 rounded-xl transition-all"
+          >
+            <Database className="h-3.5 w-3.5 text-emerald-400" />
+            <span>DB Usage &amp; Quotas</span>
+          </Link>
+          <Link
             href="/app/admin/system"
             className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-300 bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 rounded-xl transition-all"
           >
